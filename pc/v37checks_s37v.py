@@ -110,7 +110,11 @@ def run_all() -> int:
 
             traceback.print_exc()
             failed += say(False, f"{check.__name__} が途中で落ちました: {error!r}")
-    # s39（2026-11-29）の確かめも続けて（CI の手順を増やさないため）
+    # s39（2026-11-29。2 台の記録のつなぎ合わせ）の確かめも続けて（CI の手順を増やさないため）
+    import v39checks_s39two
+
+    failed += v39checks_s39two.run_all()
+    # s39（2026-11-29。声の特徴の割り方の直し）の確かめも続けて
     import v39checks_voicefix
 
     failed += v39checks_voicefix.run_all()
