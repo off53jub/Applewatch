@@ -114,6 +114,10 @@ def run_all() -> int:
     import v39checks_s39two
 
     failed += v39checks_s39two.run_all()
+    # s39（2026-11-29。声の特徴の割り方の直し）の確かめも続けて
+    import v39checks_voicefix
+
+    failed += v39checks_voicefix.run_all()
     return failed
 
 
