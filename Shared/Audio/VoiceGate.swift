@@ -37,8 +37,14 @@ struct VoiceGate {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
+    /// 精度を優先して使わない（2026-11-29。s40。保存されている値は残す。S40Accuracy）
+    static let retired = true
+    /// 実際に使う値
+    static var effective: Bool { !retired && enabled }
+
     static func addSettings(to context: inout [String: Any]) {
-        context[enabledKey] = enabled
+        // 時計には実際に使う値を送る（古い時計も捨てなくなる。s40）
+        context[enabledKey] = effective
     }
 
     static func readSettings(_ context: [String: Any]) {

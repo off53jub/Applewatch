@@ -14,7 +14,8 @@ enum S22Watch {
     static let muffledOnKey = "s22.muffledOn"
 
     static func addSettings(to context: inout [String: Any], defaults: UserDefaults = .standard) {
-        context[hourlyOnKey] = defaults.bool(forKey: hourlyOnKey)
+        // 録り方の実験が終わったあとは「オフ」と伝える（古い時計も入れ替えをやめる。2026-11-29。s40）
+        context[hourlyOnKey] = !RecordingExperiment.ended && defaults.bool(forKey: hourlyOnKey)
         context[hourlyStartKey] = defaults.string(forKey: hourlyStartKey) ?? ""
         context[muffledOnKey] = defaults.bool(forKey: muffledOnKey)
     }
@@ -209,7 +210,8 @@ enum S22Watch {
 
     /// この端末の設定でのいまの組（入れ替えの外は nil）
     static func hourlyNow(now: Date = .now, defaults: UserDefaults = .standard) -> RecordingExperiment.Combo? {
-        hourlyCombo(on: defaults.bool(forKey: hourlyOnKey), start: defaults.string(forKey: hourlyStartKey),
+        guard !RecordingExperiment.ended else { return nil }
+        return hourlyCombo(on: defaults.bool(forKey: hourlyOnKey), start: defaults.string(forKey: hourlyStartKey),
                     meeting: defaults.bool(forKey: RecordingExperiment.meetingKey), now: now)
     }
 

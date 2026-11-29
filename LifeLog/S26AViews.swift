@@ -32,6 +32,7 @@ struct S26ASettingsView: View {
     @AppStorage(S26ASettings.spotlightKey) private var spotlight = true
     @AppStorage(S26ASettings.nameDictKey) private var nameDict = true
     @AppStorage(S26ASettings.fastSendKey) private var fastSend = true
+    @AppStorage(S40BatteryFirst.key) private var batteryFirst = false
     @AppStorage(S26ASettings.benchKey) private var bench = true
     @State private var weight: (kg: Double, at: Date)?
     @State private var weightText = ""
@@ -161,6 +162,8 @@ struct S26ASettingsView: View {
             Toggle("人の名前の読みの辞書を聞き取りに使う", isOn: $nameDict)
             LabeledContent("辞書の名前", value: "\(S26ANameDict.shared.names.count) 件")
             Toggle("小さい区切りはすぐ家の PC に送る", isOn: $fastSend)
+                .disabled(batteryFirst)
+            if batteryFirst { Text(S40BatteryFirst.overridden).font(.caption).foregroundStyle(LL.dim) }
             Button("朝のまとめと次の予定を聞く", systemImage: "headphones") {
                 Task { MorningSpeaker.shared.toggle(await S26AEar.script()) }
             }

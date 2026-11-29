@@ -177,8 +177,9 @@ extension Pipeline {
             haas.enabled ? haas.isUsable : nil)
         add("設定", "家の PC", homePC.isConfigured ? (homePC.lastResult.isEmpty ? "設定済み" : homePC.lastResult) : "使わない")
         add("設定", "待機モード", onOff(standbyOn))
+        add("設定", S40BatteryFirst.label, onOff(batteryFirst))
         add("設定", "音がしないあいだは書かない", onOff(skipSilence))
-        add("設定", "時計で声の無い区切りは送らない", onOff(dropNoVoice))
+        add("設定", "時計で声の無い区切りは送らない", onOff(VoiceGate.effective))
         add("設定", "iPhone と iPad の同期", onOff(sync.isOn))
         if sync.isOn {
             // 版が古い端末があると、新しい版で足した項目が同期で抜けやすい（手元の値で埋めて守るが、入れ直すのがいちばん）

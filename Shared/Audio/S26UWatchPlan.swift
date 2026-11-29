@@ -104,7 +104,7 @@ enum S26UWatchPlan {
 
     /// iPhone が時計に送る設定に入れる（ChunkCutter.addSettings から）。今の値で作る
     static func addSettings(to context: inout [String: Any], now: Date = .now) {
-        let combo = S22Watch.hourlyNow(now: now) ?? RecordingExperiment.combo(on: RecordingExperiment.isOn, start: RecordingExperiment.start,
+        let combo = S22Watch.hourlyNow(now: now) ?? RecordingExperiment.combo(on: RecordingExperiment.active, start: RecordingExperiment.start,
                                                                               meeting: false, now: now)
         let plan = make(base: ChunkCutter.length, combo: combo, now: now)
         if let data = encode(plan) { context[contextKey] = data }

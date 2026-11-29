@@ -146,6 +146,14 @@ private struct RecordPage: View {
                     .font(.headline)
                     .foregroundStyle(recorder.isRecording ? LL.text : LL.dim)
                 ForEach(split.top) { action in actionView(action) }
+                // 届くのは後でいい（電池優先）。外出の前に 1 回押すだけ（いつも表に出す。2026-11-29。s40）
+                Button {
+                    recorder.toggleBatteryFirst()
+                } label: {
+                    Label(recorder.batteryFirst ? "電池優先: オン" : "電池優先: オフ", systemImage: "battery.100percent.bolt")
+                        .font(.caption2)
+                }
+                .tint(recorder.batteryFirst ? LL.warn : LL.dim)
                 if !split.rest.isEmpty {
                     Button {
                         withAnimation(LL.Motion.fade) { more.toggle() }
@@ -186,6 +194,10 @@ private struct RecordPage: View {
                     }
                     if recorder.lowPower {
                         Text("低電力モード: 15分ほどごとにまとめて送ります")
+                    }
+                    // 電池優先（2026-11-29。s40）
+                    if recorder.batteryFirst && !recorder.awayHolding {
+                        Text("電池優先: 届くのは後になります（文字の中身は同じ）")
                     }
                     // 外出モード（2026-11-21。s19 の 休8）
                     if recorder.awayHolding {

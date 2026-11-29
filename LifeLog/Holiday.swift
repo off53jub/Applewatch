@@ -551,6 +551,9 @@ struct HolidaySettingsSection: View {
             Toggle("家を出たら、録音を始める促し", isOn: $recordNudge)
             Toggle("時計の外出モード（外では溜めて、家か充電中にまとめて送る）", isOn: $awayMode)
                 .onChange(of: awayMode) { HolidayNudges.shared.sendWatchContext() }
+                .disabled(pipeline.batteryFirst)
+            // 電池優先（s40）のあいだ、時計は外出モードと同じに溜める（保存されている設定は変えない）
+            if pipeline.batteryFirst { Text("電池優先のあいだは、いつも使います（充電中にまとめて送ります）").font(.caption).foregroundStyle(LL.dim) }
             Toggle("休日は自動で時計の外出モード（家を出たら溜める）", isOn: $holidayAutoAway)
                 .onChange(of: holidayAutoAway) { S21Book.settingsChanged?() }
             Toggle("時計の電池が 20% を切ったら「PLAUD に任せて」", isOn: $lowBattery)

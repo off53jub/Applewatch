@@ -946,6 +946,7 @@ private struct SettingsView: View {
     var body: some View {
         NavigationStack {
             LLList {
+                S40BatteryFirstSection()  // 届くのは後でいい（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
                 S33ASettingsTopSection()  // どこ？（画面と機能を探す。2026-11-27。s33 の 強15。S33AViews.swift）
                 S36ASettingsTopSection()  // よく使う設定（K36-1 の nav.settings_top。無ければ出さない。2026-11-28。s36 の 大3。S36AViews.swift）
                 Section {
@@ -1208,6 +1209,8 @@ struct DetailedSettingsView: View {
                     Toggle("待機モード", isOn: Binding(
                         get: { pipeline.standbyOn },
                         set: { pipeline.standbyOn = $0 }))
+                        .disabled(pipeline.batteryFirst)
+                    if pipeline.batteryFirst { Text(S40BatteryFirst.overridden).font(.caption).foregroundStyle(LL.dim) }
                     Toggle("録音が止まったら知らせる", isOn: Binding(
                         get: { pipeline.stopAlertsOn },
                         set: { pipeline.stopAlertsOn = $0 }))
@@ -1215,9 +1218,12 @@ struct DetailedSettingsView: View {
                         get: { pipeline.skipSilence },
                         set: { pipeline.skipSilence = $0 }))
                     // 時計の区切りのうち、物音だけで声らしい音の無いものは送らない（2026-11-16。VoiceGate）
+                    // 精度を優先して使わない（保存されている値は残す。2026-11-29。s40。S40Accuracy）
                     Toggle("時計で声の無い区切りは送らない", isOn: Binding(
-                        get: { pipeline.dropNoVoice },
+                        get: { VoiceGate.effective },
                         set: { pipeline.dropNoVoice = $0 }))
+                        .disabled(VoiceGate.retired)
+                    if VoiceGate.retired { Text(S40Accuracy.noVoiceRetired).font(.caption).foregroundStyle(LL.dim) }
                     Picker("区切りの長さ", selection: Binding(
                         get: { pipeline.chunkLength },
                         set: { pipeline.chunkLength = $0 })) {

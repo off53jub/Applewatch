@@ -904,7 +904,9 @@ enum S26AFastSend {
         let name = url.lastPathComponent
         let copy = spare.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: copy)
-        guard S26AFastSendRules.eligible(bytes: bytes, on: S26ASettings.on(S26ASettings.fastSendKey)),
+        // 電池優先（s40）のあいだは、すぐ送らずに今までどおり裏の転送で送る（保存されている設定は変えない）
+        guard S26AFastSendRules.eligible(bytes: bytes, on: S40BatteryFirst.fastSend(S26ASettings.on(S26ASettings.fastSendKey),
+                                                                                     on: S40BatteryFirst.isOn())),
               let data = try? Data(contentsOf: url), (try? data.write(to: copy)) != nil else {
             PCJobUploader.shared.upload(url, request: request, cellular: cellular)
             return

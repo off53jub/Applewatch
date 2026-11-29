@@ -393,9 +393,13 @@ final class WatchSender: NSObject, WCSessionDelegate {
         let battery = currentBattery()
         let charging = battery?.charging ?? false
         let holiday = HolidayRules.isHolidayToday(defaults.string(forKey: HolidayRules.holidayDayKey), now: .now)
-        let away = S39WatchPower.holdAway(mode: defaults.bool(forKey: HolidayRules.awayModeKey),
+        // 電池優先（s40）のあいだは、外出モードがオンで「家を出ている」と同じに扱う（保存されている設定は変えない）
+        let batteryFirst = S40BatteryFirst.isOn(defaults: defaults)
+        let away = S39WatchPower.holdAway(mode: S40BatteryFirst.awayMode(defaults.bool(forKey: HolidayRules.awayModeKey), on: batteryFirst),
                                           holidayAuto: S39WatchPower.isOn(S39WatchPower.holidayAutoKey) && S39WatchPowerSide.on,
-                                          holiday: holiday, away: defaults.bool(forKey: HolidayRules.awayKey), charging: charging)
+                                          holiday: holiday,
+                                          away: S40BatteryFirst.phoneAway(defaults.bool(forKey: HolidayRules.awayKey), on: batteryFirst),
+                                          charging: charging)
         let wasLow = defaults.bool(forKey: S39WatchPowerSide.lowHoldKey)
         let low = S39WatchPower.lowBatteryHold(on: S39WatchPowerSide.on, away: S39WatchPowerSide.away, level: battery?.level,
                                                charging: charging, wasHolding: wasLow)
@@ -540,6 +544,9 @@ final class WatchSender: NSObject, WCSessionDelegate {
 
     /// 会議モードを始める・終える（iPhone が予定の参加者と議題をヒントにする）
     func meeting(_ on: Bool) { queueInfo(["meeting": on, "at": Date.now.timeIntervalSince1970]) }
+
+    /// 届くのは後でいい（電池優先）を時計で切り替えた（時刻つき。iPhone は新しいほうを採る。2026-11-29。s40）
+    func batteryFirstChanged() { queueInfo(S40BatteryFirst.userInfo()) }
 
     /// つながっていなければ溜めておき、つながったときに送る
     private func queueInfo(_ info: [String: Any]) {

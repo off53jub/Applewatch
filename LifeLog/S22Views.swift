@@ -384,8 +384,15 @@ struct S22SettingEntry: Identifiable {
     }
 
     /// 一覧（ここに無い設定は、今までどおり「くわしい設定」から）
+    /// 効かなくなった設定（録り方の実験・声の無い区切り。2026-11-29。s40）は外し、「電池優先」を足す
     @MainActor
     static let all: [S22SettingEntry] = [
+        S22SettingEntry(id: S40BatteryFirst.key, label: S40BatteryFirst.label, group: "時計", defaultOn: false,
+                        get: { $0.batteryFirst }, set: { $0.setBatteryFirst($1) }),
+    ] + everything.filter { !S40Accuracy.retiredSettingIDs.contains($0.id) }
+
+    @MainActor
+    private static let everything: [S22SettingEntry] = [
         S22SettingEntry(id: "chunkBatterySaver", label: "電池が少ないときは5分に", group: "録音", defaultOn: true,
                         get: { $0.chunkBatterySaver }, set: { $0.chunkBatterySaver = $1 }),
         S22SettingEntry(id: "skipSilence", label: "音がしないあいだは書かない", group: "録音", defaultOn: true,
@@ -564,9 +571,14 @@ struct S22WatchSettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle("録り方の実験を 1 時間ごとに入れ替える", isOn: $hourly)
-                .onChange(of: hourly) { _, on in S22Book.setHourly(on) }
-            LabeledContent("いま", value: S22Book.hourlyText())
+            if RecordingExperiment.ended {
+                // 2026-11-29 に終わり、音質は 48kbps に固定（s40）
+                LabeledContent("録り方の実験", value: "終わりました（48kbps）")
+            } else {
+                Toggle("録り方の実験を 1 時間ごとに入れ替える", isOn: $hourly)
+                    .onChange(of: hourly) { _, on in S22Book.setHourly(on) }
+                LabeledContent("いま", value: S22Book.hourlyText())
+            }
             Toggle("袖でこもった音なら時計が震える", isOn: $muffled)
                 .onChange(of: muffled) { _, _ in S21Book.settingsChanged?() }
             Toggle("電車の中で「いま 3 問だけ」", isOn: $train)

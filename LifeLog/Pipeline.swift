@@ -182,9 +182,28 @@ final class Pipeline {
         }
     }
 
-    /// 待機モードは、時計が録音しているあいだだけ動かす（何も届かないあいだに無音を流して電池を使わないように）
+    /// 待機モードは、時計が録音しているあいだだけ動かす（何も届かないあいだに無音を流して電池を使わないように）。
+    /// 届くのは後でいい（電池優先）のあいだは動かさない（保存されている待機モードの設定は変えない。2026-11-29。s40）
     private func updateStandby() {
-        if standbyOn && watchRecording { standby.start() } else { standby.stop() }
+        if S40BatteryFirst.standby(standbyOn, on: batteryFirst) && watchRecording { standby.start() } else { standby.stop() }
+    }
+
+    /// 届くのは後でいい（電池優先。初めはオフ。iPhone と時計のどちらからでも切り替えられる。2026-11-29。s40。S40BatteryFirst）
+    private(set) var batteryFirst = S40BatteryFirst.isOn()
+
+    /// この iPhone で切り替える（時計にも伝える）
+    func setBatteryFirst(_ on: Bool) {
+        guard on != batteryFirst else { return }
+        S40BatteryFirst.set(on)
+        batteryFirstChanged()
+        Tally.add(on ? "s40.batteryFirst.on" : "s40.batteryFirst.off")
+    }
+
+    /// 切り替わったあと（この iPhone でも、時計から届いたときも）: 待機モードを見直し、時計に今の値を送る
+    func batteryFirstChanged() {
+        batteryFirst = S40BatteryFirst.isOn()
+        updateStandby()
+        receiver.sendSettings(skipSilence: skipSilence, held: recordingHeld)
     }
 
     private let recorder = Recorder()
@@ -462,6 +481,8 @@ final class Pipeline {
         }
         receiver.onNewPerson = { [weak self] time in self?.markNewPerson(at: time) }
         receiver.onMeeting = { [weak self] on in self?.setMeeting(on) }
+        // 時計で「電池優先」を切り替えた（2026-11-29。s40）
+        receiver.onBatteryFirst = { [weak self] in self?.batteryFirstChanged() }
         receiver.onAsk = { [weak self] _ in self?.recentWords() ?? "" }
         setUpWatchApp()  // 時計のアプリ: 済み・聞く・時計に送る中身（2026-11-07。WatchInfo.swift）
         setUpWatchDirect()  // 時計から家の PC に直接送る設定（2026-11-07。WatchDirect.swift）
