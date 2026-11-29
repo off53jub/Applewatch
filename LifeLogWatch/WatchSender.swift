@@ -251,6 +251,9 @@ final class WatchSender: NSObject, WCSessionDelegate {
         for (key, value) in S24WatchRescue.extraState(now: now) { out[key] = value }
         // s39（2026-11-29。S39WatchPowerSide.swift）: 外出中か・マイクの束の長さ・変換しなかった数・省いた回数。どれも省ける
         for (key, value) in S39WatchPowerSide.extraState(quiet: S39WatchPowerSide.quiet?(), now: now) { out[key] = value }
+        // s41（2026-11-29。S41WatchGapSide.swift）: 止まりと戻り・捨てた区間・静かで書かなかった区間・届いていない区切りの区間。どれも省ける
+        let unsentStarts = unsent.compactMap { WatchDelivery.startDate($0, zone: .current) }
+        for (key, value) in S41WatchGapSide.extraState(unsentStarts: unsentStarts, now: now) { out[key] = value }
         return out
     }
 
@@ -313,7 +316,10 @@ final class WatchSender: NSObject, WCSessionDelegate {
         let defaults = UserDefaults.standard
         let alive = defaults.object(forKey: Self.aliveKey) as? Double
         let list = defaults.array(forKey: Self.exitsListKey) as? [[Double]] ?? []
-        defaults.set(S21Watch.addingExit(list, alive: alive, relaunch: now.timeIntervalSince1970), forKey: Self.exitsListKey)
+        let next = S21Watch.addingExit(list, alive: alive, relaunch: now.timeIntervalSince1970)
+        defaults.set(next, forKey: Self.exitsListKey)
+        // アプリが終わっていたあいだを、止まりの記録にも残す（2026-11-29。s41 の 1）
+        if next.last != list.last, let alive { S41WatchGapSide.stoppedBetween(alive, now.timeIntervalSince1970, cause: S41GapTrail.Cause.appExit.rawValue) }
         noteAlive(now: now)
     }
 

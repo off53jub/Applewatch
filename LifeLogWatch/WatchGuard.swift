@@ -65,6 +65,8 @@ final class WatchGuard: NSObject {
     }
 
     fileprivate func ended() {
+        // こちらから切ったとき（end）は先に session を消しているので、残っていれば思いがけず切れた（2026-11-29。s41 の 1）
+        if session != nil { S41WatchGapSide.mark(S41GapTrail.Cause.guardEnded.rawValue) }
         session = nil
         set(false)
     }

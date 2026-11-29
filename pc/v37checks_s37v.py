@@ -118,6 +118,10 @@ def run_all() -> int:
     import v39checks_voicefix
 
     failed += v39checks_voicefix.run_all()
+    # s41（2026-11-29。時計の抜けの原因の記録）の確かめも続けて
+    import v41checks_gaptrail
+
+    failed += v41checks_gaptrail.run_all()
     return failed
 
 
