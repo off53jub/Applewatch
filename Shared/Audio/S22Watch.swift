@@ -211,7 +211,7 @@ enum S22Watch {
     /// この端末の設定でのいまの組（入れ替えの外は nil）
     static func hourlyNow(now: Date = .now, defaults: UserDefaults = .standard) -> RecordingExperiment.Combo? {
         guard !RecordingExperiment.ended else { return nil }
-        hourlyCombo(on: defaults.bool(forKey: hourlyOnKey), start: defaults.string(forKey: hourlyStartKey),
+        return hourlyCombo(on: defaults.bool(forKey: hourlyOnKey), start: defaults.string(forKey: hourlyStartKey),
                     meeting: defaults.bool(forKey: RecordingExperiment.meetingKey), now: now)
     }
 
