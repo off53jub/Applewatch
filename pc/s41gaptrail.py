@@ -6,7 +6,7 @@ watchS41Unsent・watchS41UnsentN）と iPhone の分（s41PhoneDelay・s41PhoneE
 
     HOME/diag/gaptrail/<端末>/<日>.json
     {"day", "stops": [{"s","e"?,"c","u"?}], "drops": [[s,e,kind]], "rests": [[s,e]],
-     "empty": [[s,e]], "unsent": [[s,e]]（最後に受け取った分）, "unsentN", "delay"（最後に受け取った分）, "updatedAt"}
+     "empty": [[s,e]], "phases": [[t,段階,録音中,暗いまま,守り中]], "unsent": [[s,e]]（最後に受け取った分）, "unsentN", "delay"（最後に受け取った分）, "updatedAt"}
 
 - 止まり・捨てた区間・休み・文字 0 は、その日のあいだに届いたものを全部合わせる（同じものは 1 つに）。
 - 届いていない区間と遅れは、いちばん新しい様子のもの（時計の中で減っていくので重ねない）。
@@ -65,6 +65,25 @@ def _stops(value) -> list[dict]:
             row["u"] = True
         out.append(row)
     return out
+
+
+def _phases(value) -> list[list]:
+    """[時刻, 段階, 録音中, 暗いまま, 守り中]（s41 の 4。アプリが前面に出た・裏に回った）"""
+    out = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, list) or len(item) < 5:
+            continue
+        t = _num(item[0])
+        if t is None or not isinstance(item[1], str):
+            continue
+        flags = [int(_num(v)) if _num(v) is not None else -1 for v in item[2:5]]
+        out.append([round(t), item[1][:8]] + flags)
+    return out
+
+
+def _union_phases(old: list, new: list, limit: int = 300) -> list:
+    seen = {(row[0], row[1]): row for row in old + new}
+    return sorted(seen.values(), key=lambda r: r[0])[-limit:]
 
 
 def _union_spans(old: list, new: list, limit: int = SPAN_MAX) -> list:
@@ -129,6 +148,7 @@ def note(home: Path, record: dict, now: float | None = None) -> Path | None:
     out["drops"] = _union_spans(_spans(old.get("drops")), _spans(watch.get("drops")))
     out["rests"] = _union_spans(_spans(old.get("rests")), _spans(watch.get("rests")))
     out["empty"] = _union_spans(_spans(old.get("empty")), _spans(phone.get("empty")))
+    out["phases"] = _union_phases(_phases(old.get("phases")), _phases(watch.get("phases")))
     if "unsent" in watch or "unsentN" in watch:
         out["unsent"] = _spans(watch.get("unsent"))
         n = _num(watch.get("unsentN"))

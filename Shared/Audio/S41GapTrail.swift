@@ -124,6 +124,47 @@ enum S41GapTrail {
         return "\(Cause.stall.rawValue):\(code)"
     }
 
+    // MARK: - 4 アプリが前面に出た・裏に回った（2026-11-29。s41 の 4）
+
+    /// 本人の症状「録音中に竜頭で文字盤に戻したのに、次に見るとアプリが開いている」の原因（watchOS が録音中のアプリを前面に戻すのか、
+    /// 何かが起こしているのか）を後で分けるため、画面の段階が変わった時刻を残す。今日の分で最大 100 件（古いものから捨てる）
+    static let phasesMax = 100
+
+    /// 段階の変化 1 つ。配列 [時刻, 段階, 録音中(1/0), 画面が暗いまま(1/0/-1＝分からない), 守り中(1/0)] で送る
+    struct Phase: Equatable, Sendable {
+        /// "a"＝前面（active）・"i"＝inactive・"b"＝裏（background）・"open"＝画面ができた（起動・作り直し）
+        var time: Double
+        var phase: String
+        var recording: Bool
+        /// 常時表示で暗いまま（手首を下ろしている）か。nil は分からない
+        var dimmed: Bool?
+        /// ワークアウト扱いで守っているか（守っているあいだは watchOS がアプリを前に戻すことがある。仮説）
+        var guarding: Bool
+
+        var array: [Any] {
+            [time.rounded(), phase, recording ? 1 : 0, dimmed.map { $0 ? 1 : 0 } ?? -1, guarding ? 1 : 0]
+        }
+    }
+
+    static func phaseCode(active: Bool, inactive: Bool) -> String { active ? "a" : inactive ? "i" : "b" }
+
+    /// 1 つ足す（今日でないものは捨て、上限を超えたら古いものから）。すぐ前と段階が同じなら足さない
+    static func adding(_ list: [Phase], _ next: Phase, day: String, calendar: Calendar = .current) -> [Phase] {
+        var out = list.filter { dayKey($0.time, calendar: calendar) == day }
+        if let last = out.last, last.phase == next.phase, next.phase != "open" { return out }
+        out.append(next)
+        if out.count > phasesMax { out.removeFirst(out.count - phasesMax) }
+        return out
+    }
+
+    static func phase(array: [Any]) -> Phase? {
+        guard array.count >= 5, let t = (array[0] as? Double) ?? (array[0] as? NSNumber)?.doubleValue,
+              let p = array[1] as? String else { return nil }
+        func int(_ v: Any) -> Int { (v as? Int) ?? (v as? NSNumber)?.intValue ?? -1 }
+        let dim = int(array[3])
+        return Phase(time: t, phase: p, recording: int(array[2]) == 1, dimmed: dim < 0 ? nil : dim == 1, guarding: int(array[4]) == 1)
+    }
+
     // MARK: - 2・3 区間
 
     /// 区間 1 つ（[始まり, 終わり] か [始まり, 終わり, 名前]）

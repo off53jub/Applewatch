@@ -40,7 +40,8 @@ def check_merge() -> int:
     now = time.mktime((2026, 11, 29, 15, 0, 0, 0, 0, -1))
     t = now - 3600
     first = _record({"watchS41": {"stops": [{"s": t, "c": "stall:mic"}], "drops": [[t, t + 45, "silent"]],
-                                   "rests": [[t + 100, t + 400]], "unsent": [[t + 500, t + 800]], "unsentN": 5},
+                                   "rests": [[t + 100, t + 400]], "unsent": [[t + 500, t + 800]], "unsentN": 5,
+                                   "phases": [[t, "b", 1, 1, 0]]},
                      "s41Phone": {"delay": {"n": 10, "med": 30, "max": 900, "late": 1}, "empty": [[t + 50, t + 95]], "emptyN": 1}})
     path = s41gaptrail.note(home, first, now)
     failed += say(path is not None and path.name == "2026-11-29.json", "s41: その日のファイルに書く")
@@ -48,7 +49,8 @@ def check_merge() -> int:
     failed += say(data["stops"] == [{"s": round(t), "c": "stall:mic"}], "s41: 止まりを残す（まだ戻っていない）")
     # 2 回目: 止まりが閉じ、届いていない区間が減り、捨てた区間が増えた
     second = _record({"watchS41": {"stops": [{"s": t, "e": t + 600, "c": "stall:mic"}],
-                                    "drops": [[t + 900, t + 945, "novoice"]], "unsent": [], "unsentN": 0},
+                                    "drops": [[t + 900, t + 945, "novoice"]], "unsent": [], "unsentN": 0,
+                                    "phases": [[t, "b", 1, 1, 0], [t + 30, "a", 1, -1, 0]]},
                       "s41Phone": {"delay": {"n": 20, "med": 40, "max": 900, "late": 1}}})
     s41gaptrail.note(home, second, now + 60)
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -56,6 +58,8 @@ def check_merge() -> int:
     failed += say(len(data["drops"]) == 2 and data["rests"] == [[round(t + 100), round(t + 400)]],
                   "s41: 捨てた区間・休みは重ねる")
     failed += say(data["unsent"] == [] and data["unsentN"] == 0, "s41: 届いていない区間はいちばん新しいもの")
+    failed += say(data["phases"] == [[round(t), "b", 1, 1, 0], [round(t + 30), "a", 1, -1, 0]],
+                  "s41: 前面・裏の変化は重ねる（同じものは 1 つ）")
     failed += say(data["delay"]["n"] == 20 and data["empty"] == [[round(t + 50), round(t + 95)]], "s41: 遅れは新しいもの・文字 0 は重ねる")
     # 何も無い様子では書かない
     failed += say(s41gaptrail.note(home, _record({"queue": 1}), now) is None, "s41: 記録が無ければ書かない")

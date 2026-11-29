@@ -13,6 +13,8 @@ import WatchKit
 @Observable
 final class WatchRecorder: NSObject {
     private(set) var isRecording = false
+    /// ワークアウト扱いで守っているか（画面の段階の記録に添える。2026-11-29。s41 の 4）
+    var isGuarding: Bool { sender.guarding }
     private(set) var message = ""
     /// iPhone にまだ送れていない区切りの数
     private(set) var unsent = 0

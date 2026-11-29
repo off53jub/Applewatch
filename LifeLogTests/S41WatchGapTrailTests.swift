@@ -105,6 +105,30 @@ final class S41WatchGapTrailTests: XCTestCase {
         XCTAssertTrue(S41GapTrail.phoneState([], day: "2026-11-29", calendar: calendar).isEmpty)
     }
 
+    // MARK: 4 前面・裏
+
+    func testPhasesSkipRepeatsAndLimit() {
+        var list: [S41GapTrail.Phase] = []
+        let base = at(9)
+        list = S41GapTrail.adding(list, .init(time: base, phase: "b", recording: true, dimmed: true, guarding: false),
+                                  day: "2026-11-29", calendar: calendar)
+        list = S41GapTrail.adding(list, .init(time: base + 5, phase: "b", recording: true, dimmed: true, guarding: false),
+                                  day: "2026-11-29", calendar: calendar)
+        XCTAssertEqual(list.count, 1, "すぐ前と同じ段階は足さない")
+        list = S41GapTrail.adding(list, .init(time: base + 60, phase: "a", recording: true, dimmed: nil, guarding: true),
+                                  day: "2026-11-29", calendar: calendar)
+        XCTAssertEqual(list.count, 2)
+        for i in 0..<120 {
+            list = S41GapTrail.adding(list, .init(time: base + 100 + Double(i), phase: i % 2 == 0 ? "i" : "a", recording: false,
+                                                  dimmed: false, guarding: false), day: "2026-11-29", calendar: calendar)
+        }
+        XCTAssertEqual(list.count, S41GapTrail.phasesMax)
+        let arr = S41GapTrail.Phase(time: 1, phase: "a", recording: true, dimmed: nil, guarding: true).array
+        XCTAssertEqual(S41GapTrail.phase(array: arr), .init(time: 1, phase: "a", recording: true, dimmed: nil, guarding: true))
+        XCTAssertEqual(S41GapTrail.phaseCode(active: false, inactive: true), "i")
+        XCTAssertEqual(S41GapTrail.phaseCode(active: false, inactive: false), "b")
+    }
+
     // MARK: iPhone → 家の PC（入れ子を浅く）
 
     func testPhoneDetailFlattens() {

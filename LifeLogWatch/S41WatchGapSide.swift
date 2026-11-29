@@ -7,6 +7,7 @@ enum S41WatchGapSide {
     static let stopsKey = "s41.stops"
     static let dropsKey = "s41.drops"
     static let restsKey = "s41.rests"
+    static let phasesKey = "s41.phases"
     private static let lock = NSLock()
 
     // MARK: 1 止まりと戻り
@@ -81,6 +82,18 @@ enum S41WatchGapSide {
         add(S41GapTrail.Span(start: s, end: e), to: restsKey, day: HolidayRules.dayKey(until))
     }
 
+    // MARK: 4 アプリが前面に出た・裏に回った
+
+    /// 画面の段階が変わった（WatchContentView の scenePhase から。出来事のときだけ書く）
+    static func phaseChanged(_ phase: String, recording: Bool, dimmed: Bool?, guarding: Bool, at time: Date = .now) {
+        let next = S41GapTrail.Phase(time: time.timeIntervalSince1970, phase: phase, recording: recording,
+                                     dimmed: dimmed, guarding: guarding)
+        lock.withLock {
+            let list = (UserDefaults.standard.array(forKey: phasesKey) as? [[Any]] ?? []).compactMap(S41GapTrail.phase(array:))
+            UserDefaults.standard.set(S41GapTrail.adding(list, next, day: HolidayRules.dayKey(time)).map(\.array), forKey: phasesKey)
+        }
+    }
+
     // MARK: iPhone への様子（WatchSender.deliveryState から。どれも省ける）
 
     /// unsentStarts: まだ送り終わっていない区切りの始まり（名前から）
@@ -90,6 +103,10 @@ enum S41WatchGapSide {
         let (stops, drops, rests) = lock.withLock {
             (loadStops(), loadSpans(dropsKey), loadSpans(restsKey))
         }
+        let phases = lock.withLock {
+            (UserDefaults.standard.array(forKey: phasesKey) as? [[Any]] ?? []).compactMap(S41GapTrail.phase(array:))
+        }.filter { S41GapTrail.dayKey($0.time) == day }
+        if !phases.isEmpty { trail["phases"] = phases.map(\.array) }
         let todayStops = stops.filter { S41GapTrail.dayKey($0.start) == day }
         if !todayStops.isEmpty { trail["stops"] = todayStops.map(\.dict) }
         let todayDrops = drops.filter { S41GapTrail.dayKey($0.start) == day }

@@ -7,6 +7,8 @@ import SwiftUI
 struct WatchContentView: View {
     @Environment(WatchRecorder.self) private var recorder
     @Environment(\.scenePhase) private var scenePhase
+    /// 常時表示で暗いまま（手首を下ろしている）か（画面の段階の記録に添える。2026-11-29。s41 の 4）
+    @Environment(\.isLuminanceReduced) private var isLuminanceReduced
     /// 並びは開いたときに決め、見ている間は動かさない
     @State private var pages: [WatchPages.Page] = WatchPages.order(WatchPages.counts())
     @State private var current: WatchPages.Page = .record
@@ -26,6 +28,10 @@ struct WatchContentView: View {
         .onChange(of: scenePhase) { _, phase in
             // 画面が出ているか（外出中・画面が消えているあいだだけ様子の知らせを間引く。2026-11-29。s39 の 5）
             S39WatchPowerSide.setScreen(phase == .active)
+            // 前面に出た・裏に回った時刻を残す（だれがアプリを前に戻しているかを後で分ける。2026-11-29。s41 の 4）
+            S41WatchGapSide.phaseChanged(S41GapTrail.phaseCode(active: phase == .active, inactive: phase == .inactive),
+                                         recording: recorder.isRecording, dimmed: isLuminanceReduced,
+                                         guarding: recorder.isGuarding)
             if phase == .active {
                 recorder.refreshStatus()
                 // 止めるボタンを押さずに止まっていた録音を始め直す（アラームのあとなど。2026-11-20）
@@ -34,6 +40,8 @@ struct WatchContentView: View {
         }
         .onAppear {
             S39WatchPowerSide.setScreen(scenePhase == .active)
+            S41WatchGapSide.phaseChanged("open", recording: recorder.isRecording, dimmed: isLuminanceReduced,
+                                         guarding: recorder.isGuarding)
             recorder.refreshStatus()
         }
     }
