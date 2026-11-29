@@ -28,6 +28,7 @@ import ascfeedback
 import dashboard
 import diag
 import gpu
+import s41gaptrail
 import trainer
 
 POSTS = ("/diag",)
@@ -338,6 +339,13 @@ def http_diag(handler, length: int) -> None:
         O.pusher.register(record["deviceID"], body.get("push"), record.get("device"), record.get("model"))
     except Exception as error:  # noqa: BLE001
         log(f"通知の登録を覚えられませんでした: {error!r}")
+    # 時計の抜けの原因の記録を、日ごとのファイルに重ねる（時刻と数だけ。2026-11-29。s41。s41gaptrail.py）
+    try:
+        if s41gaptrail.note(O.home, record, O.clock()) is not None and O.clock() - _S41_PRUNED[0] > 86400:
+            _S41_PRUNED[0] = O.clock()
+            s41gaptrail.prune(O.home, O.clock())
+    except Exception as error:  # noqa: BLE001 — 何があっても受け付けは続ける
+        log(f"時計の抜けの記録を残せませんでした: {error!r}")
     found = diag.concerns(record, O.clock())
     # 行の中身は記録に書かない（数だけ）
     log(f"実機の様子: {diag.label(record)}（build {record.get('build') or '—'}・{record.get('install') or '—'}）から "
@@ -345,6 +353,10 @@ def http_diag(handler, length: int) -> None:
         f"MetricKit {len(record.get('metrickit') or [])}" + (f"・気になる所 {len(found)}" if found else ""))
     write_summary()
     handler.send_json(200, {"ok": True})
+
+
+# s41: 時計の抜けの記録の古いファイルを最後に消した時刻（1 日 1 回）
+_S41_PRUNED = [0.0]
 
 
 # MARK: - 見回り（通知）

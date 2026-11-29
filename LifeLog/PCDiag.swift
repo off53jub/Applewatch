@@ -551,6 +551,12 @@ extension Pipeline {
         for (key, value) in S25UBook.diagState(self) { state[key] = value }
         // s26（2026-11-25。S26UBook.diagState。どれも省ける）: 時計が録り方の指図で動いているか（軽6）・操作待ちと機械がしたことの数
         for (key, value) in S26UBook.diagState(self) { state[key] = value }
+        // s41（2026-11-29）: 今日の時計の区切りの届くまでの遅れと、文字が 0 だった区切りの区間（時刻と数だけ。どれも省ける）
+        let s41Items = ledger.chunks.filter { $0.source == "watch" }.map {
+            S41GapTrail.LedgerItem(start: $0.start, end: $0.end, received: $0.received, transcribed: $0.transcribed, lines: $0.lines)
+        }
+        let s41 = S41GapTrail.phoneState(s41Items, day: S41GapTrail.dayKey(Date.now.timeIntervalSince1970))
+        for (key, value) in S41GapTrail.flattened(s41, prefix: S41GapTrail.phoneStateKey) { state[key] = value }
         return state
     }
 
@@ -611,6 +617,8 @@ extension Pipeline {
         // 時計の外出中の省電力（外出中か・マイクの束・変換しなかった数・省いた回数。2026-11-29。s39。どれも省ける）
         if WCSession.isSupported() {
             for (key, value) in S39WatchPower.phoneDetail(WCSession.default.receivedApplicationContext) { detail[key] = value }
+            // 時計の抜けの原因の記録（止まりと戻り・捨てた区間・休み・届いていない区間。2026-11-29。s41。どれも省ける）
+            for (key, value) in S41GapTrail.phoneDetail(WCSession.default.receivedApplicationContext) { detail[key] = value }
         }
         UserDefaults.standard.set(detail, forKey: PCDiag.watchDetailKey)
         S21Book.noteWatch(state)

@@ -271,6 +271,8 @@ final class WatchRecorder: NSObject {
     /// 止めるボタンで止めたときだけ「録音中だった」を消す（自動再開しない）。
     func stopByUser() {
         UserDefaults.standard.set(false, forKey: Self.wasRecordingKey)
+        // 止まったまま本人が止めたら、その止まりは「本人が止めた」で閉じる（s41 の 1）
+        S41WatchGapSide.resumed(byUser: true)
         stop()
     }
 
@@ -319,6 +321,8 @@ final class WatchRecorder: NSObject {
         }
         engine.prepare()
         try engine.start()
+        // マイクがまた流れた: まだ戻っていない止まりを閉じる（2026-11-29。s41 の 1）
+        S41WatchGapSide.resumed()
     }
 
     private func stopEngine() {
@@ -385,9 +389,14 @@ final class WatchRecorder: NSObject {
         let drop = VoiceGate.shouldDrop(tonalFrames: voiceFrames, enabled: VoiceGate.effective, meeting: meetingOn)
         if peakDB < -50 {
             try? FileManager.default.removeItem(at: url)
+            // 捨てた区間を残す（2026-11-29。s41 の 2）
+            S41WatchGapSide.dropped(start: WatchDelivery.startDate(url.lastPathComponent, zone: .current), end: now,
+                                    kind: S41GapTrail.droppedSilent)
         } else if drop, !S21Watch.shouldSampleNoVoice(name: url.lastPathComponent) {
             try? FileManager.default.removeItem(at: url)
             VoiceGate.noteDropped()
+            S41WatchGapSide.dropped(start: WatchDelivery.startDate(url.lastPathComponent, zone: .current), end: now,
+                                    kind: S41GapTrail.droppedNoVoice)
         } else {
             // 捨てるはずだった区切りのうち 1 割は、印を付けて送る（家の PC が本当に声が無かったかを数える。s21 の 精7）
             if drop {
@@ -688,6 +697,8 @@ final class WatchRecorder: NSObject {
         interruptedSince = nil
         sender.countToday(HolidayRules.stallsKey)
         sender.noteStall(code)
+        // 止まった時刻ときっかけ（2026-11-29。s41 の 1。S41WatchGapSide）
+        S41WatchGapSide.stopped(S41GapTrail.stallCause(code))
         message = reason + "（自動で試し直しています）"
         stopEngine()
         // iPhone には「いまは録音していない」と知らせる（「録音しているつもり」は残る）
@@ -759,7 +770,10 @@ final class WatchRecorder: NSObject {
                     self.sender.countToday(HolidayRules.interruptionsKey)
                     // 始まりと理由を残す（2026-11-23。s23 の 止1・止5）
                     self.s23Way = "ended"
-                    S23WatchRec.began(S23Rec.reasonCode(raw: why, inCall: false, began: .now))
+                    let code = S23Rec.reasonCode(raw: why, inCall: false, began: .now)
+                    S23WatchRec.began(code)
+                    // 止まった時刻ときっかけ（2026-11-29。s41 の 1）
+                    S41WatchGapSide.stopped(S41GapTrail.interruptionCause(code))
                 }
                 self.finishChunk()
                 // 「終わった」の知らせが来ないこともあるので、1分たっても止まったままなら自分で再開する。
@@ -812,6 +826,7 @@ final class WatchRecorder: NSObject {
         Task { @MainActor in
             guard self.isRecording, !S23Rec.isOn(S23Rec.legacyKey) else { return }
             S23WatchRec.count("mediaReset")
+            S41WatchGapSide.stopped(S41GapTrail.Cause.mediaReset.rawValue)
             self.stopEngine()
             self.restartEngine()
         }
@@ -830,6 +845,7 @@ final class WatchRecorder: NSObject {
             if self.engine.isRunning {
                 self.reopenIfNeeded()
             } else {
+                S41WatchGapSide.stopped(S41GapTrail.Cause.route.rawValue)
                 self.restartEngine()
             }
         }
@@ -1124,6 +1140,8 @@ final class ChunkWriter: @unchecked Sendable {
             return
         }
         resting = false
+        // 静かで書かなかったあいだを残す（1 分以上だけ。2026-11-29。s41 の 2）
+        if let since = restingSince { S41WatchGapSide.rested(since: since) }
         restingSince = nil
         sender.restingSince = nil
         peak = 0
@@ -1184,6 +1202,7 @@ final class ChunkWriter: @unchecked Sendable {
         levels.reset()
         file = nil
         url = nil
+        if resting, let since = restingSince { S41WatchGapSide.rested(since: since) }
         resting = false
         restingSince = nil
         preRoll.removeAll()
