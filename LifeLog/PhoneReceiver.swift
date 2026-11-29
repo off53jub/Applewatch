@@ -26,6 +26,8 @@ final class PhoneReceiver: NSObject, WCSessionDelegate {
     var onNewPerson: (@MainActor (Date) -> Void)?
     /// 時計で会議モードを始めた・終えた
     var onMeeting: (@MainActor (Bool) -> Void)?
+    /// 時計で「届くのは後でいい（電池優先）」を切り替え、こちらより新しかった（2026-11-29。s40）
+    var onBatteryFirst: (@MainActor () -> Void)?
     /// 時計で「違う、〇〇さん」と言った（言った言葉と時刻。2026-11-19。s18。KnowMe.swift）
     var onVoiceFix: (@MainActor (String, Date) -> Void)?
     /// 時計の「お酒 +1」（2026-11-21。s19 の 休30）
@@ -395,6 +397,10 @@ final class PhoneReceiver: NSObject, WCSessionDelegate {
         }
         if let on = userInfo["meeting"] as? Bool {
             Task { @MainActor in self.onMeeting?(on) }
+        }
+        // 時計の「電池優先」（時刻つき。新しいときだけ使う。2026-11-29。s40）
+        if S40BatteryFirst.receive(userInfo) {
+            Task { @MainActor in self.onBatteryFirst?() }
         }
         if let text = userInfo["voiceFix"] as? String, let at = userInfo["at"] as? Double {
             Task { @MainActor in self.onVoiceFix?(text, Date(timeIntervalSince1970: at)) }

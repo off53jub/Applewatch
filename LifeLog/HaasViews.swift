@@ -87,6 +87,9 @@ struct HomePCView: View {
             // 家の Wi-Fi にいるとき、時計から PC に直接送る（2026-11-07。WatchDirect.swift・LifeLogWatch/WatchPC.swift）
             Section {
                 Toggle("時計から家の PC に直接送る", isOn: $pc.watchDirect)
+                    .disabled(pipeline.batteryFirst)
+                // 電池優先（s40）のあいだ、時計は充電中だけ直接送る（保存されている設定は変えない）
+                if pipeline.batteryFirst { Text("電池優先のあいだは、時計が充電中のときだけ使います").font(.caption).foregroundStyle(LL.dim) }
                 // いまの道（PC の外の道があるか。2026-11-07。WatchDirect.swift）
                 if let route = pc.watchRouteText {
                     Text(route).font(.caption).foregroundStyle(LL.dim)

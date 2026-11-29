@@ -134,7 +134,7 @@ final class S26UBook {
 
     private func resendWatchPlanIfDue(_ pipeline: Pipeline, now: Date) {
         let combo = S22Watch.hourlyNow(now: now)
-            ?? RecordingExperiment.combo(on: RecordingExperiment.isOn, start: RecordingExperiment.start, meeting: false, now: now)
+            ?? RecordingExperiment.combo(on: RecordingExperiment.active, start: RecordingExperiment.start, meeting: false, now: now)
         let plan = S26UWatchPlan.make(base: ChunkCutter.length, combo: combo, now: now)
         guard S26UWatchPlan.shouldSend(plan, last: S26UWatchPlan.lastSent, now: now) else { return }
         pipeline.receiver.sendSettings(skipSilence: pipeline.skipSilence, held: pipeline.recordingHeld)

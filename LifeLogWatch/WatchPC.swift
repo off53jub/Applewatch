@@ -259,6 +259,11 @@ final class WatchPC: @unchecked Sendable {
                                         now: now.timeIntervalSince1970)
         // 外出中は家の PC に直接送らない（iPhone に渡すだけ）。溜まり続けて時計が自分で送り直したあとの 30 分だけは試す（2026-11-29。s39 の 8）
         let rescueWindow = S24Watch.rescueOn && defaults.double(forKey: S24Watch.rescueUntilKey) > now.timeIntervalSince1970
+        // 電池優先（s40）のあいだは直接送らない（充電中と送り直しの窓だけは試す）
+        guard S40BatteryFirst.directAllowed(on: S40BatteryFirst.isOn(defaults: defaults), charging: charging, rescueWindow: rescueWindow) else {
+            Self.remember(Self.skipKey, "電池優先（iPhone に渡すだけ）")
+            return false
+        }
         guard S39WatchPower.directAllowed(away: S39WatchPowerSide.away, on: S39WatchPowerSide.on, rescueWindow: rescueWindow) else {
             S39WatchPowerSide.count("pc")
             Self.remember(Self.skipKey, "外出中（iPhone に渡すだけ）")

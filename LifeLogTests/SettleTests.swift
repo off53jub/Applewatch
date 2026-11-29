@@ -52,7 +52,8 @@ final class SettleTests: XCTestCase {
         XCTAssertEqual(RecordingExperiment.bitrate(combo: combo, meeting: false, meetingRate: 48_000), 48_000)
         XCTAssertEqual(RecordingExperiment.bitrate(combo: nil, meeting: true, meetingRate: 48_000), 48_000)
         XCTAssertEqual(RecordingExperiment.bitrate(combo: nil, meeting: true, meetingRate: 32_000), 32_000)
-        XCTAssertEqual(RecordingExperiment.bitrate(combo: nil, meeting: false, meetingRate: 48_000), 32_000)
+        // いつもの音質は 2026-11-29 から 48kbps（s40）
+        XCTAssertEqual(RecordingExperiment.bitrate(combo: nil, meeting: false, meetingRate: 32_000), 48_000)
         XCTAssertEqual(RecordingExperiment.length(base: .short, combo: nil), .short)
         let day4 = RecordingExperiment.combo(on: true, start: "2026-11-16", meeting: false, now: at(2026, 11, 19, 10), calendar: cal)
         XCTAssertEqual(RecordingExperiment.length(base: .short, combo: day4), .normal)

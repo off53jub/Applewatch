@@ -47,7 +47,9 @@ enum S39WatchPowerSide {
         let far = S39WatchPower.outOfReach(reachable: reachable, queued: queued, oldestQueuedAge: oldest,
                                            lastFinishedAgo: lastFinished.map { now.timeIntervalSince($0) })
         let lan = defaults.double(forKey: lanSentKey)
-        let next = S39WatchPower.awayWhy(on: on, charging: charging, phoneAway: defaults.bool(forKey: HolidayRules.awayKey),
+        // 電池優先（s40）のあいだは「家を出ている」と同じに扱う（充電中・家の Wi-Fi で PC に届いた直後・s39 のスイッチがオフは今までどおり）
+        let phoneAway = S40BatteryFirst.phoneAway(defaults.bool(forKey: HolidayRules.awayKey), on: S40BatteryFirst.isOn(defaults: defaults))
+        let next = S39WatchPower.awayWhy(on: on, charging: charging, phoneAway: phoneAway,
                                          outOfReach: far, lanSentAgo: lan > 0 ? now.timeIntervalSince1970 - lan : nil)
         lock.withLock {
             why = next

@@ -47,6 +47,8 @@ final class WatchRecorder: NSObject {
     private(set) var crowdOn = HolidayRules.crowdActive(until: UserDefaults.standard.double(forKey: WatchSender.crowdUntilKey), now: .now)
     /// 外出モードで区切りを溜めているか（休8）
     private(set) var awayHolding = false
+    /// 届くのは後でいい（電池優先。iPhone と同じ。2026-11-29。s40。S40BatteryFirst）
+    private(set) var batteryFirst = S40BatteryFirst.isOn()
     /// 今日のお酒の杯数（時計の中の数。iPhone にも 1 杯ずつ送る。2026-11-21。s19 の 休30）
     private(set) var drinksToday = 0
     /// 今日録れた秒と、最後に届いた時刻（画面に出す。2026-11-22。s21 の 使5）
@@ -380,7 +382,7 @@ final class WatchRecorder: NSObject {
            let seconds = S21Watch.chunkSeconds(start: WatchDelivery.startDate(url.lastPathComponent, zone: .current), cut: now) {
             sender.noteRecorded(seconds, now: now)
         }
-        let drop = VoiceGate.shouldDrop(tonalFrames: voiceFrames, enabled: VoiceGate.enabled, meeting: meetingOn)
+        let drop = VoiceGate.shouldDrop(tonalFrames: voiceFrames, enabled: VoiceGate.effective, meeting: meetingOn)
         if peakDB < -50 {
             try? FileManager.default.removeItem(at: url)
         } else if drop, !S21Watch.shouldSampleNoVoice(name: url.lastPathComponent) {
@@ -416,6 +418,8 @@ final class WatchRecorder: NSObject {
         lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         updateBatterySaver()
         meetingOn = UserDefaults.standard.bool(forKey: "meetingOn")
+        let first = S40BatteryFirst.isOn()
+        if batteryFirst != first { batteryFirst = first }
         _ = crowdActiveNow()
         let holding = sender.awayHolding
         if awayHolding != holding { awayHolding = holding }
@@ -570,6 +574,15 @@ final class WatchRecorder: NSObject {
         sender.meeting(meetingOn)
         (meetingOn ? LLHaptic.started : LLHaptic.stopped).play()
         message = meetingOn ? "会議モードを始めました（音質を上げて録ります）" : "会議モードを終えました"
+    }
+
+    /// 届くのは後でいい（電池優先）を切り替える（iPhone にも伝わる。文字の中身は変わらない。2026-11-29。s40）
+    func toggleBatteryFirst() {
+        S40BatteryFirst.set(!S40BatteryFirst.isOn())
+        sender.batteryFirstChanged()
+        refreshStatus()
+        (batteryFirst ? LLHaptic.started : LLHaptic.stopped).play()
+        message = batteryFirst ? "電池優先にしました（録った分は充電中にまとめて送ります）" : "電池優先を終えました（いつもどおり送ります）"
     }
 
     /// iPhone からの知らせを、震わせて画面に出す

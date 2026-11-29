@@ -37,9 +37,14 @@ struct RecordingExperimentSection: View {
 
     var body: some View {
         Section {
-            Toggle("録り方の実験", isOn: $on)
-            LabeledContent("きょう", value: todayText)
-            if let start = RecordingExperiment.start {
+            // 2026-11-29 に終わり、音質は 48kbps に固定（s40。設定の値は残す）
+            if RecordingExperiment.ended {
+                Text(S40Accuracy.experimentEnded).font(.caption).foregroundStyle(LL.dim)
+            } else {
+                Toggle("録り方の実験", isOn: $on)
+                LabeledContent("きょう", value: todayText)
+            }
+            if !RecordingExperiment.ended, let start = RecordingExperiment.start {
                 ForEach(0..<RecordingExperiment.days, id: \.self) { i in
                     Text(Self.dayLine(start: start, index: i)).font(.caption).foregroundStyle(LL.dim)
                 }

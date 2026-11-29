@@ -32,7 +32,10 @@ enum RecordingExperiment {
     /// 会議モードか（時計は WatchSender が、iPhone は Pipeline.setMeeting が書く）
     static let meetingKey = "meetingOn"
     static let days = 4
-    static let defaultBitrate = 32_000
+    /// いつもの音質（2026-11-29 から 48kbps に固定。s40。S40Accuracy）
+    static let defaultBitrate = S40Accuracy.bitrate
+    /// 実験は 2026-11-29 に終わった（日替わりの組も 1 時間ごとの入れ替えも使わない。設定の値は残す。s40）
+    static let ended = true
     static let meetingBitrate = 48_000
 
     /// 4日分の組（順番は約束のとおり）
@@ -52,6 +55,9 @@ enum RecordingExperiment {
     }
 
     static var meetingNow: Bool { UserDefaults.standard.bool(forKey: meetingKey) }
+
+    /// 実験が効いているか（終わったあとは、設定がオンでも効かない）
+    static var active: Bool { !ended && isOn }
 
     // MARK: 決まり（決まった入力から決まった出力だけ）
 
@@ -106,6 +112,7 @@ enum RecordingExperiment {
 
     static func current(now: Date = .now) -> Combo? {
         // 1 時間ごとの入れ替え（本人がオンにした日から 8 日。初めはオフ。2026-11-22。s22 の 確24。S22Watch）が先
+        guard !ended else { return nil }
         if let hourly = S22Watch.hourlyNow(now: now) { return hourly }
         return combo(on: isOn, start: start, meeting: meetingNow, now: now)
     }
@@ -122,7 +129,8 @@ enum RecordingExperiment {
     /// iPhone が時計に送る設定に入れる（始まりの日が無ければ、ここで次の日を入れる）
     static func addSettings(to context: inout [String: Any], now: Date = .now) {
         if start == nil { start = firstDay(after: now) }
-        context[onKey] = isOn
+        // 終わったあとは時計にも「オフ」と伝える（古い時計も実験をやめる。s40）
+        context[onKey] = active
         context[startKey] = start ?? ""
     }
 
