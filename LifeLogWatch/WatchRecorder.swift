@@ -242,11 +242,6 @@ final class WatchRecorder: NSObject {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default)
-            // マイクを最初から 16kHz で受ける（書く音は今までと同じ 16kHz。直す場所がアプリから時計の音の仕組みに移るだけ。
-            // watchOS が聞かなければ 48kHz のまま届き、今までどおりアプリで直す。2026-12-01。s44）
-            if let rate = S44WatchMic.preferredRate(on: S44WatchMic.isOn()) {
-                try? session.setPreferredSampleRate(rate)
-            }
             try await session.activate()
             NotificationCenter.default.addObserver(
                 self, selector: #selector(interrupted(_:)),

@@ -18,8 +18,7 @@ enum S39WatchPower {
     /// 静かで休んでいるあいだは 16kHz への変換をしない（1）・マイクの音を大きめの束で受け取る（2）・休んでいるあいだの見張りを広げる（11）・
     /// 常時表示で暗いときは輪を動かさない（12）。場所を問わず書く中身は同じ
     static let quietKey = "s39.quietPower"
-    /// iPhone の設定から時計へ届ける鍵。s44 の「マイクを 16kHz で受ける」も同じ道で届ける（2026-12-01）
-    static let allKeys = [onKey, holidayAutoKey, quietKey, S44WatchMic.onKey]
+    static let allKeys = [onKey, holidayAutoKey, quietKey]
 
     static func isOn(_ key: String, defaults: UserDefaults = .standard) -> Bool {
         defaults.object(forKey: key) as? Bool ?? true

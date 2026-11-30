@@ -128,9 +128,6 @@ enum S39WatchPowerSide {
         lock.withLock { tap.add(day: day, frames: frames, rate: rate) }
     }
 
-    /// 最後に届いたマイクの音の速さ（まだ届いていなければ 0。s44 の電池の見本の印に使う）
-    static var tapRate: Double { lock.withLock { tap.rate } }
-
     // MARK: - 数と様子
 
     /// 今日の数に 1 足す（外出中なので省いた回数など）

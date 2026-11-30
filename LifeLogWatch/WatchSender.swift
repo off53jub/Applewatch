@@ -430,9 +430,8 @@ final class WatchSender: NSObject, WCSessionDelegate {
             let added = HolidayRules.addingSample(samples, time: now, level: battery.level, holding: holding,
                                                   charging: battery.charging)
             let marked = S39WatchPower.markingLast(added, saving: S39WatchPowerSide.on && S39WatchPowerSide.away)
-            // 6 つ目に「低電力モードなら 1」、7 つ目に「マイクが 16kHz で届いていたら 1」（2026-12-01。s44。前の 5 つは変えない）
-            defaults.set(S44WatchMic.markingLast(marked, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                                                 mic16k: S44WatchMic.is16k(S39WatchPowerSide.tapRate)),
+            // 6 つ目に「低電力モードなら 1」（2026-12-01。s44。前の 5 つは変えない）
+            defaults.set(S44WatchBattery.markingLast(marked, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled),
                          forKey: Self.batterySamplesKey)
         }
     }

@@ -422,8 +422,6 @@ struct S22SettingEntry: Identifiable {
         // （2026-11-29。s39。初めはオン。docs/s39-watch-away-power.md）
         defaults(S39WatchPower.onKey, "外出中は時計の電池を守る（守り・知らせ・振動を控える）", "時計", true, after: { _ in S21Book.settingsChanged?() }),
         defaults(S39WatchPower.quietKey, "時計が静かで休んでいるあいだの省電力（書く中身は同じ）", "時計", true, after: { _ in S21Book.settingsChanged?() }),
-        // 時計のマイクを最初から 16kHz で受ける（書く音は同じ 16kHz。2026-12-01。s44。初めはオン。次に録音を始めたときから効く）
-        defaults(S44WatchMic.onKey, "時計のマイクを 16kHz で受ける（書く中身は同じ）", "時計", true, after: { _ in S21Book.settingsChanged?() }),
         defaults(S21Book.shakeKey, "振って「いまの画面が変」を送る", "知らせ", true),
         defaults(S22Notices.trainKey, "電車の中で「いま 3 問だけ」", "知らせ", true),
         defaults(S22Notices.whoKey, "会話が終わってすぐ「誰と話した？」", "知らせ", false),
