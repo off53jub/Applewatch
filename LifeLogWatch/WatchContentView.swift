@@ -167,20 +167,28 @@ private struct RecordPage: View {
     @State private var more = false
     @State private var breathe = false
 
+    /// 「:」の色で見せる録音の様子（s43）
+    private var clockStatus: S43WatchClock.Status {
+        S43WatchClock.status(stalled: recorder.isStalled, unsent: recorder.unsent, lateAt: ChunkCutter.scaled(4),
+                             holding: recorder.awayHolding || recorder.batteryFirst)
+    }
+
     var body: some View {
         // 表に出すのは、よく使う 3 つ（使った回数で並べ替え。2026-11-21。s20 の 体20）。ほかは「ほか」の中
         let split = WatchAction.split(recording: recorder.isRecording)
         // 録音中で手首を下ろしているあいだは、時刻だけ（文字盤の代わり。押すところを出さない。2026-11-30。s43）
         if recorder.isRecording && dimmed {
-            WatchClockFace(recording: true)
+            WatchClockFace(status: clockStatus)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 8) {
                 // 録音中は、いちばん上に大きな時刻（手首を上げるたびに LifeLog が出ても時刻が読める。2026-11-30。s43）
+                // 1 画面ぶんの高さにして、輪とボタンは竜頭を回した下に置く（本人が選んだ「静かな文字盤」）
                 if recorder.isRecording {
-                    WatchClockFace(recording: true)
+                    WatchClockFace(status: clockStatus)
+                        .containerRelativeFrame(.vertical)
                         .id(S43WatchClock.topID)
                 }
                 // 輪＋大きな数字 1 つ（輪＝今日録れた時間・数字は切り替え。2026-11-22。s22 の 見16。WatchRing.swift）

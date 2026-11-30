@@ -21,8 +21,32 @@ final class S43WatchClockTests: XCTestCase {
 
     func testDateLineHasWeekday() {
         // 2026-11-30 は月曜
-        XCTAssertEqual(S43WatchClock.dateLine(at(10, 0), calendar: calendar), "11/30(月)")
-        XCTAssertEqual(S43WatchClock.dateLine(at(10, 0, day: 29), calendar: calendar), "11/29(日)")
+        XCTAssertEqual(S43WatchClock.dateLine(at(10, 0), calendar: calendar), "11/30 月")
+        XCTAssertEqual(S43WatchClock.dateLine(at(10, 0, day: 29), calendar: calendar), "11/29 日")
+    }
+
+    func testPartsHaveTwoDigitMinutesAndSeconds() {
+        let date = at(9, 5).addingTimeInterval(7)
+        let p = S43WatchClock.parts(date, calendar: calendar)
+        XCTAssertEqual(p.hour, "9")
+        XCTAssertEqual(p.minute, "05")
+        XCTAssertEqual(p.second, "07")
+    }
+
+    func testBatteryText() {
+        XCTAssertEqual(S43WatchClock.batteryText(0.72), "72%")
+        XCTAssertEqual(S43WatchClock.batteryText(1), "100%")
+        // 読めないときは出さない
+        XCTAssertNil(S43WatchClock.batteryText(-1))
+    }
+
+    func testStatusColorsOnlyWhatMatters() {
+        XCTAssertEqual(S43WatchClock.status(stalled: false, unsent: 0, lateAt: 4, holding: false), .ok)
+        XCTAssertEqual(S43WatchClock.status(stalled: false, unsent: 4, lateAt: 4, holding: false), .late)
+        // 外出モード・電池優先でわざと溜めているあいだは琥珀にしない
+        XCTAssertEqual(S43WatchClock.status(stalled: false, unsent: 30, lateAt: 4, holding: true), .ok)
+        // 止まっているのはいつも赤
+        XCTAssertEqual(S43WatchClock.status(stalled: true, unsent: 0, lateAt: 4, holding: true), .stopped)
     }
 
     func testGoHomeOnlyAfterTwoMinutesWhileRecording() {
