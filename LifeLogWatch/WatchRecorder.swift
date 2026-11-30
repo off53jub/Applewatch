@@ -216,6 +216,32 @@ final class WatchRecorder: NSObject {
         }
     }
 
+    /// アプリとショートカットで同じ 1 つを使う（作るときに iPhone とのつながりを始めるので、2 つ作らない。2026-12-01。s45）
+    static let shared = WatchRecorder()
+
+    /// ショートカットから始める（録音中なら何もしない。2026-12-01。s45。S45WatchShortcuts.swift）
+    func startFromShortcut() async {
+        guard !isRecording else { return }
+        await start()
+        if isRecording { LLHaptic.started.play() }
+    }
+
+    /// ショートカットから止める（録音中でなければ何もしない。止めるボタンと同じ扱いで、勝手に再開しない。s45）。
+    /// 止めるときはアプリが裏で起こされることがあり、起動したての「途中で止まっていた録音の再開」と重なるので、
+    /// 先に「録音中だった」を消し、始めている途中なら始め終わるのを待ってから止める（5 秒まで）。
+    func stopFromShortcut() async {
+        UserDefaults.standard.set(false, forKey: Self.wasRecordingKey)
+        await Task.yield()
+        var waited = 0
+        while starting, waited < 20 {
+            try? await Task.sleep(for: .milliseconds(250))
+            waited += 1
+        }
+        guard isRecording else { return }
+        stopByUser()
+        LLHaptic.stopped.play()
+    }
+
     func toggle() async {
         // 振動の型（始まった・止まった。2026-11-21。s20 の 体21。WatchDesign.swift）
         if isRecording {
