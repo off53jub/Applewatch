@@ -12,6 +12,10 @@ struct WatchContentView: View {
     /// 並びは開いたときに決め、見ている間は動かさない
     @State private var pages: [WatchPages.Page] = WatchPages.order(WatchPages.counts())
     @State private var current: WatchPages.Page = .record
+    /// 手首を下ろした（前面でなくなった）時刻。しばらく下ろしていたら、次に見たとき時刻に戻す（2026-11-30。s43）
+    @State private var leftAt: Date?
+    /// 増えたら、録音の画面をいちばん上（大きな時刻）まで戻す（s43）
+    @State private var homeToken = 0
 
     var body: some View {
         TabView(selection: $current) {
@@ -20,6 +24,12 @@ struct WatchContentView: View {
             }
         }
         .tabViewStyle(.verticalPage)
+        // しばらく手首を下ろしていたら、暗い画面のうちに録音の画面（大きな時刻）へ戻しておく（2026-11-30。s43）
+        .task(id: scenePhase) {
+            guard scenePhase != .active else { return }
+            try? await Task.sleep(for: .seconds(S43WatchClock.homeAfter))
+            if !Task.isCancelled, scenePhase != .active, recorder.isRecording { goHome() }
+        }
         // 2秒以上見ていたら1回と数える（めくって通り過ぎただけのものは数えない）
         .task(id: current) {
             try? await Task.sleep(for: .seconds(2))
@@ -28,6 +38,13 @@ struct WatchContentView: View {
         .onChange(of: scenePhase) { _, phase in
             // 画面が出ているか（外出中・画面が消えているあいだだけ様子の知らせを間引く。2026-11-29。s39 の 5）
             S39WatchPowerSide.setScreen(phase == .active)
+            // 録音中は、しばらく下ろしたあとに見たら大きな時刻から（裏で眠って上の待ちが動かなかったときの分。s43）
+            if phase == .active {
+                if S43WatchClock.goHome(leftAt: leftAt, now: .now, recording: recorder.isRecording) { goHome() }
+                leftAt = nil
+            } else if leftAt == nil {
+                leftAt = .now
+            }
             // 前面に出た・裏に回った時刻を残す（だれがアプリを前に戻しているかを後で分ける。2026-11-29。s41 の 4）
             S41WatchGapSide.phaseChanged(S41GapTrail.phaseCode(active: phase == .active, inactive: phase == .inactive),
                                          recording: recorder.isRecording, dimmed: isLuminanceReduced,
@@ -46,10 +63,16 @@ struct WatchContentView: View {
         }
     }
 
+    /// 録音の画面のいちばん上（大きな時刻）へ戻す（s43）
+    private func goHome() {
+        current = .record
+        homeToken += 1
+    }
+
     @ViewBuilder
     private func pageView(_ page: WatchPages.Page) -> some View {
         switch page {
-        case .record: RecordPage()
+        case .record: RecordPage(homeToken: homeToken)
         case .tasks: TasksPage()
         case .next: NextEventPage()
         case .last: LastTalkPage()
@@ -132,8 +155,12 @@ private struct NothingYet: View {
 // MARK: - 録音（前と同じ）
 
 private struct RecordPage: View {
+    /// 増えたら、いちばん上（大きな時刻）まで戻す（2026-11-30。s43）
+    var homeToken = 0
     @Environment(WatchRecorder.self) private var recorder
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 常時表示で暗いまま（手首を下ろしている）か（s43）
+    @Environment(\.isLuminanceReduced) private var dimmed
     /// 「違う、〇〇さん」（押すと音声入力。2026-11-19。s18）
     @State private var fix = ""
     /// 「ほか」を開いているか（2026-11-21。s20 の 体20）
@@ -143,8 +170,19 @@ private struct RecordPage: View {
     var body: some View {
         // 表に出すのは、よく使う 3 つ（使った回数で並べ替え。2026-11-21。s20 の 体20）。ほかは「ほか」の中
         let split = WatchAction.split(recording: recorder.isRecording)
+        // 録音中で手首を下ろしているあいだは、時刻だけ（文字盤の代わり。押すところを出さない。2026-11-30。s43）
+        if recorder.isRecording && dimmed {
+            WatchClockFace(recording: true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 8) {
+                // 録音中は、いちばん上に大きな時刻（手首を上げるたびに LifeLog が出ても時刻が読める。2026-11-30。s43）
+                if recorder.isRecording {
+                    WatchClockFace(recording: true)
+                        .id(S43WatchClock.topID)
+                }
                 // 輪＋大きな数字 1 つ（輪＝今日録れた時間・数字は切り替え。2026-11-22。s22 の 見16。WatchRing.swift）
                 WatchRing(recording: recorder.isRecording, recorded: recorder.recordedToday, unsent: recorder.unsent,
                           waiting: recorder.board.info?.reviewWaiting) {
@@ -225,7 +263,10 @@ private struct RecordPage: View {
                 .multilineTextAlignment(.center)
             }
         }
+        .onChange(of: homeToken) { _, _ in proxy.scrollTo(S43WatchClock.topID, anchor: .top) }
+        }
         .onAppear { recorder.refreshDrinks() }
+        }
     }
 
     /// ボタン 1 つ（押した回数を数えて、よく使う順に並べる）
