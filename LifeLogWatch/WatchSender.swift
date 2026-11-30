@@ -429,7 +429,9 @@ final class WatchSender: NSObject, WCSessionDelegate {
             // 5 つ目に「外出の省電力が効いていたら 1」（2026-11-29。s39。前の 4 つは変えない）
             let added = HolidayRules.addingSample(samples, time: now, level: battery.level, holding: holding,
                                                   charging: battery.charging)
-            defaults.set(S39WatchPower.markingLast(added, saving: S39WatchPowerSide.on && S39WatchPowerSide.away),
+            let marked = S39WatchPower.markingLast(added, saving: S39WatchPowerSide.on && S39WatchPowerSide.away)
+            // 6 つ目に「低電力モードなら 1」（2026-12-01。s44。前の 5 つは変えない）
+            defaults.set(S44WatchBattery.markingLast(marked, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled),
                          forKey: Self.batterySamplesKey)
         }
     }
