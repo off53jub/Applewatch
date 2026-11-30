@@ -49,20 +49,21 @@ struct WatchClockFace: View {
                     Text(":").foregroundStyle(colonColor)
                     Text(p.minute)
                 }
-                .font(.system(size: 64, weight: .thin))
+                .font(.system(size: 54, weight: .thin))
                 .foregroundStyle(digits)
                 if seconds {
                     Text(p.second)
-                        .font(.system(size: 20, weight: .light))
+                        .font(.system(size: 18, weight: .light))
                         .foregroundStyle(LL.dim)
                 }
             }
             .monospacedDigit()
             .lineLimit(1)
-            .minimumScaleFactor(0.6)
+            .minimumScaleFactor(0.5)
+            // 秒が画面の端にあふれていた（11/30 の実機。64pt）。54pt にして、はみ出しそうなら縮める
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(S43WatchClock.dateLine(date) + " " + S43WatchClock.timeText(date)))

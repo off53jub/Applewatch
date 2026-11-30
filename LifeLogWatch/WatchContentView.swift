@@ -190,6 +190,8 @@ private struct RecordPage: View {
                     WatchClockFace(status: clockStatus)
                         .containerRelativeFrame(.vertical)
                         .id(S43WatchClock.topID)
+                    // 下の角に輪の頭がのぞいていた（11/30 の実機）。文字盤のあいだは輪が見えないよう、すき間をあける
+                    Color.clear.frame(height: S43WatchClock.belowGap)
                 }
                 // 輪＋大きな数字 1 つ（輪＝今日録れた時間・数字は切り替え。2026-11-22。s22 の 見16。WatchRing.swift）
                 WatchRing(recording: recorder.isRecording, recorded: recorder.recordedToday, unsent: recorder.unsent,

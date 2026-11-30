@@ -14,6 +14,9 @@ enum S43WatchClock {
     /// これより長く手首を下ろしていたら、次に見たとき録音の画面のいちばん上へ戻す（仮）
     static let homeAfter: TimeInterval = 120
 
+    /// 文字盤と輪のあいだのすき間。画面の下の角（安全域の外）に輪の頭がのぞかないようにする（11/30 の実機で見えていた）
+    static let belowGap: CGFloat = 48
+
     /// 録音の画面のいちばん上の印（ScrollViewReader で戻すため）
     static let topID = "s43.clock.top"
 
