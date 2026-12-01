@@ -75,8 +75,9 @@ struct S30WHomeView: View {
         LLList {
             S30WBandSection(note: note) { note = nil }
             S34ATestsSection()  // s34 円5 テストの進みの 1 行（いちばん上・あるときだけ。S34AViews.swift）
-            S34APromptSection()  // s34 円2 職場の Claude に貼る 1 つの文（あるときだけ。s36 の頼み方があるときは出さない）
-            S36AWorkSections()  // s36 大2・大4 頼み方（置く文・毎日の 1 語）・テストと不具合の数・仕事のことを聞く（あるときだけ。S36AViews.swift）
+            // s47（2026-12-01）: 職場の Claude への頼み方（置く文・毎日の 1 語・貼る文）は一回だけの設定なので、ここには出さない。
+            // 設定の「仕事の画面」の「職場の Claude への頼み方」へ移した（S47WorkPrompt.swift）。毎日の 1 語は「＋」の取り込む画面からもコピーできる
+            S36AWorkSections()  // s36 大2・大4 テストと不具合の数・仕事のことを聞く（あるときだけ。S36AViews.swift。頼み方は s47 で設定へ）
             if let screen {
                 S30WUpperSections(screen: screen, today: today)
             } else {

@@ -412,7 +412,7 @@ struct S36AStopView: View {
 /// 仕事タブに足すもの（頼み方・数・仕事のことを聞く）。中身が無ければ何も出さない
 struct S36AWorkSections: View {
     var body: some View {
-        S36APromptSection()
+        // 頼み方（S36APromptSection）は s47 で設定へ移した（S47WorkPrompt.swift）
         S36ANumbersSection()
         S36AAskWorkSection()
     }

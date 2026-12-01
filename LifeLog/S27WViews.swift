@@ -1325,6 +1325,10 @@ struct S27WSettingsSection: View {
                 NavigationLink { S27WRootView(link: .home) } label: {
                     Label("仕事の画面を開く", systemImage: "briefcase")
                 }
+                // s47（2026-12-01）: 仕事の画面のいちばん上から移した（一回だけの設定なので）
+                NavigationLink { S47WorkPromptScreen() } label: {
+                    Label("職場の Claude への頼み方", systemImage: "text.bubble")
+                }
             }
             S27WScreenSettingsSection()
         }
