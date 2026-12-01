@@ -55,6 +55,7 @@ struct ImportDigestIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         var pieces: [String] = []
+        var reads: [String] = []
         var photos: [Data] = []
         // s36 細1: "workphoto30" があれば 30 枚まで（無ければ 12）。超えた枚数は取り込む画面の中で知らせる（知らせは出さない）
         let cap: Int = S36APhotoRules.limit(S27WBook.pipeline?.homePC.features ?? [])
@@ -63,7 +64,7 @@ struct ImportDigestIntent: AppIntent {
         for file in images ?? [] {
             guard let image = UIImage(data: file.data) else { continue }
             let read: String = await Pipeline.recognizeText(image)
-            if !read.isEmpty { pieces.append(read) }
+            if !read.isEmpty { reads.append(read) }
             // s35: 写真そのものも縮めて預ける（取り込む画面の「入れる」のあと、家の PC が受けるときだけ送る）
             if photos.count >= cap {
                 dropped += 1
@@ -71,6 +72,9 @@ struct ImportDigestIntent: AppIntent {
                 photos.append(small)
             }
         }
+        // s49: 画面の飾りの行を落とし、写真どうしの重なりを 1 回に（S49DigestFix.swift）
+        let joined: String = S49OCR.join(reads)
+        if !joined.isEmpty { pieces.append(joined) }
         DigestInbox.putPhotos(photos, dropped: dropped)
         DigestInbox.put(pieces.joined(separator: "\n"))
         return .result()

@@ -496,7 +496,14 @@ struct WorkDigestImportView: View {
             problem = "文字を読み取れませんでした。明るいところで、まっすぐ撮ってみてください。"
             return
         }
-        addText(texts.joined(separator: "\n"), photo: true)
+        // s49: 画面の飾りの行を落とし、写真どうしの重なりを 1 回に（S49DigestFix.swift）
+        let joined: String = S49OCR.join(texts)
+        guard !joined.isEmpty else {
+            problem = "文字を読み取れませんでした。明るいところで、まっすぐ撮ってみてください。"
+            return
+        }
+        Tally.add("s49.ocr.join")
+        addText(joined, photo: true)
     }
 
     /// 文の後ろに足し、【日付】があれば日付に入れる
