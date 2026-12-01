@@ -9,6 +9,8 @@ import Foundation
 /// 30 分、録音を休む（一緒にいる人のために休むのと同じ仕組み。s20 の 体37）
 struct S22PauseThirtyIntent: AppIntent {
     static let title: LocalizedStringResource = "30 分録音を休む"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の録音を 30 分休みます（時計も）。30 分たつと自動で戻ります。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -25,6 +27,8 @@ struct S22PauseThirtyIntent: AppIntent {
 /// アプリを開かずに「いまの大事」の印を付ける
 struct S22MarkQuietlyIntent: AppIntent {
     static let title: LocalizedStringResource = "開かずに印を付ける"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog を開かずに、いまのところに「大事」の印を付けます。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -39,6 +43,8 @@ struct S22MarkQuietlyIntent: AppIntent {
 /// 今日のまとめ（会話の数・録った時間・今日までの頼まれごと・確かめ待ち・今日の三つ）を答える
 struct S22TodaySummaryIntent: AppIntent {
     static let title: LocalizedStringResource = "今日のまとめ"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の今日の会話の数・録った時間・今日までの頼まれごと・確かめ待ちの数を答えます。")
     /// 頼まれごとの頭が入るので、ロックを外してから
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
