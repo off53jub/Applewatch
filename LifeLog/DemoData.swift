@@ -116,6 +116,7 @@ enum DemoData {
         installS30W(base: base, now: now)  // s30 の仕事タブの写し（DemoDataS30W.swift）
         installS31A(base: base, now: now, talkStart: a)  // s31 の文字と声の結び（DemoDataS31A.swift。S30W の写しのあと）
         installS32A(base: base, now: now)  // s32 の AI の理解（DemoDataS32A.swift。S30W の写しのあと）
+        installS48(base: base, now: now)  // s48 案件の地図（DemoDataS48.swift。S32A のあと）
         installS33A(base: base, now: now)  // s33 の K33-1 の見本（DemoDataS33A.swift）
         installS34A(base: base, now: now)  // s34 の K34-1 の見本（DemoDataS34A.swift）
         installS36A(base: base, now: now)  // s36 の K36-1 の見本（DemoDataS36A.swift）
