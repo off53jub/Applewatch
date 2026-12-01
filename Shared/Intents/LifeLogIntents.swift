@@ -62,6 +62,8 @@ struct MeetingActivityAttributes: ActivityAttributes {
 struct ToggleRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     // Apple の決まりで、ショートカットの名前と説明に機種の名前（iPhone など）は書けない（ITMS-90626）
     static let title: LocalizedStringResource = "録音を始める・止める"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog を開かずに、この端末の録音を始めるか止めます。ロックしたままでも動きます。")
     /// ロックを外さなくても（Face ID なしで）動く
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
@@ -75,7 +77,7 @@ struct ToggleRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
 
 /// 録音を始める。ショートカットの自動化（家に着いたとき・家を出たとき）に使う。すでに録音中なら何もしない。
 struct StartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
-    static let title: LocalizedStringResource = "録音を始める（録音中なら何もしない）"
+    static let title: LocalizedStringResource = "この端末の録音をオンにする"
     static let description: IntentDescription? = IntentDescription("LifeLog を開かずに録音を始めます。すでに録音中なら何もしません。ショートカットの自動化に使います。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -88,7 +90,7 @@ struct StartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
 
 /// 録音を止める。録音中でなければ何もしない。
 struct StopRecordingIntent: AppIntent {
-    static let title: LocalizedStringResource = "録音を止める（録音中でなければ何もしない）"
+    static let title: LocalizedStringResource = "この端末の録音をオフにする"
     static let description: IntentDescription? = IntentDescription("LifeLog を開かずに録音を止めます。録音中でなければ何もしません。ショートカットの自動化に使います。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -114,6 +116,8 @@ struct StartRecordingInAppIntent: AppIntent {
 
 struct MarkIntent: AppIntent {
     static let title: LocalizedStringResource = "今のところに印を付ける"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let openAppWhenRun = true
 
     @MainActor

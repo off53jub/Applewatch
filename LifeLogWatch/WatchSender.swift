@@ -965,7 +965,22 @@ final class WatchSender: NSObject, WCSessionDelegate {
         if userInfo[S22Watch.resendNowKey] as? Bool == true { S22WatchSide.resendNow(self) }
         // iPhone の「録って」・電話が終わった・中断の練習（2026-11-23。s23 の 止10・止4・止15。S23WatchRec）
         S23WatchRec.received(userInfo)
+        // iPhone のショートカットの「時計の録音をオン／オフ」（2026-12-01。s46）
+        Self.s46Received(userInfo)
         onChange?()
+    }
+
+    /// iPhone が時計のアプリを起こしているあいだに送った頼み（いまは s46 の「時計の録音をオン／オフ」だけ）
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        Self.s46Received(message)
+    }
+
+    /// s46: 時計の録音をオン・オフする頼み（古い頼みは S46WatchCommand.decide が捨てる）
+    private static func s46Received(_ info: [String: Any]) {
+        guard let on = S46WatchCommand.decide(info) else { return }
+        Task { @MainActor in
+            if on { await WatchRecorder.shared.startFromPhone() } else { await WatchRecorder.shared.stopFromShortcut() }
+        }
     }
 
     /// iPhone の設定（無音のあいだは書かない、など）を受け取る

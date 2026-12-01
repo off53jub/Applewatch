@@ -29,6 +29,8 @@ enum S26APresetChoice: String, AppEnum {
 /// 軽7: 人のページを開く（Siri・ショートカット・ホーム画面から「◯◯さん」）
 struct S26AOpenPersonIntent: AppIntent {
     static let title: LocalizedStringResource = "人のページを開く"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("名前を言うと、LifeLog でその人のページを開きます。")
     static let openAppWhenRun = true
 
@@ -49,6 +51,8 @@ struct S26AOpenPersonIntent: AppIntent {
 /// 軽12: 今日の三つを取る（文で返す。ほかの動きにつなげられる）
 struct S26ATodayThreeIntent: AppIntent {
     static let title: LocalizedStringResource = "今日の三つを取る"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の今日の三つを、1 行ずつの文で返します。")
     /// タスクの中身なので、ロックを外してから
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -70,6 +74,8 @@ struct S26ATodayThreeIntent: AppIntent {
 /// 軽12: ◯◯さんの最近
 struct S26APersonRecentIntent: AppIntent {
     static let title: LocalizedStringResource = "この人の最近"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("名前を言うと、その人と最後に話したこと・次の一言・最近の会話を 3 つまで返します。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -87,6 +93,8 @@ struct S26APersonRecentIntent: AppIntent {
 /// 軽12: メモを足す（その日の一言として残し、休日のファイルと同じ道で母艦に届く。種類は memo・仮）
 struct S26AAddMemoIntent: AppIntent {
     static let title: LocalizedStringResource = "メモを足す"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("いまの時刻で、LifeLog にひとことのメモを残します（300 字まで）。")
     static let openAppWhenRun = false
 
@@ -105,6 +113,8 @@ struct S26AAddMemoIntent: AppIntent {
 /// 軽12: 録り方を替える
 struct S26ASetPresetIntent: AppIntent {
     static let title: LocalizedStringResource = "録り方を替える"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の録り方を、電池優先・早さ優先・精度優先のどれかにまとめて切り替えます。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
@@ -122,6 +132,8 @@ struct S26ASetPresetIntent: AppIntent {
 /// 軽12・集1: 体重を入れる（ヘルスケアに体重が無い日の書き出しに使う。ヘルスケアには書かない）
 struct S26AAddWeightIntent: AppIntent {
     static let title: LocalizedStringResource = "体重を入れる"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("体重（kg）を LifeLog に残します。ヘルスケアに体重が無い日は、これを母艦に送ります。")
     static let openAppWhenRun = false
 
@@ -138,6 +150,8 @@ struct S26AAddWeightIntent: AppIntent {
 /// 軽8: 朝のまとめ（今日の三つつき）と、次の予定の前の一枚を耳で（自分で押したときだけ読む）
 struct S26AListenDayIntent: AppIntent {
     static let title: LocalizedStringResource = "朝のまとめと次の予定を聞く"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("朝の「昨日と今日」（今日の三つつき）と、次の予定の前の一枚を、日本語の声で読み上げます。通勤のイヤホン向け。")
     static let openAppWhenRun = true
 

@@ -226,6 +226,20 @@ final class WatchRecorder: NSObject {
         if isRecording { LLHaptic.started.play() }
     }
 
+    /// iPhone のショートカット「時計の録音をオンにする」から始める（2026-12-01。s46）。
+    /// 先に「録音中だった」を立てておくので、裏で始めさせてもらえなかったときも、知らせを押す・アプリを開くと始まる
+    func startFromPhone() async {
+        guard !isRecording, !starting else { return }
+        UserDefaults.standard.set(true, forKey: Self.wasRecordingKey)
+        await start()
+        if isRecording {
+            LLHaptic.started.play()
+        } else {
+            sender.isRecording = false
+            notifyNotRecording("LifeLog を開くと録音を始めます。")
+        }
+    }
+
     /// ショートカットから止める（録音中でなければ何もしない。止めるボタンと同じ扱いで、勝手に再開しない。s45）。
     /// 止めるときはアプリが裏で起こされることがあり、起動したての「途中で止まっていた録音の再開」と重なるので、
     /// 先に「録音中だった」を消し、始めている途中なら始め終わるのを待ってから止める（5 秒まで）。

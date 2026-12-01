@@ -140,6 +140,8 @@ final class MorningSpeaker: NSObject, AVSpeechSynthesizerDelegate {
 /// 「記録に聞く」（Siri・ショートカット）。答えは Siri が声で読む
 struct AskRecordsIntent: AppIntent {
     static let title: LocalizedStringResource = "記録に聞く"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の記録（家の PC が使えれば、LINE・予定・お金なども）に質問して、声で答えます。")
     /// 記録の中身なので、ロックを外してから
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -160,6 +162,8 @@ struct AskRecordsIntent: AppIntent {
 /// 「朝のまとめを聞く」。アプリを開いて、朝の「昨日と今日」を日本語の声で読み上げる（2 分ほど）
 struct ListenMorningBriefIntent: AppIntent {
     static let title: LocalizedStringResource = "朝のまとめを聞く"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の朝の「昨日と今日」を、日本語の声で 2 分ほどで読み上げます。")
     static let openAppWhenRun = true
 

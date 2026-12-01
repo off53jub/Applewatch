@@ -3,56 +3,33 @@ import UIKit
 
 /// ショートカット App・アクションボタン・Siri から使える操作。
 struct LifeLogShortcuts: AppShortcutsProvider {
+    // s46（2026-12-01）: 本人が使うのは録音のオン・オフだけなので 4 つにした。前に並べていた「記録に聞く」「朝のまとめを聞く」
+    // 「印を付ける」などはショートカットの一覧にも出さない（isDiscoverable = false。コントロールセンターのボタンは今までどおり）
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: ToggleRecordingIntent(),
-                    phrases: ["\(.applicationName)で録音", "\(.applicationName)の録音を始める"],
-                    shortTitle: "録音を始める・止める",
-                    systemImageName: "record.circle")
         AppShortcut(intent: StartRecordingIntent(),
-                    phrases: ["\(.applicationName)の録音をオンにする"],
-                    shortTitle: "録音を始める",
+                    phrases: ["\(.applicationName)の録音をオンにする", "\(.applicationName)で録音"],
+                    shortTitle: "この端末の録音をオン",
                     systemImageName: "record.circle.fill")
         AppShortcut(intent: StopRecordingIntent(),
                     phrases: ["\(.applicationName)の録音をオフにする"],
-                    shortTitle: "録音を止める",
+                    shortTitle: "この端末の録音をオフ",
                     systemImageName: "stop.circle")
-        // Apple の決まりで、ここに並べられるのは 10 個まで。2026-11-15 に「記録に聞く」「朝のまとめを聞く」（VoiceAsk.swift）を入れ、
-        // 「開いて録音を始める」（iPad 用）と「支払いを記録」（ウォレットのオートメーションから呼ぶもの）を外した。
-        // 外した 2 つも、ショートカット App の「アクション」とオートメーションからは今までどおり使える
-        AppShortcut(intent: AskRecordsIntent(),
-                    phrases: ["\(.applicationName)の記録に聞く", "\(.applicationName)に聞く"],
-                    shortTitle: "記録に聞く",
-                    systemImageName: "questionmark.bubble")
-        AppShortcut(intent: ListenMorningBriefIntent(),
-                    phrases: ["\(.applicationName)で朝のまとめを聞く"],
-                    shortTitle: "朝のまとめを聞く",
-                    systemImageName: "speaker.wave.2")
-        AppShortcut(intent: MarkIntent(),
-                    phrases: ["\(.applicationName)で印を付ける"],
-                    shortTitle: "印を付ける",
-                    systemImageName: "star.fill")
-        AppShortcut(intent: RecentWordsIntent(),
-                    phrases: ["\(.applicationName)でさっき何て言った", "\(.applicationName)の直近の記録"],
-                    shortTitle: "さっき何て言った？",
-                    systemImageName: "text.bubble")
-        AppShortcut(intent: LastTalkIntent(),
-                    phrases: ["\(.applicationName)で前回の話"],
-                    shortTitle: "この人と前回何を話した？",
-                    systemImageName: "person.bubble")
-        AppShortcut(intent: HomeworkIntent(),
-                    phrases: ["\(.applicationName)で今日の宿題", "\(.applicationName)の今日やること"],
-                    shortTitle: "今日の宿題",
-                    systemImageName: "checklist")
-        AppShortcut(intent: ImportDigestIntent(),
-                    phrases: ["\(.applicationName)に仕事のまとめを取り込む"],
-                    shortTitle: "仕事のまとめを取り込む",
-                    systemImageName: "doc.text")
+        AppShortcut(intent: WatchRecordOnIntent(),
+                    phrases: ["\(.applicationName)で時計の録音をオンにする"],
+                    shortTitle: "時計の録音をオン",
+                    systemImageName: "applewatch.radiowaves.left.and.right")
+        AppShortcut(intent: WatchRecordOffIntent(),
+                    phrases: ["\(.applicationName)で時計の録音をオフにする"],
+                    shortTitle: "時計の録音をオフ",
+                    systemImageName: "applewatch.slash")
     }
 }
 
 /// 「今日の宿題」（2026-11-10）。期限を過ぎた・今日までの仕事の頼まれごとと、今日の仕事のまとめの宿題を答える
 struct HomeworkIntent: AppIntent {
     static let title: LocalizedStringResource = "今日の宿題"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の頼まれごと帳から、今日までの仕事のものを5つまで答えます。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
@@ -146,6 +123,8 @@ enum DigestInbox {
 /// 「さっき何て言った？」（2026-11-06）。直近10分の記録の最後の3行を読み上げる
 struct RecentWordsIntent: AppIntent {
     static let title: LocalizedStringResource = "さっき何て言った？"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("LifeLog の直近10分の記録から、最後の3行を答えます。")
     /// 記録の中身なので、ロックを外してから
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
@@ -159,6 +138,8 @@ struct RecentWordsIntent: AppIntent {
 /// 「この人と前回何を話した？」（2026-11-06）
 struct LastTalkIntent: AppIntent {
     static let title: LocalizedStringResource = "この人と前回何を話した？"
+    // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
+    static let isDiscoverable = false
     static let description: IntentDescription? = IntentDescription("名前を言うと、その人と話したいちばん新しい会話の見出しと要点を答えます。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
