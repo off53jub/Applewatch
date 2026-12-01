@@ -176,6 +176,11 @@ final class S27WBook {
 
     private func apply(_ next: S27WBoard, now: Date) {
         board = next
+        // s49: Claude で読み直したまとめの文が届いていれば、アプリの帳の「写真から」の文を入れ替える
+        if !next.digestFix.isEmpty, let digests = Self.pipeline?.workDigests {
+            let n: Int = digests.applyFixes(next.digestFix, now: now)
+            if n > 0 { Tally.add("s49.fix", n) }
+        }
         fetchedAt = now
         UserDefaults.standard.set(now, forKey: Self.fetchedKey)
         mask = S27WMask.make(next)

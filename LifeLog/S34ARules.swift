@@ -786,7 +786,8 @@ enum S34APhotoRules {
 
     /// 1 つの組の文（頼み方の行を外し、重なりを除いてつないだもの）
     static func text(of group: [S34AShot]) -> String {
-        join(group.sorted { $0.at < $1.at }.map { dropPrompt($0.text) })
+        // s49: 画面の飾りの行を落としてからつなぐ（重なりも見つけやすくなる。S49DigestFix.swift）
+        S49OCR.join(group.sorted { $0.at < $1.at }.map { dropPrompt($0.text) })
     }
 
     /// 取り込む日ごとの文。【日付】が 2 つ以上あれば日ごとに分け、1 つなら【日付】の日、無ければ撮った日

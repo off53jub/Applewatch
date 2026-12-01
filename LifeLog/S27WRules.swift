@@ -532,10 +532,12 @@ struct S27WBoard: Decodable, Equatable, Sendable {
     var know: S32AKnow?
     /// s48（2026-12-02）: 案件の地図（一枚・フェーズ・体制・仕組み・柱）。省ける・壊れていても K2 は読める（S48CaseMap.swift）
     var caseMap: S48CaseMap?
+    /// s49（2026-12-02）: 家の PC で Claude が読み直した仕事のまとめの文（id ごと）。省ける（S49DigestFix.swift）
+    var digestFix: [S49DigestFix] = []
 
     enum CodingKeys: String, CodingKey {
         case available, version, counts, today, diff, projects, people, side, report
-        case generatedAt = "generated_at", asOf = "as_of", monthlyOther = "monthly_other", caseMap = "case_map"
+        case generatedAt = "generated_at", asOf = "as_of", monthlyOther = "monthly_other", caseMap = "case_map", digestFix = "digest_fix"
     }
 
     init() {}
@@ -556,6 +558,7 @@ struct S27WBoard: Decodable, Equatable, Sendable {
         report = c.s27w(.report)
         know = S32AKnow.read(decoder)
         caseMap = c.s27w(.caseMap)
+        digestFix = c.s27wList(.digestFix)
     }
 
     func project(_ id: String) -> S27WProject? { projects.first { $0.id == id } }
