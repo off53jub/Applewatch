@@ -359,8 +359,9 @@ final class Pipeline {
                 let end = start.addingTimeInterval(Self.duration(of: url))
                 Latency.noteChunk(url.lastPathComponent, start: start, end: end, arrived: end, watch: false)
                 // 車につないでいたあいだの区切りには「車内」の印（2026-11-21。s19 の 休13）
+                // どのマイクで録ったか（DJI などの外付けは "external"。家の PC が場面ごとのマイクを比べる。2026-12-02。s51）
                 homePC.enqueueJob(url, hints: keywords(for: vocabularyContext(at: start)),
-                                  car: carAudio.connected(from: start, to: end))
+                                  car: carAudio.connected(from: start, to: end), mic: recorder.lastChunkMic)
             }
             processQueue()
         }
@@ -1560,7 +1561,11 @@ final class Pipeline {
             standby.resume()
             // 生の英語（OSStatus error 560557684 など）は出さず、やさしい 1 行に（2026-11-24。S23StartFail.swift）
             let background = UIApplication.shared.applicationState != .active
-            let why = S23StartFail.reason(error, background: background)
+            var why = S23StartFail.reason(error, background: background)
+            // 録音中の表示（ライブアクティビティ）を出せなかったわけを足す（出せないと iOS は裏からの録音を断る。2026-12-02。s51）
+            if fromButton, let problem = RecordingActivity.lastProblem {
+                why += "\n録音中の表示を出せませんでした（" + problem + "）。"
+            }
             message = "録音を始められませんでした: " + why
             Tally.add("s23.start.fail." + S23StartFail.code(error))
             if fromButton, stopAlertsOn {

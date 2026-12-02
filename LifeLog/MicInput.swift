@@ -90,16 +90,62 @@ enum MicChoice {
         return options
     }
 
-    /// 今つながっているマイクから選び直す（録音中に呼ぶ）。選んだマイクが変わったら true
+    /// イヤホン（AirPods など）がマイクを取ったので、イヤホンがつながっているあいだは iPhone のマイクに譲っている（s51）
+    @MainActor static var yieldedToEarphones = false
+
+    /// イヤホンらしい Bluetooth のマイクか
+    static func isEarphoneMic(_ port: Port?) -> Bool {
+        guard let port else { return false }
+        return [.bluetoothHFP, .bluetoothLE].contains(port.type) && looksLikeEarphones(port.name)
+    }
+
+    /// 選ぶマイク（choose）に、イヤホンに譲っているあいだの決まりを足したもの（2026-12-02。s51）。
+    /// 譲っているあいだは、Bluetooth のマイク（DJI など）の代わりに iPhone のマイクにする（AirPods は曲の出口だけにする）
+    static func target(_ ports: [Port], mode: Mode, bluetooth: Bool, yielded: Bool) -> Port? {
+        let pick = choose(ports, mode: mode, bluetooth: bluetooth)
+        guard yielded, let pick, [.bluetoothHFP, .bluetoothLE].contains(pick.type) else { return pick }
+        return ports.first { $0.type == .builtInMic } ?? pick
+    }
+
+    /// 選び直したあと、iPhone のマイクに譲るか（iOS が「Bluetooth のマイク」と「イヤホンの曲」を同時に許さないとき）。
+    /// - 実際のマイクがイヤホンのまま（DJI に戻せなかった）
+    /// - マイクは DJI に戻ったが、イヤホンがつながっているのに音の出口がイヤホンでなくなった（曲が DJI に行って聞こえない）
+    static func shouldYield(current: Port?, pick: Port?, earphonesHere: Bool = false, outputToEarphones: Bool = true) -> Bool {
+        guard let pick, pick.type != .builtInMic else { return false }
+        if current?.uid != pick.uid { return isEarphoneMic(current) }
+        return [.bluetoothHFP, .bluetoothLE].contains(pick.type) && earphonesHere && !outputToEarphones
+    }
+
+    /// 今つながっているマイクから選び直す（録音中に呼ぶ）。選んだマイクが変わったら true。
+    /// s51（2026-12-02）: AirPods をつなぐと、iOS がマイクを AirPods に替えるのに、前は「伝えた希望」だけを見て戻していなかった。
+    /// 今は実際のマイク（currentRoute）を見て、違えば選び直す。それでもイヤホンに取られるなら、iPhone のマイクに譲る
     @MainActor @discardableResult
     static func apply(_ session: AVAudioSession = .sharedInstance()) -> Bool {
         let inputs = session.availableInputs ?? []
         let ports = inputs.map { Port(type: $0.portType, uid: $0.uid, name: $0.portName) }
-        let pick = choose(ports, mode: mode, bluetooth: bluetoothOn)
+        // イヤホンが外れたら、譲るのをやめる（DJI に戻す）
+        if yieldedToEarphones, !ports.contains(where: { isEarphoneMic($0) }) { yieldedToEarphones = false }
+        let pick = target(ports, mode: mode, bluetooth: bluetoothOn, yielded: yieldedToEarphones)
         var changed = false
         if let pick, let desc = inputs.first(where: { $0.uid == pick.uid }) {
-            if session.preferredInput?.uid != desc.uid {
+            let current = session.currentRoute.inputs.first?.uid
+            if session.preferredInput?.uid != desc.uid || current != desc.uid {
+                if session.preferredInput?.uid == desc.uid {
+                    // 希望は同じなのに実際は違う（イヤホンに取られた）。同じ希望を出し直しても効かないので、一度外してから出す
+                    try? session.setPreferredInput(nil)
+                    Tally.add("s51.mic.reassert")
+                }
                 try? session.setPreferredInput(desc)
+                changed = true
+            }
+            let now = session.currentRoute.inputs.first.map { Port(type: $0.portType, uid: $0.uid, name: $0.portName) }
+            let earphonesHere = ports.contains { isEarphoneMic($0) }
+            let outputToEarphones = session.currentRoute.outputs.contains { looksLikeEarphones($0.portName) }
+            if shouldYield(current: now, pick: pick, earphonesHere: earphonesHere, outputToEarphones: outputToEarphones),
+               let built = inputs.first(where: { $0.portType == .builtInMic }) {
+                yieldedToEarphones = true
+                try? session.setPreferredInput(built)
+                Tally.add("s51.mic.yield")
                 changed = true
             }
         } else if session.preferredInput != nil {
@@ -126,6 +172,54 @@ enum MicChoice {
         case .carAudio: "車のマイク"
         default: "そのほかのマイク"
         }
+    }
+
+    /// 名前がマイクらしい（Bluetooth でつないだ DJI・RØDE などのワイヤレスマイク）
+    private static let micWords = ["dji", "rode", "røde", "hollyland", "lark", "wireless go", "mic", "マイク"]
+
+    static func looksLikeMic(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return micWords.contains { lower.contains($0) }
+    }
+
+    /// POST /jobs に付ける mic（家の PC の s26 聞2 が受ける値。2026-12-02。s51）。
+    /// USB・受信機・有線・名前がマイクらしい Bluetooth（DJI など）は "external"、イヤホンらしい Bluetooth は "airpods"、
+    /// そのほかの Bluetooth（車のハンズフリーなど）は "bluetooth"、iPhone のマイクは "builtin"。分からなければ nil（付けない）
+    static func jobParam(type: AVAudioSession.Port, name: String) -> String? {
+        switch type {
+        case .builtInMic: return "builtin"
+        case .usbAudio, .lineIn, .headsetMic: return "external"
+        case .bluetoothHFP, .bluetoothLE:
+            if looksLikeEarphones(name) { return "airpods" }
+            return looksLikeMic(name) ? "external" : "bluetooth"
+        default: return nil
+        }
+    }
+
+    /// 今録っているマイクの mic（録っていなければ nil）
+    static func currentParam(_ session: AVAudioSession = .sharedInstance()) -> String? {
+        guard let input = session.currentRoute.inputs.first else { return nil }
+        return jobParam(type: input.portType, name: input.portName)
+    }
+}
+
+/// 1 つの区切りのあいだに使ったマイク（2026-12-02。s51）。区切りのあいだにマイクが変わった・分からないときは付けない
+/// （家の PC は区切りごとにしか数えられないので、混ざった区切りを外付けとして数えないため）
+struct ChunkMic: Equatable {
+    private var seen: Set<String> = []
+    private var unknown = false
+
+    mutating func note(_ value: String?) {
+        if let value { seen.insert(value) } else { unknown = true }
+    }
+
+    /// 区切りを渡すときの値。渡したら、今のマイクから数え直す
+    mutating func take(current: String?) -> String? {
+        let out = !unknown && seen.count == 1 ? seen.first : nil
+        seen = []
+        unknown = false
+        note(current)
+        return out
     }
 }
 
@@ -164,6 +258,8 @@ final class MicRoute {
         guard recording, !kind.isEmpty else { return "録音していません" }
         var out = name.isEmpty || name == kind ? kind : name + "（" + kind + "）"
         if channels >= 2 { out += "・左右2チャンネル" + (StereoMic.isOn ? "（" + StereoMic.selfSideLabel + "）" : "") }
+        // s51: AirPods などがつながっているあいだ、Bluetooth のマイクの代わりに iPhone のマイクで録っている
+        if MicChoice.yieldedToEarphones { out += "・イヤホンがつながっているあいだの代わり" }
         return out
     }
 

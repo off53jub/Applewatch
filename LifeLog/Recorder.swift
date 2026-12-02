@@ -21,6 +21,10 @@ final class Recorder: NSObject {
     /// 流し直しを試す係（中断の始まりから 1 分後と、失敗したあとの試し直し）
     private var resumeTask: Task<Void, Never>?
 
+    /// いまの区切りのあいだに使ったマイクと、最後に渡した区切りのマイク（POST /jobs の mic。2026-12-02。s51。MicInput.swift）
+    private var chunkMic = ChunkMic()
+    private(set) var lastChunkMic: String?
+
     private var engine: AVAudioEngine?
     private let writer = ChunkWriter { Storage.pendingDir.appendingPathComponent(Storage.chunkName(for: $0)) }
 
@@ -41,6 +45,8 @@ final class Recorder: NSObject {
         try session.setActive(true)
         // 外付けのマイク（USB・受信機など）がつながっていれば、それで録る
         MicChoice.apply(session)
+        chunkMic = ChunkMic()
+        chunkMic.note(MicChoice.currentParam(session))
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
@@ -99,6 +105,7 @@ final class Recorder: NSObject {
         guard isRecording else { return }
         let session = AVAudioSession.sharedInstance()
         MicChoice.apply(session)
+        chunkMic.note(MicChoice.currentParam(session))
         MicRoute.shared.update(recording: true, session: session)
     }
 
@@ -111,6 +118,7 @@ final class Recorder: NSObject {
             try? session.setCategory(.playAndRecord, mode: .default, options: options)
         }
         MicChoice.apply(session)
+        chunkMic.note(MicChoice.currentParam(session))
         MicRoute.shared.update(recording: true, session: session)
     }
 
@@ -157,6 +165,7 @@ final class Recorder: NSObject {
         do {
             try AVAudioSession.sharedInstance().setActive(true)
             try startEngine()
+            chunkMic.note(MicChoice.currentParam())
             MicRoute.shared.update(recording: true)
         } catch {
             stopWithReason("録音を続けられませんでした: \(error.localizedDescription)")
@@ -165,6 +174,7 @@ final class Recorder: NSObject {
 
     private func finishChunk() {
         guard let done = writer.close() else { return }
+        lastChunkMic = chunkMic.take(current: MicChoice.currentParam())
         // ほぼ無音（-50dB 未満）のチャンクは捨てる
         if done.peak < -50 {
             try? FileManager.default.removeItem(at: done.url)
@@ -175,6 +185,7 @@ final class Recorder: NSObject {
 
     /// 書いている糸が区切りを切り替えた。終わった区切りを渡し、次を開けなかったら止める。
     private func cut(_ url: URL, peak: Float, error: Error?) {
+        lastChunkMic = chunkMic.take(current: MicChoice.currentParam())
         if peak < -50 {
             try? FileManager.default.removeItem(at: url)
         } else {
