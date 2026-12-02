@@ -273,6 +273,7 @@ final class S34APhotoScan {
         let full = assets.count >= S34APhotoRules.perRun
 
         // 文字を読む（iPhone の中だけ）。読んだ文字はこの関数の中だけで持ち、まとめでなければ捨てる
+        let words: [String] = S50OCRLayout.digestWords()     // s50: 仕事でよく出る言葉を文字読みに教える
         var shots: [S34AShot] = []
         var times: [String: Date] = [:]
         var byID: [String: PHAsset] = [:]
@@ -283,7 +284,7 @@ final class S34APhotoScan {
             if seenSet.contains(asset.localIdentifier) { continue }
             var text = ""
             if let big = await DayPhotos.image(asset, size: CGSize(width: 1800, height: 1800), fit: true, network: false) {
-                text = await Pipeline.recognizeText(big)
+                text = await Pipeline.recognizeDigestText(big, words: words)        // s50
             }
             shots.append(S34AShot(id: asset.localIdentifier, at: taken, text: text))
         }

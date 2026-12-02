@@ -61,9 +61,10 @@ struct ImportDigestIntent: AppIntent {
         let cap: Int = S36APhotoRules.limit(S27WBook.pipeline?.homePC.features ?? [])
         var dropped = 0
         if let text, !text.isEmpty { pieces.append(text) }
+        let words: [String] = S50OCRLayout.digestWords()          // s50
         for file in images ?? [] {
             guard let image = UIImage(data: file.data) else { continue }
-            let read: String = await Pipeline.recognizeText(image)
+            let read: String = await Pipeline.recognizeDigestText(image, words: words)
             if !read.isEmpty { reads.append(read) }
             // s35: 写真そのものも縮めて預ける（取り込む画面の「入れる」のあと、家の PC が受けるときだけ送る）
             if photos.count >= cap {

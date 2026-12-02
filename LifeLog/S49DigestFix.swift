@@ -15,13 +15,16 @@ struct S49DigestFix: Decodable, Equatable, Sendable {
     var id: String
     var day: String
     var text: String
+    /// s50: 帳に同じ id が無く、その日のまとめも無いときは足してよい（チャットで渡された写真を家で書き起こした版。省ける）
+    var add: Bool = false
 
-    enum CodingKeys: String, CodingKey { case id, day, text }
+    enum CodingKeys: String, CodingKey { case id, day, text, add }
 
-    init(id: String, day: String, text: String) {
+    init(id: String, day: String, text: String, add: Bool = false) {
         self.id = id
         self.day = day
         self.text = text
+        self.add = add
     }
 
     init(from decoder: Decoder) throws {
@@ -29,6 +32,7 @@ struct S49DigestFix: Decodable, Equatable, Sendable {
         id = try c.decode(String.self, forKey: .id)
         day = (try? c.decodeIfPresent(String.self, forKey: .day)) ?? ""
         text = try c.decode(String.self, forKey: .text)
+        add = (try? c.decodeIfPresent(Bool.self, forKey: .add)) ?? false
     }
 }
 
@@ -113,11 +117,12 @@ extension WorkDigest {
             guard !cleaned.isEmpty else { return nil }
             let parsed = WorkDigestParser.parse(cleaned, today: now)
             guard parsed.found else { return nil }
-            return Replacement(id: fix.id, text: cleaned, sections: parsed.sections)
+            return Replacement(id: fix.id, text: cleaned, sections: parsed.sections, day: fix.day, add: fix.add)
         }
     }
 
     /// s49: 家の PC で Claude が読み直した文に入れ替える。同じ id（大文字小文字は無視）の「写真から」のものだけ。入れ替えた数
+    /// s50: add のもの（チャットで渡された写真の書き起こし）は、同じ id もその日のまとめも無く、消したことも無ければ足す（宿題のタスクは足さない）
     @discardableResult
     func applyFixes(_ fixes: [S49DigestFix], now: Date = .now) -> Int {
         guard !fixes.isEmpty else { return 0 }
