@@ -179,6 +179,37 @@ final class V9Tests: XCTestCase {
         XCTAssertEqual(MicChoice.choose([builtIn, usb, btMic], mode: .builtIn, bluetooth: true), builtIn)
     }
 
+    // s51（2026-12-02）: POST /jobs の mic（家の PC の s26 聞2）
+    func testJobParamMarksExternalMics() {
+        XCTAssertEqual(MicChoice.jobParam(type: .builtInMic, name: "iPhone マイク"), "builtin")
+        XCTAssertEqual(MicChoice.jobParam(type: .usbAudio, name: "DJI Mic Mini 2"), "external")
+        XCTAssertEqual(MicChoice.jobParam(type: .headsetMic, name: "ヘッドセットマイク"), "external")
+        // Bluetooth で直接つないだ DJI の送信機は外付け
+        XCTAssertEqual(MicChoice.jobParam(type: .bluetoothHFP, name: "DJI Mic Mini 2S TX-6A0EE6"), "external")
+        XCTAssertEqual(MicChoice.jobParam(type: .bluetoothHFP, name: "RØDE Wireless Micro"), "external")
+        XCTAssertEqual(MicChoice.jobParam(type: .bluetoothHFP, name: "小野の AirPods Pro"), "airpods")
+        // マイクらしくない Bluetooth（車など）は外付けと言わない
+        XCTAssertEqual(MicChoice.jobParam(type: .bluetoothHFP, name: "TOYOTA Car"), "bluetooth")
+        XCTAssertNil(MicChoice.jobParam(type: .carAudio, name: "CarPlay"))
+    }
+
+    func testChunkMicOnlyWhenOneMicWholeChunk() {
+        var mic = ChunkMic()
+        mic.note("external")
+        mic.note("external")
+        XCTAssertEqual(mic.take(current: "external"), "external")
+        // 次の区切りは今のマイクから。途中で外した区切りは付けない
+        mic.note("builtin")
+        XCTAssertNil(mic.take(current: "builtin"))
+        XCTAssertEqual(mic.take(current: "builtin"), "builtin")
+        // 分からないマイクが混ざったら付けない
+        mic.note(nil)
+        XCTAssertNil(mic.take(current: "external"))
+        // 何も覚えていなければ付けない
+        var empty = ChunkMic()
+        XCTAssertNil(empty.take(current: nil))
+    }
+
     func testCategoryOptions() {
         XCTAssertEqual(MicChoice.categoryOptions(mode: .builtIn, bluetooth: true), [.mixWithOthers])
         XCTAssertEqual(MicChoice.categoryOptions(mode: .auto, bluetooth: false), [.mixWithOthers])

@@ -359,8 +359,9 @@ final class Pipeline {
                 let end = start.addingTimeInterval(Self.duration(of: url))
                 Latency.noteChunk(url.lastPathComponent, start: start, end: end, arrived: end, watch: false)
                 // 車につないでいたあいだの区切りには「車内」の印（2026-11-21。s19 の 休13）
+                // どのマイクで録ったか（DJI などの外付けは "external"。家の PC が場面ごとのマイクを比べる。2026-12-02。s51）
                 homePC.enqueueJob(url, hints: keywords(for: vocabularyContext(at: start)),
-                                  car: carAudio.connected(from: start, to: end))
+                                  car: carAudio.connected(from: start, to: end), mic: recorder.lastChunkMic)
             }
             processQueue()
         }

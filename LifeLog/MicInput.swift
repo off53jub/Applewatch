@@ -127,6 +127,54 @@ enum MicChoice {
         default: "そのほかのマイク"
         }
     }
+
+    /// 名前がマイクらしい（Bluetooth でつないだ DJI・RØDE などのワイヤレスマイク）
+    private static let micWords = ["dji", "rode", "røde", "hollyland", "lark", "wireless go", "mic", "マイク"]
+
+    static func looksLikeMic(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return micWords.contains { lower.contains($0) }
+    }
+
+    /// POST /jobs に付ける mic（家の PC の s26 聞2 が受ける値。2026-12-02。s51）。
+    /// USB・受信機・有線・名前がマイクらしい Bluetooth（DJI など）は "external"、イヤホンらしい Bluetooth は "airpods"、
+    /// そのほかの Bluetooth（車のハンズフリーなど）は "bluetooth"、iPhone のマイクは "builtin"。分からなければ nil（付けない）
+    static func jobParam(type: AVAudioSession.Port, name: String) -> String? {
+        switch type {
+        case .builtInMic: return "builtin"
+        case .usbAudio, .lineIn, .headsetMic: return "external"
+        case .bluetoothHFP, .bluetoothLE:
+            if looksLikeEarphones(name) { return "airpods" }
+            return looksLikeMic(name) ? "external" : "bluetooth"
+        default: return nil
+        }
+    }
+
+    /// 今録っているマイクの mic（録っていなければ nil）
+    static func currentParam(_ session: AVAudioSession = .sharedInstance()) -> String? {
+        guard let input = session.currentRoute.inputs.first else { return nil }
+        return jobParam(type: input.portType, name: input.portName)
+    }
+}
+
+/// 1 つの区切りのあいだに使ったマイク（2026-12-02。s51）。区切りのあいだにマイクが変わった・分からないときは付けない
+/// （家の PC は区切りごとにしか数えられないので、混ざった区切りを外付けとして数えないため）
+struct ChunkMic: Equatable {
+    private var seen: Set<String> = []
+    private var unknown = false
+
+    mutating func note(_ value: String?) {
+        if let value { seen.insert(value) } else { unknown = true }
+    }
+
+    /// 区切りを渡すときの値。渡したら、今のマイクから数え直す
+    mutating func take(current: String?) -> String? {
+        let out = !unknown && seen.count == 1 ? seen.first : nil
+        seen = []
+        unknown = false
+        note(current)
+        return out
+    }
 }
 
 // MARK: - 今どのマイクで録っているか（画面に出す）

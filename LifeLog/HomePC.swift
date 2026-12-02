@@ -640,7 +640,9 @@ final class HomePC {
     /// car は車につないでいたあいだの区切り（"inCar=1"。家の PC がナビ・カーステレオらしい声を本人の発話から外す。2026-11-21。s19 の 休13）
     /// sampleNoVoice は、時計が声が無いので捨てるはずだった区切りの見本（"sampleNoVoice=1"。2026-11-22。s21 の 精7。無ければ付けない）
     /// extras は時計の区切りに添えられた levels・recExp（2026-11-22。s22 の 確4・確24。S22Watch.queryItems。無ければ空）
-    func enqueueJob(_ url: URL, hints: [String], car: Bool = false, sampleNoVoice: Bool = false, extras: [URLQueryItem] = []) {
+    /// mic は iPhone で録った区切りのマイク（"builtin"・"external"・"airpods"・"bluetooth"。2026-12-02。s51。MicChoice.jobParam）
+    func enqueueJob(_ url: URL, hints: [String], car: Bool = false, sampleNoVoice: Bool = false, extras: [URLQueryItem] = [],
+                    mic: String? = nil) {
         guard isConfigured, Self.acceptsJobs, var req = try? request("jobs") else { return }
         let name = url.lastPathComponent
         var components = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)
@@ -666,6 +668,7 @@ final class HomePC {
         if !Self.skipWeights, let text = Self.weightsText(noisy: false) { items.append(URLQueryItem(name: "weights", value: text)) }
         if car { items.append(URLQueryItem(name: "inCar", value: "1")) }
         if sampleNoVoice { items.append(URLQueryItem(name: S21Watch.sampleNoVoiceKey, value: "1")) }
+        if let mic { items.append(URLQueryItem(name: "mic", value: mic)) }
         items += extras
         components?.queryItems = items
         req.url = components?.url
