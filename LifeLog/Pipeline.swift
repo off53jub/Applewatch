@@ -1561,7 +1561,11 @@ final class Pipeline {
             standby.resume()
             // 生の英語（OSStatus error 560557684 など）は出さず、やさしい 1 行に（2026-11-24。S23StartFail.swift）
             let background = UIApplication.shared.applicationState != .active
-            let why = S23StartFail.reason(error, background: background)
+            var why = S23StartFail.reason(error, background: background)
+            // 録音中の表示（ライブアクティビティ）を出せなかったわけを足す（出せないと iOS は裏からの録音を断る。2026-12-02。s51）
+            if fromButton, let problem = RecordingActivity.lastProblem {
+                why += "\n録音中の表示を出せませんでした（" + problem + "）。"
+            }
             message = "録音を始められませんでした: " + why
             Tally.add("s23.start.fail." + S23StartFail.code(error))
             if fromButton, stopAlertsOn {

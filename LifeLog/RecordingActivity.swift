@@ -13,17 +13,29 @@ enum RecordingActivity {
 
     static var isShowing: Bool { !ActivityKit.Activity<RecordingActivityAttributes>.activities.isEmpty }
 
+    /// 最後に出せなかったわけ（出せたら nil。2026-12-02。s51: ショートカットから始めると、表示が一度も出ず iOS に録音を断られていた）
+    private(set) static var lastProblem: String?
+
     /// 出す（出ていれば出し直す）。started は録音を始めた時刻。出せなければ false。
     @discardableResult
     static func start(started: Date = .now) -> Bool {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            lastProblem = "iPhone の設定で LifeLog のライブアクティビティがオフ"
+            Tally.add("s51.la.disabled")
+            return false
+        }
         end()
         let content = ActivityContent(state: RecordingActivityAttributes.ContentState(started: started), staleDate: nil)
         do {
             _ = try ActivityKit.Activity<RecordingActivityAttributes>.request(attributes: RecordingActivityAttributes(), content: content, pushType: nil)
             UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: createdKey)
+            lastProblem = nil
             return true
         } catch {
+            // iOS の答え（visibility＝裏からは出せない・denied・targetMaximumExceeded など）をそのまま短く残す
+            let raw = String(describing: error)
+            lastProblem = "iOS の答え: " + String(raw.prefix(80))
+            Tally.add("s51.la.fail." + String(raw.prefix(24)).filter { $0.isLetter || $0.isNumber })
             return false
         }
     }
