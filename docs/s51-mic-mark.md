@@ -26,3 +26,17 @@
 
 - 新しい版で DJI をつないで録ったあと、家の PC の `jobs/<id>.json` の `params.mic` が `external` になっているか。
 - 次の夜から、summary.md の s26 の行「外付けのマイク（聞2）」が字数になる（PLAUD と合った字を数えるので、PLAUD がある日だけ）。
+
+## 続き: AirPods がマイクを取る（同じ日）
+
+本人が DJI（Bluetooth）で録りながら AirPods で曲を流すと、曲は AirPods から聞こえたが、「今のマイク」が AirPods に変わった。
+
+- わけ（仮説）: AirPods がつながると iOS がマイクを AirPods に替える。アプリは `preferredInput`（伝えた希望）だけを見て、
+  希望が DJI のままなので選び直していなかった（`MicChoice.apply`）。
+- 直し:
+  1. 実際のマイク（`currentRoute.inputs`）が選んだものと違えば、希望を一度外してから出し直す（`s51.mic.reassert`）。
+  2. それでもイヤホンに取られる、または DJI に戻ったが AirPods がつながっているのに音の出口が AirPods でなくなった（曲が DJI に行く）ときは、
+     AirPods がつながっているあいだ iPhone のマイクに譲る（`yieldedToEarphones`・`s51.mic.yield`）。AirPods は曲の出口だけにする。
+     AirPods が外れたら DJI に戻す。受信機（USB）で録っているときは譲らない。
+  - 「今のマイク」には「イヤホンがつながっているあいだの代わり」と出る。
+- iOS が「DJI のマイク」と「AirPods の曲」を同時に許すかは、まだ分からない（実機で試す。許せば 1 で済み、許さなければ 2 になる）。
