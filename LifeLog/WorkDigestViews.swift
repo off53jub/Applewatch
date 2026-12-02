@@ -473,12 +473,14 @@ struct WorkDigestImportView: View {
         let cap: Int = photoCap
         // s36（K36-2）: 表・一覧の写真は文字を読まない（写真だけ送る。家の PC が表の行を写す）
         let readText: Bool = kind.isDigest
+        // s50: 仕事でよく出る言葉を文字読みに教える（S50OCRLayout.swift）
+        let words: [String] = readText ? S50OCRLayout.digestWords() : []
         for n in 0..<count {
             guard let image = at(n) else { continue }
             if readText {
                 reading = count > 1 ? "文字を読み取っています…（\(n + 1)/\(count)）" : "文字を読み取っています…"
-                // 頼まれごと帳の写真と同じ読み取り（iPhone の中・日本語と英語）
-                let read = await Pipeline.recognizeText(image)
+                // iPhone の中・日本語と英語。s50: 字の位置で同じ高さの塊を 1 行に・注意書きより下を落とす
+                let read = await Pipeline.recognizeDigestText(image, words: words)
                 if !read.isEmpty { texts.append(read) }
             } else {
                 reading = "写真を縮めています…（\(n + 1)/\(count)）"

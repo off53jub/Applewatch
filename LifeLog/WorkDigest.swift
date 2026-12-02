@@ -144,24 +144,50 @@ final class WorkDigest {
 
     func delete(_ id: String) {
         entries.removeAll { $0.id == id }
+        Self.rememberRemoved(id)
         save()
     }
 
-    /// s49: 入れ替える 1 件（id・文・見出しごと）
+    /// s50: 消したまとめの id（小文字・新しい 200 件）。家の PC から足しに来ても、足し直さない
+    static let removedKey = "s50.digest.removed"
+
+    static var removedIDs: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: removedKey) ?? [])
+    }
+
+    static func rememberRemoved(_ id: String) {
+        var list: [String] = UserDefaults.standard.stringArray(forKey: removedKey) ?? []
+        list.removeAll { $0 == id.lowercased() }
+        list.append(id.lowercased())
+        UserDefaults.standard.set(Array(list.suffix(200)), forKey: removedKey)
+    }
+
+    /// s49: 入れ替える 1 件（id・文・見出しごと）。s50: day・add（帳に無ければ足してよい）
     struct Replacement {
         var id: String
         var text: String
         var sections: Sections?
+        var day: String = ""
+        var add: Bool = false
     }
 
     /// s49: 「写真から」のまとめの文を入れ替えた帳と、入れ替えた数。id の大文字小文字は無視（家の PC は小文字にする）。
     /// 貼り付けで入れたもの・同じ文のものは替えない
-    static func replacing(_ entries: [Entry], with fixes: [Replacement], now: Date) -> (entries: [Entry], changed: Int) {
+    /// s50: add のものは、同じ id もその日のまとめも無く、消した id（removed）でもなければ「写真から」として足す
+    static func replacing(_ entries: [Entry], with fixes: [Replacement], now: Date,
+                          removed: Set<String> = []) -> (entries: [Entry], changed: Int) {
         var out: [Entry] = entries
         var changed = 0
         for fix in fixes {
             let want: String = fix.id.lowercased()
-            guard let i = out.firstIndex(where: { $0.id.lowercased() == want }), out[i].source == .photo else { continue }
+            guard let i = out.firstIndex(where: { $0.id.lowercased() == want }) else {
+                guard fix.add, fix.day.count == 10, !removed.contains(want), !out.contains(where: { $0.day == fix.day }) else { continue }
+                out.append(Entry(id: fix.id, day: fix.day, text: fix.text, sections: fix.sections, source: .photo,
+                                 addedAt: now, fixedAt: now))
+                changed += 1
+                continue
+            }
+            guard out[i].source == .photo else { continue }
             guard WorkDigestParser.compact(out[i].text) != WorkDigestParser.compact(fix.text) else { continue }
             out[i].text = fix.text
             out[i].sections = fix.sections
@@ -174,7 +200,7 @@ final class WorkDigest {
     /// s49: 入れ替えて覚える。入れ替えた数
     @discardableResult
     func replaceTexts(_ fixes: [Replacement], now: Date = .now) -> Int {
-        let result = Self.replacing(entries, with: fixes, now: now)
+        let result = Self.replacing(entries, with: fixes, now: now, removed: Self.removedIDs)
         guard result.changed > 0 else { return 0 }
         entries = result.entries
         save()

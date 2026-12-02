@@ -1016,6 +1016,35 @@ extension Pipeline {
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
     }
 
+    /// s50: 画像の文字を、位置つきで読む（仕事のまとめの写真用・S50OCRLayout.swift）。words は教える言葉（Vision の customWords）
+    nonisolated static func recognizeLines(_ image: UIImage, words: [String] = []) async -> [S50OCRLine] {
+        guard let cg = image.cgImage else { return [] }
+        let orientation = CGImagePropertyOrientation(image.imageOrientation)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["ja-JP", "en-US"]
+        request.usesLanguageCorrection = true
+        if !words.isEmpty { request.customWords = words }
+        do {
+            try VNImageRequestHandler(cgImage: cg, orientation: orientation).perform([request])
+        } catch {
+            return []
+        }
+        return (request.results ?? []).compactMap { S50OCRLine($0) }
+    }
+
+    /// s50: 仕事のまとめの写真の字（同じ高さの塊を 1 行に・注意書きより下を落とす）
+    nonisolated static func recognizeDigestText(_ image: UIImage, words: [String] = []) async -> String {
+        let lines: [S50OCRLine] = await recognizeLines(image, words: words)
+        let rows: [[S50OCRLine]] = S50OCRLayout.rows(lines)
+        let joined: Int = rows.filter { $0.count > 1 }.count
+        let cut: Int = lines.count - rows.reduce(0) { $0 + $1.count }
+        if joined > 0 { Tally.add("s50.ocr.joined", joined) }
+        if cut > 0 { Tally.add("s50.ocr.cut", cut) }
+        return rows.map { row in row.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ") }
+            .joined(separator: "\n")
+    }
+
     /// 帳が変わったら呼ぶ（知らせを頼み直す）
     func tasksChanged() {
         // 確かめ待ちのまま7日たったものは、静かに片づける（2026-11-10）
