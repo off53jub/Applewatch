@@ -160,15 +160,48 @@ def set_whats_new(build: str) -> None:
         print(f"::warning::「テストする内容」を入れられませんでした（TestFlight への配達には影響しません）: {error}")
 
 
-def give_to_testers(app: str, build: str, number: str) -> bool:
-    """内部テストのグループ「自分（main）」（自動では受け取らない）に、このビルドを渡す。渡せたら True"""
+def wait_processed(build: str, until: float) -> str | None:
+    """ビルドの処理（processingState）が VALID になるまで 30 秒おきに待つ。最後に見た状態を返す（s51）"""
+    state = None
+    while True:
+        try:
+            state = call("GET", f"/v1/builds/{build}", **{"fields[builds]": "processingState"}) \
+                .get("data", {}).get("attributes", {}).get("processingState")
+        except RuntimeError as error:
+            print(f"ビルドの処理の状態を読めませんでした（待ち続けます）: {error}")
+        if state in ("VALID", "FAILED", "INVALID") or time.time() + 30 > until:
+            return state
+        print(time.strftime("%H:%M:%S"), "ビルドの処理の状態:", state)
+        time.sleep(30)
+
+
+def post_with_retry(path: str, body: dict, until: float) -> None:
+    """断られたら 60 秒おきにやり直す。2026-12-03 のビルド 530 は、処理が終わる前に渡そうとして 404 で断られた（s51）"""
+    while True:
+        try:
+            call("POST", path, json=body)
+            return
+        except RuntimeError as error:
+            if time.time() + 60 > until:
+                raise
+            print(f"断られたので 60 秒後にやり直します: {error}")
+            time.sleep(60)
+
+
+def give_to_testers(app: str, build: str, number: str, until: float) -> bool:
+    """内部テストのグループ「自分（main）」（自動では受け取らない）に、このビルドを渡す。渡せたら True。
+    Apple の処理が終わる前だと 404 で断られるので、先に処理の終わりを待ち、断られたらやり直す（until まで）"""
+    state = wait_processed(build, until)
+    if state != "VALID":
+        print(f"::warning::ビルド {number} の処理の状態が {state} のまま、グループに渡します")
     gave = False
     for g in call("GET", f"/v1/apps/{app}/betaGroups", limit=50).get("data", []):
         # 自動で全部受け取るグループには渡せない（API が断る）ので、自動で受け取らない内部テストのグループだけ
         if not g["attributes"].get("isInternalGroup") or g["attributes"].get("hasAccessToAllBuilds"):
             continue
         try:
-            call("POST", f"/v1/betaGroups/{g['id']}/relationships/builds", json={"data": [{"type": "builds", "id": build}]})
+            post_with_retry(f"/v1/betaGroups/{g['id']}/relationships/builds",
+                            {"data": [{"type": "builds", "id": build}]}, until)
             print(f"内部テストのグループ「{g['attributes'].get('name')}」にビルド {number} を渡しました")
             gave = True
         except RuntimeError as error:
@@ -190,7 +223,8 @@ def wait_upload(number: str) -> None:
         print("::warning::App Store Connect にアプリが見つからないので、受け付け結果を確かめられません")
         write_result("unconfirmed")
         return
-    deadline = time.time() + 35 * 60
+    started = time.time()
+    deadline = started + 35 * 60
     while time.time() < deadline:
         ups = [u for u in call("GET", f"/v1/apps/{app}/buildUploads", limit=20).get("data", [])
                if str(u["attributes"].get("cfBundleVersion")) == number]
@@ -216,7 +250,8 @@ def wait_upload(number: str) -> None:
                     return
                 set_whats_new(build)
                 if on_main:
-                    if give_to_testers(app, build, number):
+                    # 手順の時間切れ（40 分）より前に必ず終える（始めてから 38 分まで）
+                    if give_to_testers(app, build, number, started + 38 * 60):
                         write_result("delivered group=yes")
                     else:
                         write_result("delivered group=failed")
