@@ -17,6 +17,12 @@
   見積りで決める）。"deep_read": false で使わない。月の上限・用途の止め（"stopped"）は claude.call が守る。
 - 置き場所: HOME/deep-read/<日>-<枠>.json と .md（60 日より古いものは消す）。読む人向けの .md は、ドライブの
   「マイドライブ/LifeLog/Opus のまとめ/<日> <時刻> <名前>.md」にも置く（"deep_read_folder" で替えられる。無ければ置かない）。
+- 仕事の結びつけ（2026-12-03 s51。本人の決定で夜だけ）: night（平日か、その日の仕事のまとめがある日）は、母艦の
+  案件の手引き（state/s32_work_guide.md）と、仕事の台帳の開いている項目（state/work_for_app.json の項目を
+  state/s36m_refs.json の W-番号で）を前置きに、その日の仕事のまとめ（archive/work-digest/YYYY/MM/DD.md。職場の AI の答え）を
+  材料に足す。決まったこと・宿題に台帳の W-番号（無ければ「新」）を付けさせ、台帳の項目の動き（進んだ・済んだらしい・止まっている）を
+  候補として出させる。台帳は書き換えない（閉じるのは今までどおり本人と母艦）。一覧に無い番号は捨てる。
+  claude-config.json の "deep_read_work": false で使わない。
 - 記録（log.txt）には、数とドルだけを書く（文・名前・題は書かない）。
 """
 
@@ -42,6 +48,15 @@ STATE_FILE = "state.json"
 OUT_NAME = "Opus のまとめ"
 DRIVE_LIFELOG = Path("マイドライブ") / "LifeLog"
 MANUAL = Path("docs") / "manual-for-ai.md"    # 母艦の「AI への取扱説明書」（あれば前置きに入れる）
+WORK_GUIDE = Path("state") / "s32_work_guide.md"   # 母艦の案件の手引き（AI が読む正本・週 1 で作り直される）
+WORK_LEDGER = Path("state") / "work_for_app.json"  # 仕事の台帳（アプリの仕事の画面と同じもの）
+WORK_REFS = Path("state") / "s36m_refs.json"       # 台帳の項目の W-番号（一度付けたら変わらない）
+WORK_DIGEST = Path("archive") / "work-digest"      # 仕事のまとめの日ごとの写し（YYYY/MM/DD.md）
+GUIDE_CHARS = 30_000
+LEDGER_MAX = 260
+LEDGER_TEXT = 90
+DIGEST_CHARS = 20_000
+LEDGER_MOVES = ("進んだ", "済んだらしい", "止まっている")
 
 SLOTS = ("noon", "four", "night")
 DEFAULT_TIMES = {"noon": "12:00", "four": "16:00", "night": "23:00"}
@@ -101,6 +116,19 @@ OVERVIEW_SPEC = """次の JSON で返してください。無いものは空の�
 meetings には、3 人以上が仕事の話を 15 分以上続けた場面だけを入れてください。start と end は、雑談を除いた本題の始まりと終わりの時刻です。
 summary・decided・asked では、会議の細かい中身は書かずに、会議があったことと大きな決定だけにしてください（議事録は別に作ります）。"""
 
+WORK_RULES = """仕事の結びつけ
+- 下の「仕事の台帳」は、本人の仕事のやることの一覧で、W-番号が付いています。
+- decided・asked・decisions・todos の各項目の ref には、同じ話の台帳の W-番号を 1 つだけ入れてください。台帳に無い新しい仕事の話なら「新」、仕事の話でなければ空にしてください。番号は一覧にあるものだけを使ってください。
+- 「職場の AI のまとめ」は、本人の職場の AI が Teams などを読んで書いた答えです。会話の文ではありません。会話の文と同じ話をしていれば、つないで読んでください。
+- 案件の手引きの言葉・体制・番号の決まりを使って、聞き違いを読み解いてください。ただし手引きに無いことを足さないでください。"""
+
+OVERVIEW_WORK_SPEC = """仕事の前提を渡してあるので、次も足してください。
+- decided と asked の各項目に "ref": "W-番号 か 新 か 空"
+- "ledger": [{"ref": "W-番号", "move": "進んだ か 済んだらしい か 止まっている", "text": "今日あったこと（1 文）", "quote": "根拠の発言の一部"}]
+  （今日の会話の文か職場の AI のまとめに出てきた台帳の項目だけ。15 個まで。quote は会話の文か、職場の AI のまとめからそのまま写してください）"""
+
+MINUTES_WORK_SPEC = """仕事の前提を渡してあるので、decisions と todos の各項目に "ref": "W-番号 か 新 か 空" も足してください。"""
+
 MINUTES_SPEC = """これは 1 つの会議の時間の文です。この会議の議事録を、次の JSON で返してください。無いものは空にしてください。
 {"title": "議題をまとめた短い名前",
  "purpose": "会議の目的・主な議題（1〜2 文）",
@@ -125,7 +153,7 @@ class State:
 
 def settings() -> dict:
     """claude-config.json の "deep_read"・"deep_read_usd"・"deep_read_times"・"deep_read_folder" """
-    out = {"on": True, "usd": DEFAULT_USD, "times": dict(DEFAULT_TIMES), "folder": None}
+    out = {"on": True, "usd": DEFAULT_USD, "times": dict(DEFAULT_TIMES), "folder": None, "work": True}
     try:
         data = json.loads(claude.config_path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -134,6 +162,8 @@ def settings() -> dict:
         return out
     if isinstance(data.get("deep_read"), bool):
         out["on"] = data["deep_read"]
+    if isinstance(data.get("deep_read_work"), bool):
+        out["work"] = data["deep_read_work"]
     usd = data.get("deep_read_usd")
     if isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 <= usd <= 20:
         out["usd"] = float(usd)
@@ -295,6 +325,63 @@ def system_text(base: Path | None) -> str:
     return text
 
 
+def _read_json(path: Path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+
+
+def work_context(base: Path | None, day: str) -> dict | None:
+    """母艦の仕事の前提 {"guide", "ledger": [{"ref","day","text","project"}], "digest"}。どれも無ければ None"""
+    if base is None:
+        return None
+    base = Path(base)
+    try:
+        guide = (base / WORK_GUIDE).read_text(encoding="utf-8").strip()[:GUIDE_CHARS]
+    except (OSError, UnicodeDecodeError):
+        guide = ""
+    refs = (_read_json(base / WORK_REFS) or {})
+    refs = refs.get("ids") if isinstance(refs, dict) else None
+    board = _read_json(base / WORK_LEDGER)
+    ledger = []
+    for project in (board.get("projects") or []) if isinstance(board, dict) and isinstance(refs, dict) else []:
+        if not isinstance(project, dict):
+            continue
+        for item in project.get("items") or []:
+            if not isinstance(item, dict) or item.get("state") != "open" or item.get("auto") == "done" \
+                    or item.get("merged_into"):
+                continue
+            ref, text = refs.get(str(item.get("id"))), _s(item.get("text"), LEDGER_TEXT)
+            if isinstance(ref, str) and re.fullmatch(r"W-\d+", ref) and text:
+                ledger.append({"ref": ref, "day": _s(item.get("day"), 10), "text": text,
+                               "project": _s(project.get("name"), 30)})
+    ledger.sort(key=lambda x: x["day"], reverse=True)
+    try:
+        digest = (base / WORK_DIGEST / day[:4] / day[5:7] / f"{day[8:10]}.md").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        digest = ""
+    if not (guide or ledger or digest):
+        return None
+    return {"guide": guide, "ledger": ledger[:LEDGER_MAX], "digest": digest[:DIGEST_CHARS]}
+
+
+def work_system(context: dict) -> str:
+    """前置きに足す仕事の前提（同じ夜の 2 回目からは覚えておいた分として安く読める）"""
+    text = "\n\n" + WORK_RULES
+    if context.get("guide"):
+        text += "\n\n以下は、本人の仕事の案件の手引きです（AI 向けに作られたもの）。\n\n" + context["guide"]
+    if context.get("ledger"):
+        text += "\n\n仕事の台帳の開いている項目（W-番号 出た日 中身（案件））:\n" + "\n".join(
+            f"{x['ref']} {x['day'][5:]} {x['text']}（{x['project']}）" for x in context["ledger"])
+    return text
+
+
+def _ref(value, refs: set | None) -> str:
+    ref = _s(value, 12)
+    return ref if refs is not None and (ref in refs or ref == "新") else ""
+
+
 # MARK: - 答えを確かめる
 
 
@@ -314,7 +401,8 @@ def grounded(quote: str, haystack: str) -> bool:
     return len(q) >= QUOTE_MIN and q in haystack
 
 
-def _items(value, keys: tuple[str, ...], haystack: str, count: int = 12, levels: tuple[str, ...] = ()) -> list[dict]:
+def _items(value, keys: tuple[str, ...], haystack: str, count: int = 12, levels: tuple[str, ...] = (),
+           refs: set | None = None) -> list[dict]:
     """{"text"/"what", ..., "quote"} の並びを確かめる。quote が材料に無ければ "sure": False"""
     out = []
     for item in value if isinstance(value, list) else []:
@@ -329,13 +417,15 @@ def _items(value, keys: tuple[str, ...], haystack: str, count: int = 12, levels:
         if levels:
             level = _s(item.get("level"), 10)
             row["level"] = level if level in levels else levels[-1]
+        if refs is not None:
+            row["ref"] = _ref(item.get("ref"), refs)
         out.append(row)
         if len(out) >= count:
             break
     return out
 
 
-def clean_overview(data, haystack: str, day: str, start: float, end: float) -> dict:
+def clean_overview(data, haystack: str, day: str, start: float, end: float, refs: set | None = None) -> dict:
     data = data if isinstance(data, dict) else {}
     meetings = []
     for item in data.get("meetings") if isinstance(data.get("meetings"), list) else []:
@@ -352,8 +442,9 @@ def clean_overview(data, haystack: str, day: str, start: float, end: float) -> d
         if len(meetings) >= MEETING_MAX:
             break
     return {"summary": _texts(data.get("summary"), 12),
-            "decided": _items(data.get("decided"), ("text",), haystack, levels=("決定", "方向")),
-            "asked": _items(data.get("asked"), ("text", "due"), haystack),
+            "decided": _items(data.get("decided"), ("text",), haystack, levels=("決定", "方向"), refs=refs),
+            "asked": _items(data.get("asked"), ("text", "due"), haystack, refs=refs),
+            "ledger": clean_ledger(data.get("ledger"), haystack, refs),
             "soon": [r for r in ({"text": _s(i.get("text")), "due": _s(i.get("due"), 40)}
                                  for i in (data.get("soon") if isinstance(data.get("soon"), list) else [])
                                  if isinstance(i, dict)) if r["text"]][:8],
@@ -361,15 +452,36 @@ def clean_overview(data, haystack: str, day: str, start: float, end: float) -> d
             "unclear": _texts(data.get("unclear"), 12)}
 
 
-def clean_minutes(data, haystack: str) -> dict:
+def clean_ledger(value, haystack: str, refs: set | None) -> list[dict]:
+    """台帳の項目の動きの候補。一覧に無い番号は捨てる"""
+    if refs is None:
+        return []
+    out, seen = [], set()
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict):
+            continue
+        ref, text = _s(item.get("ref"), 12), _s(item.get("text"))
+        if ref not in refs or ref in seen or not text:
+            continue
+        seen.add(ref)
+        move = _s(item.get("move"), 10)
+        quote = _s(item.get("quote"), 60)
+        out.append({"ref": ref, "move": move if move in LEDGER_MOVES else LEDGER_MOVES[0], "text": text,
+                    "quote": quote, "sure": grounded(quote, haystack)})
+        if len(out) >= 15:
+            break
+    return out
+
+
+def clean_minutes(data, haystack: str, refs: set | None = None) -> dict:
     data = data if isinstance(data, dict) else {}
     topics = []
     for item in data.get("topics") if isinstance(data.get("topics"), list) else []:
         if isinstance(item, dict) and _s(item.get("title")):
             topics.append({"title": _s(item.get("title"), 80), "points": _texts(item.get("points"), 15, 300)})
     return {"title": _s(data.get("title"), 80), "purpose": _s(data.get("purpose"), 300), "topics": topics[:15],
-            "decisions": _items(data.get("decisions"), ("text",), haystack, 15, levels=("決定", "方向", "意見")),
-            "todos": _items(data.get("todos"), ("what", "who", "due"), haystack, 15),
+            "decisions": _items(data.get("decisions"), ("text",), haystack, 15, levels=("決定", "方向", "意見"), refs=refs),
+            "todos": _items(data.get("todos"), ("what", "who", "due"), haystack, 15, refs=refs),
             "unclear": _texts(data.get("unclear"), 12)}
 
 
@@ -426,6 +538,17 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
         return result
     today = claude.today()
     system = system_text(base)
+    context = work_context(base, day) if slot == "night" and config.get("work", True) else None
+    if context is not None and datetime.date.fromisoformat(day).weekday() >= 5 and not context["digest"]:
+        context = None  # 土日は、その日の仕事のまとめがあるときだけ
+    refs = {x["ref"] for x in context["ledger"]} if context is not None else None
+    digest_block = ""
+    if context is not None:
+        system += work_system(context)
+        if context["digest"]:
+            digest_block = "\n--- 職場の AI のまとめ（その日の Teams などから。会話の文ではありません）---\n" + context["digest"] + "\n"
+        result["work"] = {"guide": bool(context["guide"]), "ledger": len(context["ledger"]),
+                          "digest_chars": len(context["digest"])}
     head = f"日付: {day}（{'月火水木金土日'[datetime.date.fromisoformat(day).weekday()]}）\n" \
            f"範囲: {result['range'][0]}〜{result['range'][1]}（{LABELS[slot]}）\n" \
            f"文: アプリ {counts['app']} 行・PLAUD {counts['plaud']} 行\n"
@@ -434,24 +557,26 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
         lines = ((before or {}).get("overview") or {}).get("summary") or []
         if lines:
             head += "同じ日の午前のまとめ（参考。この範囲の文ではありません）:\n" + "\n".join("・" + x for x in lines) + "\n"
-    haystack = judgecheck.norm(text)
+    haystack = judgecheck.norm(text + digest_block)
+    spec = OVERVIEW_SPEC + ("\n" + OVERVIEW_WORK_SPEC if context is not None else "")
     try:
-        data, usd = _ask(call, system, head + "\n" + OVERVIEW_SPEC + "\n\n--- 文 ---\n" + text, OVERVIEW_TOKENS,
-                         config["usd"], today, log)
+        data, usd = _ask(call, system, head + "\n" + spec + "\n" + digest_block + "\n--- 文 ---\n" + text,
+                         OVERVIEW_TOKENS, config["usd"], today, log)
         result["calls"] += 1
         result["usd"] += usd
-        result["overview"] = clean_overview(data, haystack, day, start, end)
+        result["overview"] = clean_overview(data, haystack, day, start, end, refs)
         for meeting in result["overview"]["meetings"] if slot == "night" else []:
             mtext, mcounts = material(rows, meeting["s"] - MEETING_PAD, meeting["e"] + MEETING_PAD, MEETING_CHARS)
             if mcounts["lines"] < MIN_LINES:
                 continue
             mhead = f"日付: {day}\n会議の時間: {meeting['start']}〜{meeting['end']}（前後 2 分も入れてあります）\n" \
                     f"文: アプリ {mcounts['app']} 行・PLAUD {mcounts['plaud']} 行\n"
-            data, usd = _ask(call, system, mhead + "\n" + MINUTES_SPEC + "\n\n--- 文 ---\n" + mtext, MINUTES_TOKENS,
+            mspec = MINUTES_SPEC + ("\n" + MINUTES_WORK_SPEC if context is not None else "")
+            data, usd = _ask(call, system, mhead + "\n" + mspec + "\n\n--- 文 ---\n" + mtext, MINUTES_TOKENS,
                              config["usd"], today, log)
             result["calls"] += 1
             result["usd"] += usd
-            minutes = clean_minutes(data, judgecheck.norm(mtext))
+            minutes = clean_minutes(data, judgecheck.norm(mtext), refs)
             minutes.update({"start": meeting["start"], "end": meeting["end"], "counts": mcounts})
             result["minutes"].append(minutes)
     except Stop as stop:
@@ -490,7 +615,8 @@ def read_result(home: Path, day: str, slot: str) -> dict | None:
 
 
 def _mark(item: dict) -> str:
-    return "" if item.get("sure") else "（要確認：根拠の文が見つからない）"
+    ref = item.get("ref")
+    return (f"（{ref}）" if ref else "") + ("" if item.get("sure") else "（要確認：根拠の文が見つからない）")
 
 
 def to_markdown(result: dict) -> str:
@@ -500,6 +626,10 @@ def to_markdown(result: dict) -> str:
     out = [f"# {int(day[5:7])}/{int(day[8:10])}({weekday}) {result['label']}（Opus）", "",
            f"読んだ範囲: {result['range'][0]}〜{result['range'][1]}・アプリ {counts['app']} 行・PLAUD {counts['plaud']} 行"
            f"・作った時刻 {result['generated_at'][11:16]}・${result['usd']:.2f}"]
+    if result.get("work"):
+        work = result["work"]
+        out.append(f"仕事の前提: 手引き {'あり' if work['guide'] else 'なし'}・台帳 {work['ledger']} 項目"
+                   f"・仕事のまとめ {work['digest_chars']} 字")
     if counts.get("dropped"):
         out.append(f"長すぎたので {counts['dropped']} 行を読まずにおきました（PLAUD と重なるアプリの文から）。")
     if result.get("stopped"):
@@ -516,6 +646,9 @@ def to_markdown(result: dict) -> str:
                          for d in view.get("decided") or []])
     section("頼まれたこと・引き受けたこと", [f"- {a['text']}" + (f"（期限: {a['due']}）" if a.get("due") else "") + _mark(a)
                                    for a in view.get("asked") or []])
+    section("台帳とのつながり（候補。台帳は書き換えていません）",
+            [f"- {x['ref']}【{x['move']}】{x['text']}" + ("" if x.get("sure") else "（要確認：根拠の文が見つからない）")
+             for x in view.get("ledger") or []])
     section("3 日以内の期限", [f"- {s['text']}" + (f"（{s['due']}）" if s.get("due") else "") for s in view.get("soon") or []])
     if not result.get("minutes") and view.get("meetings"):
         out.extend(["", "## 会議（議事録は 1 日のまとめで作ります）"])
