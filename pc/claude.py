@@ -326,6 +326,10 @@ def append_ledger(entry: dict) -> None:
            "cache_read": int(entry.get("cache_read") or 0), "cache_write": int(entry.get("cache_write") or 0),
            "batch": bool(entry.get("batch")), "searches": int(entry.get("searches") or 0),
            "usd": float(entry.get("usd") or 0.0)}
+    # 2026-12-03（s51）: 定額の枠で頼んだ分の印（母艦の claude_call.py と同じ。usd は 0 で、API ならの目安を usd_equiv に）
+    if entry.get("via") == "subscription":
+        row["via"] = "subscription"
+        row["usd_equiv"] = round(float(entry.get("usd_equiv") or 0.0), 6)
     path = ledger_path()
     with _ledger_lock:
         path.parent.mkdir(parents=True, exist_ok=True)

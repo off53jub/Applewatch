@@ -293,6 +293,57 @@ def check_work(root: Path, day: str) -> int:
     return failed
 
 
+class FakeSub:
+    """定額の枠の作り物（FakeCall と同じ答えを、文で返す）"""
+
+    def __init__(self, fail: bool = False) -> None:
+        self.inner = FakeCall()
+        self.fail = fail
+
+    def __call__(self, system, prompt):
+        if self.fail:
+            raise RuntimeError("作り物のログイン切れ")
+        got = self.inner(system, prompt)
+        return json.dumps(got["data"], ensure_ascii=False), "claude-opus", 0.25
+
+
+def check_sub(root: Path, day: str) -> int:
+    failed = 0
+    failed += say(deepread.settings()["sub_over"] == 80.0, "定額の枠: 既定は今月の API が 80 ドル以上で回す")
+    _config(root, deep_read_sub_over=None)
+    off = deepread.settings()["sub_over"]
+    _config(root, deep_read_sub_over=50)
+    failed += say(off is None and deepread.settings()["sub_over"] == 50.0, "定額の枠: null で使わない・額を替えられる")
+    _config(root)
+    claude.append_ledger({"purpose": "check", "model": "claude-opus-5-5", "usd": 85.0})
+    api, sub = FakeCall(), FakeSub()
+    logged: list[str] = []
+    result = deepread.run_slot(root / "home10", Store(day), None, day, "night", logged.append, call=api, sub=sub,
+                               out_dir=root / "out-sub")
+    rows = [json.loads(x) for x in claude.ledger_path().read_text(encoding="utf-8").splitlines() if x.strip()]
+    mine = [r for r in rows if r.get("purpose") == "deep-read"]
+    failed += say(not api.calls and len(sub.inner.calls) == 2 and result["via"] == ["subscription", "subscription"]
+                  and result["usd"] == 0.0 and len(mine) == 2
+                  and all(r.get("via") == "subscription" and r.get("usd") == 0.0 and r.get("usd_equiv") == 0.25 for r in mine),
+                  "定額の枠: 今月の API が 80 ドル以上なら API を使わず定額の枠で・帳簿は usd 0 と via・目安")
+    body = (root / "out-sub" / deepread.file_name(result, deepread.DEFAULT_TIMES)).read_text(encoding="utf-8")
+    failed += say("定額の枠（Claude Code）で作りました" in body and not any(SECRET in x for x in logged),
+                  "定額の枠: .md に印・記録に文を書かない")
+    try:
+        deepread.run_slot(root / "home11", Store(day), None, day, "night", logged.append, call=api,
+                          sub=FakeSub(fail=True), out_dir=root / "out-sub")
+        failed += say(False, "定額の枠: だめなら API に戻さず、頼み直す（Stop）")
+    except deepread.Stop as stop:
+        failed += say(not stop.final and not api.calls, "定額の枠: だめなら API に戻さず、頼み直す（Stop）")
+    _config(root, deep_read_sub_over=None)
+    api = FakeCall()
+    deepread.run_slot(root / "home12", Store(day), None, day, "night", logged.append, call=api, sub=FakeSub(),
+                      out_dir=root / "out-sub")
+    failed += say(len(api.calls) == 2, "定額の枠: 使わない設定なら、80 ドルを越えていても API")
+    _config(root)
+    return failed
+
+
 def check_rules() -> int:
     return say("さん" not in deepread.SYSTEM_RULES and "@" not in deepread.SYSTEM_RULES,
                "指示文: 人の名前・宛先を入れない（公開のリポジトリ）")
@@ -308,7 +359,7 @@ def run_all() -> int:
             day = _weekday_recent()
             for check in (lambda: check_settings(root), check_due, lambda: check_material(day),
                           lambda: check_run(root, day), lambda: check_tick(root, day), lambda: check_work(root, day),
-                          check_rules):
+                          lambda: check_sub(root, day), check_rules):
                 try:
                     failed += check()
                 except Exception as error:  # noqa: BLE001 — 1 つが落ちても、ほかは確かめる
