@@ -122,6 +122,10 @@ def run_all() -> int:
     import v41checks_gaptrail
 
     failed += v41checks_gaptrail.run_all()
+    # s51（2026-12-03。Opus のまとめ読み）の確かめも続けて
+    import v51checks_deepread
+
+    failed += v51checks_deepread.run_all()
     return failed
 
 

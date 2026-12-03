@@ -63,6 +63,9 @@ PROMPT_MAX = 200_000
 BODY_LIMIT = 1_000_000
 DEFAULT_TOKENS = 1024
 MAX_TOKENS = 8192
+# この PC の中から頼むときの上限（POST /claude の頼みは MAX_TOKENS まで。s51 の Opus のまとめは考える分も入るので長い）
+CALL_MAX_TOKENS = 16_000
+EFFORTS = ("low", "medium", "high", "xhigh")
 TIMEOUT = 120.0
 
 # 試すとき（v11checks）は、ここを作り物の相手に替える（本物の鍵・ネットは使わない）
@@ -282,6 +285,7 @@ EFFECTS = {
     "paypay-shot": "PayPay の写真が読まれない",
     "s25-precheck": "迷った問いを先に見ない（今の問いのまま）",
     "know-": "見立て・自分を知る分の作り直しが止まる",
+    "deep-read": "Opus のまとめ（昼・夕方・夜）と議事録の作り直しが出ない",
 }
 
 
@@ -568,9 +572,10 @@ def image_blocks(images: list | None) -> list[dict]:
 def call(system: str | None, prompt: str, json: bool = False, max_tokens: int = DEFAULT_TOKENS,
          tier: str = "light", purpose: str = "pc", work: bool = False, schema: dict | None = None,
          who: str = "pc", timeout: float | None = None, log: Callable[[str], None] | None = None,
-         images: list | None = None) -> dict:
+         images: list | None = None, effort: str | None = None) -> dict:
     """Claude に1回頼む。{"text", "data"（json のとき）, "model", "usd", "month_usd", "cap_usd"} を返す。
     images は [(media_type, bytes)]（2026-11-14。文の前に画像を置く）。
+    effort は考える量（low・medium・high・xhigh。2026-12-03 s51。haiku には付けない。母艦の claude_call.ask と同じ）。
     頼めなければ ClaudeError（status と body。鍵は入れない）。おかしな頼み方は ValueError。"""
     if tier not in TIERS:
         raise ValueError("tier は light・standard・deep のどれかです")
@@ -593,14 +598,21 @@ def call(system: str | None, prompt: str, json: bool = False, max_tokens: int = 
     if gate is not None:
         raise ClaudeError(PURPOSE_OFF, gate[1], purpose_off=gate[0])
     model = TIERS[tier]
-    tokens = int(min(MAX_TOKENS, max(1, max_tokens)))
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError("effort は low・medium・high・xhigh のどれかです")
+    tokens = int(min(CALL_MAX_TOKENS, max(1, max_tokens)))
     content = pictures + [{"type": "text", "text": prompt}] if pictures else prompt
     kwargs: dict = {"model": model, "max_tokens": tokens, "messages": [{"role": "user", "content": content}]}
     if system:
         # 決まった長い頭の部分は覚えておいてもらう（毎回まったく同じ文にする）
         kwargs["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    output_config: dict = {}
     if json and schema:
-        kwargs["output_config"] = {"format": {"type": "json_schema", "schema": schema}}
+        output_config["format"] = {"type": "json_schema", "schema": schema}
+    if effort and model != HAIKU:
+        output_config["effort"] = effort
+    if output_config:
+        kwargs["output_config"] = output_config
     if timeout is not None:
         kwargs["timeout"] = timeout
     started = time.time()
