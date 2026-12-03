@@ -23,6 +23,10 @@
   材料に足す。決まったこと・宿題に台帳の W-番号（無ければ「新」）を付けさせ、台帳の項目の動き（進んだ・済んだらしい・止まっている）を
   候補として出させる。台帳は書き換えない（閉じるのは今までどおり本人と母艦）。一覧に無い番号は捨てる。
   claude-config.json の "deep_read_work": false で使わない。
+- 定額の枠（2026-12-03 s51。本人「API がやばそうだったら Opus のまとめを定額の枠に」）: 今月の API の合計が
+  claude-config.json の "deep_read_sub_over"（既定 80 ドル。null で使わない）以上なら、Claude Code の claude -p（subscription.py）で
+  頼む。API には戻さない（だめなら 15 分おきに 3 回まで頼み直して、その枠はやめる）。帳簿には usd 0・via "subscription"・
+  usd_equiv（API ならの目安）で書く。定額の枠の週の上限は本人の Claude と同じ枠。
 - 記録（log.txt）には、数とドルだけを書く（文・名前・題は書かない）。
 """
 
@@ -65,6 +69,8 @@ WEEKDAYS_ONLY = {"noon": True, "four": True, "night": False}
 NIGHT_CATCHUP_HOUR = 12        # 前の日の night を、次の日のこの時刻まで取り戻す
 
 DEFAULT_USD = 3.00
+DEFAULT_SUB_OVER = 80.0        # 今月の API がこれ以上なら定額の枠で頼む（本人の決定）
+SUB_TIMEOUT = 900              # 定額の枠で 1 回待つ秒（1 日分を読むと 1〜2 分。多めに）
 MAX_CHARS = 150_000            # 1 回に渡す文の長さの上限（越えたら、PLAUD のある分のアプリの文から落とす）
 MEETING_CHARS = 80_000
 MIN_LINES = 5                  # これより少なければ頼まない
@@ -153,7 +159,8 @@ class State:
 
 def settings() -> dict:
     """claude-config.json の "deep_read"・"deep_read_usd"・"deep_read_times"・"deep_read_folder" """
-    out = {"on": True, "usd": DEFAULT_USD, "times": dict(DEFAULT_TIMES), "folder": None, "work": True}
+    out = {"on": True, "usd": DEFAULT_USD, "times": dict(DEFAULT_TIMES), "folder": None, "work": True,
+           "sub_over": DEFAULT_SUB_OVER}
     try:
         data = json.loads(claude.config_path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -164,6 +171,12 @@ def settings() -> dict:
         out["on"] = data["deep_read"]
     if isinstance(data.get("deep_read_work"), bool):
         out["work"] = data["deep_read_work"]
+    if "deep_read_sub_over" in data:
+        over = data["deep_read_sub_over"]
+        if over is None:
+            out["sub_over"] = None
+        elif isinstance(over, (int, float)) and not isinstance(over, bool) and 0 <= over <= 1000:
+            out["sub_over"] = float(over)
     usd = data.get("deep_read_usd")
     if isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 <= usd <= 20:
         out["usd"] = float(usd)
@@ -502,9 +515,48 @@ class Stop(Exception):
         self.reason, self.final = reason, final
 
 
-def _ask(call, system: str, prompt: str, tokens: int, cap: float, today: str, log) -> tuple[dict, float]:
+def use_subscription(config: dict) -> bool:
+    """今月の API の合計が決めた額以上か（それなら定額の枠で頼む）"""
+    over = config.get("sub_over")
+    return over is not None and claude.month_usd() >= over
+
+
+def subscription_ask(system: str, prompt: str) -> tuple[str, str, float]:
+    """定額の枠で 1 回頼む（答えの文, モデル, API ならの目安）。だめなら例外"""
+    import subscription
+
+    route = subscription.config()
+    if not os.path.exists(str(route.get("exe") or "")):
+        raise subscription.CliFailed("Claude Code が見つかりません")
+    rest = subscription.status().get("rest_until")
+    if rest and rest > datetime.datetime.now(subscription.JST).isoformat(timespec="seconds"):
+        raise subscription.CliFailed("定額の枠は休み中です")
+    route["timeout"] = max(float(route.get("timeout") or 0), SUB_TIMEOUT)
+    return subscription.ask(system, prompt, TIER, None, route, PURPOSE, effort=EFFORT)
+
+
+def _ask_sub(sub, system: str, prompt: str, log) -> tuple[dict, float, str]:
+    try:
+        text, model, equiv = sub(system, prompt)
+        data = claude.parse_json_text(text)
+    except Exception as error:  # noqa: BLE001 — ログイン切れ・枠切れ・読めない答え。API には戻さない
+        raise Stop(f"定額の枠で頼めませんでした（{type(error).__name__}）", False) from None
+    try:
+        claude.append_ledger({"who": "pc", "purpose": PURPOSE, "model": model, "in": 0, "out": 0, "cache_read": 0,
+                              "cache_write": 0, "batch": False, "searches": 0, "usd": 0.0, "via": "subscription",
+                              "usd_equiv": round(float(equiv or 0.0), 6)})
+    except OSError as error:
+        log(f"Claude の帳簿に書けませんでした: {type(error).__name__}")
+    log(f"Claude（{PURPOSE}・定額の枠・{model}）: {len(prompt)} 文字 → {len(text)} 文字、API なら ${float(equiv or 0):.4f}")
+    return data, 0.0, "subscription"
+
+
+def _ask(call, system: str, prompt: str, tokens: int, config: dict, today: str, log,
+         sub=None) -> tuple[dict, float, str]:
+    if use_subscription(config):
+        return _ask_sub(sub or subscription_ask, system, prompt, log)
     spent = claude.LEDGER.day_usd(today, PURPOSE)
-    if spent + estimate_usd(system, prompt, tokens) > cap:
+    if spent + estimate_usd(system, prompt, tokens) > config["usd"]:
         raise Stop("1 日の上限", True)
     try:
         got = call(system, prompt, json=True, max_tokens=tokens, tier=TIER, purpose=PURPOSE, work=True,
@@ -512,13 +564,13 @@ def _ask(call, system: str, prompt: str, tokens: int, cap: float, today: str, lo
     except claude.ClaudeError as error:
         status = getattr(error, "status", None)
         raise Stop(f"Claude が断りました（{status}）", status in FINAL_STATUS) from None
-    return got.get("data"), float(got.get("usd") or 0.0)
+    return got.get("data"), float(got.get("usd") or 0.0), "api"
 
 
 def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Callable[[str], None],
              call: Callable[..., dict] | None = None, config: dict | None = None,
-             out_dir: Path | None = None) -> dict:
-    """1 つの枠を作って置く。置いた結果（"stopped" があれば途中で止めた）を返す。Stop は頼み直せる止まり方のときだけ投げる"""
+             out_dir: Path | None = None, sub=None) -> dict:
+    """1 つの枠を作って置く。sub は定額の枠で頼む道（試すときに替える）。置いた結果（"stopped" があれば途中で止めた）を返す。Stop は頼み直せる止まり方のときだけ投げる"""
     call = call or claude.call
     config = config or settings()
     start, end = window(day, slot, config["times"])
@@ -532,7 +584,7 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
               "range": [_clock(start, False), "24:00" if slot == "night" else _clock(end, False)],
               "counts": counts, "plaud_recordings": recordings, "plaud_placed": placed,
               "plaud": plaud_signature(base, day), "calls": 0, "usd": 0.0, "stopped": None,
-              "overview": None, "minutes": []}
+              "overview": None, "minutes": [], "via": []}
     if counts["lines"] < MIN_LINES:
         result["stopped"] = "文が少ない"
         return result
@@ -560,8 +612,9 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
     haystack = judgecheck.norm(text + digest_block)
     spec = OVERVIEW_SPEC + ("\n" + OVERVIEW_WORK_SPEC if context is not None else "")
     try:
-        data, usd = _ask(call, system, head + "\n" + spec + "\n" + digest_block + "\n--- 文 ---\n" + text,
-                         OVERVIEW_TOKENS, config["usd"], today, log)
+        data, usd, via = _ask(call, system, head + "\n" + spec + "\n" + digest_block + "\n--- 文 ---\n" + text,
+                              OVERVIEW_TOKENS, config, today, log, sub)
+        result["via"].append(via)
         result["calls"] += 1
         result["usd"] += usd
         result["overview"] = clean_overview(data, haystack, day, start, end, refs)
@@ -572,8 +625,9 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
             mhead = f"日付: {day}\n会議の時間: {meeting['start']}〜{meeting['end']}（前後 2 分も入れてあります）\n" \
                     f"文: アプリ {mcounts['app']} 行・PLAUD {mcounts['plaud']} 行\n"
             mspec = MINUTES_SPEC + ("\n" + MINUTES_WORK_SPEC if context is not None else "")
-            data, usd = _ask(call, system, mhead + "\n" + mspec + "\n\n--- 文 ---\n" + mtext, MINUTES_TOKENS,
-                             config["usd"], today, log)
+            data, usd, via = _ask(call, system, mhead + "\n" + mspec + "\n\n--- 文 ---\n" + mtext, MINUTES_TOKENS,
+                                  config, today, log, sub)
+            result["via"].append(via)
             result["calls"] += 1
             result["usd"] += usd
             minutes = clean_minutes(data, judgecheck.norm(mtext), refs)
@@ -626,6 +680,8 @@ def to_markdown(result: dict) -> str:
     out = [f"# {int(day[5:7])}/{int(day[8:10])}({weekday}) {result['label']}（Opus）", "",
            f"読んだ範囲: {result['range'][0]}〜{result['range'][1]}・アプリ {counts['app']} 行・PLAUD {counts['plaud']} 行"
            f"・作った時刻 {result['generated_at'][11:16]}・${result['usd']:.2f}"]
+    if "subscription" in (result.get("via") or []):
+        out.append("定額の枠（Claude Code）で作りました（今月の API が決めた額を越えたため）。")
     if result.get("work"):
         work = result["work"]
         out.append(f"仕事の前提: 手引き {'あり' if work['guide'] else 'なし'}・台帳 {work['ledger']} 項目"
@@ -793,6 +849,7 @@ def tick(now: datetime.datetime | None = None, call=None) -> int:
         counts = result.get("counts") or {}
         State.log(f"Opus のまとめ（{day} {LABELS[slot]}）: 文 {counts.get('lines', 0)} 行（PLAUD {counts.get('plaud', 0)} 行）・"
                   f"会議 {len(result.get('minutes') or [])}・{result.get('calls', 0)} 回・${result.get('usd', 0.0):.3f}"
+                  + ("（定額の枠）" if "subscription" in (result.get("via") or []) else "")
                   + (f"。止めた理由: {result['stopped']}" if result.get("stopped") else ""))
     return made
 
