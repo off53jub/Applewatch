@@ -220,6 +220,79 @@ def check_tick(root: Path, day: str) -> int:
     return failed
 
 
+class WorkCall(FakeCall):
+    """仕事の前提があるときだけ ref・ledger を足して答える"""
+
+    def __call__(self, system, prompt, **kwargs):
+        got = super().__call__(system, prompt, **kwargs)
+        data = got["data"]
+        if "仕事の結びつけ" in (system or ""):
+            if "decided" in data:
+                data["decided"][0]["ref"] = "W-1"
+                data["asked"] = [{"text": "先方に返す", "due": "", "quote": "その1番目の発言で", "ref": "W-999"}]
+                data["ledger"] = [{"ref": "W-1", "move": "済んだらしい", "text": "鍵が決まった", "quote": "先方の鍵で進めます"},
+                                  {"ref": "W-2", "move": "進んだ", "text": "済んだ項目", "quote": "先方の鍵で進めます"},
+                                  {"ref": "W-1", "move": "進んだ", "text": "同じ番号の 2 つ目", "quote": "x"}]
+            else:
+                data["decisions"][0]["ref"] = "新"
+        return got
+
+
+def _mother(root: Path, day: str) -> Path:
+    base = root / "mother"
+    (base / "state").mkdir(parents=True, exist_ok=True)
+    (base / "state" / "s32_work_guide.md").write_text("# 手引きのテスト\n案件はテストの案件だけ\n", encoding="utf-8")
+    (base / "state" / "s36m_refs.json").write_text(json.dumps({"ids": {"w-1": "W-1", "w-2": "W-2", "w-3": "W-3"}}),
+                                                   encoding="utf-8")
+    (base / "state" / "work_for_app.json").write_text(json.dumps({"projects": [{"name": "テスト案件", "items": [
+        {"id": "w-1", "state": "open", "text": "鍵の件", "day": day},
+        {"id": "w-2", "state": "open", "auto": "done", "text": "済んだ件", "day": day},
+        {"id": "w-3", "state": "closed", "text": "閉じた件", "day": day}]}]}, ensure_ascii=False), encoding="utf-8")
+    folder = base / "archive" / "work-digest" / day[:4] / day[5:7]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{day[8:10]}.md").write_text("# 仕事のまとめ\n職場のまとめのテスト: 先方の鍵で進めます\n", encoding="utf-8")
+    return base
+
+
+def check_work(root: Path, day: str) -> int:
+    failed = 0
+    base = _mother(root, day)
+    out = root / "out-work"
+    fake = WorkCall()
+    result = deepread.run_slot(root / "home6", Store(day), base, day, "night", lambda _t: None, call=fake, out_dir=out)
+    system, prompt = fake.calls[0]["system"], fake.calls[0]["prompt"]
+    failed += say("手引きのテスト" in system and "W-1 " in system and "W-2" not in system and "W-3" not in system
+                  and "職場のまとめのテスト" in prompt and fake.calls[1]["system"] == system,
+                  "仕事: 夜は手引きと開いている台帳（済み・閉じたものは外す）を前置きに、その日の仕事のまとめを材料に")
+    view = result["overview"]
+    failed += say(view["decided"][0]["ref"] == "W-1" and view["asked"][0]["ref"] == ""
+                  and result["minutes"][0]["decisions"][0]["ref"] == "新",
+                  "仕事: W-番号は台帳の一覧にあるものと「新」だけ（無い番号は空に）")
+    failed += say([x["ref"] for x in view["ledger"]] == ["W-1"] and view["ledger"][0]["sure"] is True,
+                  "仕事: 台帳の動きは一覧にある番号を 1 回だけ・根拠は仕事のまとめの文でもよい")
+    body = (out / deepread.file_name(result, deepread.DEFAULT_TIMES)).read_text(encoding="utf-8")
+    failed += say("台帳とのつながり" in body and "W-1【済んだらしい】" in body and "（W-1）" in body
+                  and result.get("work", {}).get("ledger") == 1,
+                  "仕事: .md に番号と「台帳とのつながり」・数を残す")
+    fake = WorkCall()
+    deepread.run_slot(root / "home7", Store(day), base, day, "noon", lambda _t: None, call=fake, out_dir=out)
+    failed += say("手引きのテスト" not in fake.calls[0]["system"] and "職場のまとめのテスト" not in fake.calls[0]["prompt"],
+                  "仕事: 昼・夕方には仕事の前提を入れない（夜だけ）")
+    saturday = datetime.date.fromisoformat(day)
+    while saturday.weekday() != 5:
+        saturday -= datetime.timedelta(days=1)
+    fake = WorkCall()
+    deepread.run_slot(root / "home8", Store(saturday.isoformat()), base, saturday.isoformat(), "night", lambda _t: None,
+                      call=fake, out_dir=out)
+    failed += say("手引きのテスト" not in fake.calls[0]["system"], "仕事: 土日は、その日の仕事のまとめが無ければ入れない")
+    _config(root, deep_read_work=False)
+    fake = WorkCall()
+    deepread.run_slot(root / "home9", Store(day), base, day, "night", lambda _t: None, call=fake, out_dir=out)
+    failed += say("手引きのテスト" not in fake.calls[0]["system"], "仕事: deep_read_work: false で入れない")
+    _config(root)
+    return failed
+
+
 def check_rules() -> int:
     return say("さん" not in deepread.SYSTEM_RULES and "@" not in deepread.SYSTEM_RULES,
                "指示文: 人の名前・宛先を入れない（公開のリポジトリ）")
@@ -234,7 +307,8 @@ def run_all() -> int:
         try:
             day = _weekday_recent()
             for check in (lambda: check_settings(root), check_due, lambda: check_material(day),
-                          lambda: check_run(root, day), lambda: check_tick(root, day), check_rules):
+                          lambda: check_run(root, day), lambda: check_tick(root, day), lambda: check_work(root, day),
+                          check_rules):
                 try:
                     failed += check()
                 except Exception as error:  # noqa: BLE001 — 1 つが落ちても、ほかは確かめる
