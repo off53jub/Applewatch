@@ -1,0 +1,262 @@
+"""2026-12-03（s51）: Opus のまとめ読み（deepread.py）を確かめる。本物の鍵・ネット・本物の HOME は使わない。
+
+    python pc/v51checks_deepread.py          （v37checks_s37v.py の最後にも呼ばれる。CI の手順を増やさずに動かすため）
+
+- 設定: 既定・時刻の順が崩れた組は使わない・上限の範囲
+- いつ: 平日の 12:00／16:00・土日は night だけ・枠を過ぎたら飛ばす・前の日の night を 12:00 まで取り戻す・済んだ枠はやらない
+- 材料: アプリと PLAUD を時刻の順に 1 本・文の無い間の印・長すぎるときは PLAUD と重なるアプリの文から落とす
+- 1 回分: Opus（deep）・用途 deep-read・会社の会話の印・会議ごとに 2 回目・根拠の文が無いものに「要確認」・
+  1 日の上限で頼まない・頼み直しても同じ断り（402）は止めて置く・混み（429）は頼み直す
+- 見回り: 作った枠を覚えて 2 回作らない・記録に文を書かない・PLAUD が後から届いたら night を作り直す
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import claude  # noqa: E402
+import deepread  # noqa: E402
+from v6checks import say  # noqa: E402
+
+SECRET = "ひみつの会話のことば"
+
+
+def _weekday_recent() -> str:
+    day = datetime.date.today() - datetime.timedelta(days=1)
+    while day.weekday() >= 5:
+        day -= datetime.timedelta(days=1)
+    return day.isoformat()
+
+
+def _ms(day: str, hh: int, mm: int, ss: int = 0) -> int:
+    return int((datetime.datetime.strptime(day, "%Y-%m-%d") + datetime.timedelta(hours=hh, minutes=mm, seconds=ss))
+               .timestamp() * 1000)
+
+
+class Store:
+    def __init__(self, day: str) -> None:
+        lines = []
+        for i in range(80):  # 10:00〜10:40 に 30 秒ごと
+            lines.append({"time": _ms(day, 10, 0, 30 * i), "speaker": "自分" if i % 3 == 0 else "人物1",
+                          "text": f"{SECRET}その{i}番目の発言で、テスト環境の鍵はそれで行きましょう"})
+        lines.append({"time": _ms(day, 9, 0), "speaker": "", "text": "テレビの声", "media": "tv"})
+        self.parsed = {"conversations": [{"start": _ms(day, 10, 0), "lines": lines}]}
+        self.day_name = day
+
+    def day(self, day: str):
+        return self.parsed if day == self.day_name else None
+
+
+class FakeCall:
+    def __init__(self, fail: int | None = None) -> None:
+        self.calls: list[dict] = []
+        self.fail = fail
+
+    def __call__(self, system, prompt, **kwargs):
+        self.calls.append({"system": system, "prompt": prompt, **kwargs})
+        if self.fail is not None:
+            raise claude.ClaudeError(self.fail, "作り物の断り")
+        if "--- 文 ---" in prompt and "会議の時間" not in prompt:
+            data = {"summary": ["会議があった"],
+                    "decided": [{"text": "鍵は先方のものを使う", "level": "決定", "quote": "テスト環境の鍵はそれで行きましょう"},
+                                {"text": "根拠の無い決定", "level": "決定", "quote": "どこにも無い発言です"}],
+                    "asked": [], "soon": [], "unclear": ["名前のゆれ"],
+                    "meetings": [{"start": "10:00", "end": "10:40", "title": "テストの会議"},
+                                 {"start": "10:10", "end": "10:30", "title": "重なる会議"},
+                                 {"start": "11:00", "end": "11:05", "title": "短すぎる"}]}
+        else:
+            data = {"title": "鍵の話", "purpose": "鍵の決め方", "topics": [{"title": "鍵", "points": ["先方が作る"]}],
+                    "decisions": [{"text": "先方の鍵で進める", "level": "決定", "quote": "鍵はそれで行きましょう"},
+                                  {"text": "直すかどうか", "level": "まちがい", "quote": "無い発言"}],
+                    "todos": [{"what": "先方に返す", "who": "", "due": "", "quote": "その1番目の発言で"}], "unclear": []}
+        return {"text": json.dumps(data, ensure_ascii=False), "data": data, "model": "claude-opus-5-5", "usd": 0.1}
+
+
+def _config(home: Path, **values) -> None:
+    path = home / "LifeLogPC" / "claude-config.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(values), encoding="utf-8")
+
+
+def check_settings(root: Path) -> int:
+    failed = 0
+    _config(root)
+    got = deepread.settings()
+    failed += say(got["on"] and got["usd"] == deepread.DEFAULT_USD and got["times"] == deepread.DEFAULT_TIMES,
+                  "設定: 何も無ければ既定（使う・3.00 ドル・12:00/16:00/23:00）")
+    _config(root, deep_read_times={"noon": "17:00"}, deep_read_usd=99)
+    got = deepread.settings()
+    failed += say(got["times"] == deepread.DEFAULT_TIMES and got["usd"] == deepread.DEFAULT_USD,
+                  "設定: 時刻の順が崩れる組・範囲の外の上限は使わない")
+    _config(root, deep_read_times={"night": "22:30"}, deep_read=False, deep_read_usd=1)
+    got = deepread.settings()
+    failed += say(got["times"]["night"] == "22:30" and not got["on"] and got["usd"] == 1.0, "設定: 替えた時刻・止める・上限")
+    _config(root)
+    return failed
+
+
+def check_due() -> int:
+    failed = 0
+    t = deepread.DEFAULT_TIMES
+    wed = datetime.datetime(2026, 12, 2, 12, 5)
+    failed += say(deepread.due(wed, {"2026-12-01": {"night": {}}}, t) == [("2026-12-02", "noon")], "いつ: 平日 12:05 は午前")
+    failed += say(deepread.due(wed.replace(hour=10), {}, t) == [("2026-12-01", "night")],
+                  "いつ: 10:00 は前の日の 1 日のまとめを取り戻す（今日の午前はまだ）")
+    failed += say(deepread.due(wed.replace(hour=16, minute=30), {"2026-12-01": {"night": {}}}, t) == [("2026-12-02", "four")],
+                  "いつ: 16:30 は午後だけ（午前は枠を過ぎたので飛ばす）")
+    sat = datetime.datetime(2026, 12, 5, 16, 30)
+    failed += say(deepread.due(sat, {}, t) == [], "いつ: 土曜は午前・午後を作らない")
+    failed += say(deepread.due(sat.replace(hour=23, minute=10), {}, t) == [("2026-12-05", "night")], "いつ: 土曜も 23:00 は 1 日のまとめ")
+    failed += say(deepread.due(wed.replace(hour=23, minute=10), {"2026-12-02": {"night": {}}}, t) == [],
+                  "いつ: 済んだ枠はもう作らない")
+    return failed
+
+
+def check_material(day: str) -> int:
+    failed = 0
+    s = deepread._at(day, "10:00")
+    rows = [{"t": s + 60, "src": "A", "who": "自分", "text": "アプリの文"},
+            {"t": s + 61, "src": "P", "who": "話者1", "text": "PLAUD の文"},
+            {"t": s + 3600, "src": "A", "who": "人物1", "text": "あとの文"},
+            {"t": s - 10, "src": "A", "who": "", "text": "範囲の外"}]
+    text, counts = deepread.material(rows, s, s + 7200)
+    lines = text.splitlines()
+    failed += say(lines[0].endswith("A 自分: アプリの文") and lines[1].endswith("P 話者1: PLAUD の文") and "文なし" in lines[2]
+                  and counts == {"lines": 3, "app": 2, "plaud": 1, "chars": len(text), "dropped": 0},
+                  "材料: 時刻の順に 1 本・範囲の外は入れない・文の無い間に印")
+    text, counts = deepread.material(rows, s, s + 7200, budget=60)
+    failed += say("アプリの文" not in text and "PLAUD の文" in text and counts["dropped"] >= 1,
+                  "材料: 長すぎるときは PLAUD と重なるアプリの文から落とす")
+    return failed
+
+
+def check_run(root: Path, day: str) -> int:
+    failed = 0
+    home = root / "home"
+    out = root / "out"
+    fake = FakeCall()
+    logged: list[str] = []
+    result = deepread.run_slot(home, Store(day), None, day, "night", logged.append, call=fake, out_dir=out)
+    first = fake.calls[0] if fake.calls else {}
+    failed += say(len(fake.calls) == 2 and first.get("tier") == "deep" and first.get("purpose") == "deep-read"
+                  and first.get("work") is True and first.get("effort") == "medium"
+                  and "テレビの声" not in first.get("prompt", ""),
+                  "1 回分: Opus（deep・考える量 medium）・用途 deep-read・会社の会話の印・テレビの声は渡さない・会議ごとに 2 回目")
+    noon_fake = FakeCall()
+    noon = deepread.run_slot(root / "home5", Store(day), None, day, "noon", logged.append, call=noon_fake, out_dir=out)
+    noon_md = (out / deepread.file_name(noon, deepread.DEFAULT_TIMES)).read_text(encoding="utf-8")
+    failed += say(len(noon_fake.calls) == 1 and not noon["minutes"] and "議事録は 1 日のまとめで作ります" in noon_md,
+                  "昼: 会議は要点だけ（議事録は夜に 1 回）")
+    view = result.get("overview") or {}
+    failed += say([m["start"] for m in view.get("meetings") or []] == ["10:00"],
+                  "1 回分: 重なる会議・15 分に満たない会議は議事録にしない")
+    decided = view.get("decided") or [{}, {}]
+    failed += say(decided[0].get("sure") is True and decided[1].get("sure") is False,
+                  "1 回分: 根拠の文が材料に無い決定に印（捨てない）")
+    minutes = (result.get("minutes") or [{}])[0]
+    failed += say(minutes.get("decisions", [{}, {}])[1].get("level") == "意見" and minutes.get("todos", [{}])[0].get("sure") is True,
+                  "1 回分: 知らない level は「意見」に・宿題の根拠も確かめる")
+    md = out / deepread.file_name(result, deepread.DEFAULT_TIMES)
+    body = md.read_text(encoding="utf-8") if md.exists() else ""
+    failed += say("要確認" in body and "### 10:00〜10:40" in body and (home / "deep-read" / f"{day}-night.json").exists(),
+                  "置く: HOME の json と、ドライブ向けの .md（要確認の印・会議の見出し）")
+    failed += say(not any(SECRET in x for x in logged), "記録: 文を書かない")
+    _config(root, deep_read_usd=0)
+    fake = FakeCall()
+    result = deepread.run_slot(root / "home2", Store(day), None, day, "night", logged.append, call=fake, out_dir=out)
+    failed += say(not fake.calls and result["stopped"] == "1 日の上限" and not (root / "home2" / "deep-read").exists(),
+                  "上限: 1 日の上限を越えるなら頼まない・置かない")
+    _config(root)
+    result = deepread.run_slot(root / "home3", Store(day), None, day, "night", logged.append, call=FakeCall(402), out_dir=out)
+    failed += say(result["stopped"] == "Claude が断りました（402）", "断り: 月の上限（402）は止めて、頼み直さない")
+    try:
+        deepread.run_slot(root / "home3", Store(day), None, day, "night", logged.append, call=FakeCall(429), out_dir=out)
+        failed += say(False, "断り: 混み（429）は頼み直す（Stop を投げる）")
+    except deepread.Stop as stop:
+        failed += say(not stop.final, "断り: 混み（429）は頼み直す（Stop を投げる）")
+    return failed
+
+
+def check_tick(root: Path, day: str) -> int:
+    failed = 0
+    logged: list[str] = []
+    deepread.State.home, deepread.State.store = root / "home4", Store(day)
+    deepread.State.base, deepread.State.log = (lambda: None), logged.append
+    deepread.State.failures = {}
+    now = datetime.datetime.strptime(day, "%Y-%m-%d") + datetime.timedelta(hours=23, minutes=5)
+    fake = FakeCall()
+    made = deepread.tick(now, call=fake)
+    again = deepread.tick(now, call=fake)
+    state = deepread.read_state(root / "home4")
+    failed += say(made == 1 and again == 0 and "night" in state.get(day, {}), "見回り: 作った枠を覚えて 2 回作らない")
+    failed += say(not any(SECRET in x for x in logged) and any("Opus のまとめ" in x for x in logged), "見回り: 記録は数だけ")
+    # PLAUD が後から届いたら、その日の 1 日のまとめを作り直す
+    base = root / "mother"
+    folder = base / "archive" / "plaud" / day[:4] / day[5:7]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{day[8:10]}_test.md").write_text(
+        f"# {day} 10:00:00\n\n- date: {day}\n- startTime: 10:00\n\n話者1 00:00:10\nPLAUD のテストの発言です\n", encoding="utf-8")
+    failed += say(deepread.redo_due(base, state, datetime.date.fromisoformat(day)) == [day],
+                  "PLAUD: night のあとに届いたら作り直す日に入る")
+    rows, recordings, placed = deepread.plaud_rows(root / "home4", base, day)
+    failed += say(recordings == 1 and placed == 1 and rows and rows[0]["src"] == "P"
+                  and abs(rows[0]["t"] - (deepread._at(day, "10:00") + 30 + 10)) < 1,
+                  "PLAUD: 時刻が合わなければ startTime で置く")
+    deepread.State.base = lambda: base
+    made = deepread.tick(now.replace(hour=23, minute=30), call=FakeCall())
+    state = deepread.read_state(root / "home4")
+    failed += say(made == 1 and state[day]["night"]["plaud"] == deepread.plaud_signature(base, day)
+                  and deepread.redo_due(base, state, datetime.date.fromisoformat(day)) == [],
+                  "PLAUD: 作り直したら印を覚えて、もう作り直さない")
+    deepread.State.home = deepread.State.store = None
+    return failed
+
+
+def check_rules() -> int:
+    return say("さん" not in deepread.SYSTEM_RULES and "@" not in deepread.SYSTEM_RULES,
+               "指示文: 人の名前・宛先を入れない（公開のリポジトリ）")
+
+
+def run_all() -> int:
+    failed = 0
+    keep = os.environ.get("LOCALAPPDATA")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        os.environ["LOCALAPPDATA"] = str(root)
+        try:
+            day = _weekday_recent()
+            for check in (lambda: check_settings(root), check_due, lambda: check_material(day),
+                          lambda: check_run(root, day), lambda: check_tick(root, day), check_rules):
+                try:
+                    failed += check()
+                except Exception as error:  # noqa: BLE001 — 1 つが落ちても、ほかは確かめる
+                    import traceback
+
+                    traceback.print_exc()
+                    failed += say(False, f"deepread の確かめが途中で落ちました: {error!r}")
+        finally:
+            if keep is None:
+                os.environ.pop("LOCALAPPDATA", None)
+            else:
+                os.environ["LOCALAPPDATA"] = keep
+            claude.LEDGER.reset(None)
+            time.sleep(0)
+    return failed
+
+
+def main() -> int:
+    failed = run_all()
+    print("ぜんぶ OK" if not failed else f"NG の数: {failed}", flush=True)
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

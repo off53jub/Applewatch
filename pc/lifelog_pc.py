@@ -198,6 +198,7 @@ import livecoach  # 2026-11-15（強化案 50〜52）: 会議の相棒（その�
 import forget  # s20 次11: 時間を選んで記録と音声を消す
 import knowme  # 2026-11-19（s18 の 45・47・63・69〜73・78）: 自分を知ってもらう分（中身は knowme.py ほか）
 import quality  # 2026-11-13（施策 9・10・11）: 品質の記録・夜の流れ・同じ人かも・夜の読み直し（中身は quality.py ほか）
+import deepread  # 2026-12-03（s51）: Opus のまとめ読み（平日 12:00・16:00・毎日 23:00。中身は deepread.py）
 import plaudmatch  # s21 精1・精10: PLAUD との文字の合い方・モデルごとの当たり率と重み（仮）
 import jobfirst  # s21 速3: 新しい区切りを先に（/transcribe の夜の待ち）
 import s21pc  # s21（2026-11-22）: 精1・精7・精10・精11・精15・速4・速8・速9・電1・電2・守1・守5（中身は s21pc.py ほか）
@@ -2774,6 +2775,10 @@ def start_v6(threads: int) -> None:
     # 2026-11-13（施策 9・10・11）: 夜の流れ（品質の記録・同じ人かも・夜の読み直し。quality.py）
     quality.start(HOME, App.records, App.jobs, lambda: mothership.home(load_config()),
                   lambda p, r: extra_model("speaker", 1).embed(load_audio(p.read_bytes()), r), log)
+    try:  # 2026-12-03（s51）: Opus のまとめ読み（deepread.py。claude-config.json の "deep_read": false で止める）
+        deepread.start(HOME, App.records, lambda: mothership.home(load_config()), log)
+    except Exception as error:  # noqa: BLE001
+        log(f"Opus のまとめを始められませんでした: {type(error).__name__}")
     try:  # 2026-11-19（s18）: 自分を知ってもらう分の見回り（knowme.py）
         knowme.start(HOME, App.records, lambda: mothership.home(load_config()), load_config, load_audio,
                      lambda p, r: extra_model("speaker", 1).embed(load_audio(p.read_bytes()), r), log)
