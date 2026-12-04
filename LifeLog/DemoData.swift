@@ -440,6 +440,21 @@ enum DemoData {
         RecordingExperiment.start = yesterday
     }
 
+    /// 人物ノートの見本（2026-12-05。s55。S55PersonNote.swift）。自動の箱・字下げ・小見出し・表・たたむ長さの節。すべて作り物
+    private static func demoNote() -> PersonNote {
+        var now = PersonNoteSection(title: "いまの様子", auto: true)
+        now.lines = ["- 見本の資料の締め切りが近い", "  - 金曜までに送ると言っていた（見本）", "- 来月に見本の旅行"]
+        var basic = PersonNoteSection(title: "基本")
+        basic.lines = ["- 仕事の見本の人", "### 好み", "- 甘いもの（見本）", "| 日 | こと |", "|---|---|", "| 11/14 | 見本の打ち合わせ |"]
+        var memo = PersonNoteSection(title: "メモ")
+        var lines: [String] = []
+        for i in 1...9 {
+            lines.append("- 見本のメモ \(i)")
+        }
+        memo.lines = lines
+        return PersonNote(name: "見本 花子", sections: [now, basic, memo])
+    }
+
     /// 人・話題の糸・場所・決めごとのページの見本（2026-11-15。PagesFeeds.swift）。名前・お店・話・決めごとはすべて作り物。
     /// 長いクロージャの式は CI が落ちるので、明示的なループと型で書く
     private static func installPages(base: URL, now: Date, day: String, yesterday: String, tomorrow: String) {
@@ -461,6 +476,7 @@ enum DemoData {
         hanako.next_line = "旅行の宿は決まりましたか（見本）"
         hanako.next_why = "来月の旅行の宿をまだ決めていない"
         hanako.upcoming = PageUpcoming(day: tomorrow, time: "15:00", title: "見本の会議")
+        hanako.note = demoNote()
         var taro = PersonPage(id: "pp-demo000000002", name: "見本 太郎")
         taro.group = "友人"
         taro.last_talk = PageTalk(day: yesterday, summary: "LINE「週末どうする？」", source: "line")

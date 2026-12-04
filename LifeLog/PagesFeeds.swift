@@ -66,6 +66,8 @@ struct PersonPage: Codable, Equatable, Identifiable {
     var updated: String? = nil
     /// この人とよく行く場所（母艦が番号つきで渡したとき。2026-11-16。強化案 139）
     var places: [PageRef]? = nil
+    /// 人物ノートそのもの（2026-12-05。s55。届いたときだけ。前の写しには無い。S55PersonNote.swift）
+    var note: PersonNote? = nil
 }
 
 struct PeoplePagesFeed: Codable, Equatable {
@@ -157,7 +159,8 @@ struct DecisionsFeed: Codable, Equatable {
 // MARK: - 確かめ方（決まった入力から決まった出力だけ）
 
 enum PagesFeeds {
-    static let peopleLimit = 60
+    /// s55（2026-12-05）: ノートのある人（最近話していない人）も届くので 60 から 120 に（家の PC の pages.PEOPLE_LIMIT と同じ）
+    static let peopleLimit = 120
     static let threadLimit = 40
     static let placeLimit = 80
     static let decisionLimit = 30
@@ -213,6 +216,7 @@ enum PagesFeeds {
         var upcoming: LossyRow<RawUpcoming>?
         var updated: String?
         var places: [LossyRow<RawRef>]?
+        var note: LossyRow<PersonNoteRules.RawNote>?
     }
 
     private struct RawPeopleFeed: Decodable {
@@ -389,6 +393,7 @@ enum PagesFeeds {
             }
             page.updated = day(r.updated)
             page.places = refs(r.places)
+            page.note = PersonNoteRules.note(r.note?.value)
             items.append(page)
             if items.count >= peopleLimit { break }
         }
@@ -835,7 +840,7 @@ struct PeoplePagesSection: View {
                     }
                 }
             } footer: {
-                Text("この60日に話した・LINE した人ごとに、最後に話したこと・続いている話題・互いの約束・好み・次に会うときの一言を、家の PCがまとめた1枚です。")
+                Text("人物ノートのある人と、この60日に話した・LINE した人ごとに、最後に話したこと・続いている話題・互いの約束・好み・次に会うときの一言と、人物ノートそのものを、家の PCがまとめた1枚です。")
             }
         }
     }
@@ -975,6 +980,9 @@ struct PersonPageView: View {
                     LabeledContent("次の予定", value: when + " " + up.title)
                 }
             }
+            // 人物ノートそのものと、メモを足す欄（2026-12-05。s55。S55PersonNote.swift）
+            PersonNoteArea(page: page)
+            PersonMemoArea(page: page)
             Section {
                 EmptyView()
             } footer: {

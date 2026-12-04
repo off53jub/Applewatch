@@ -31,6 +31,7 @@
   POST /pay/paypay-rows・POST /location/stays。
 - 2026-11-15（強化案 36・37・41。中身は settle.py）: GET /rollout・GET /checks・GET /costs。
 - 2026-11-15（強化案 53・54・55・61。中身は pages.py）: GET /people-pages・/threads・/place-pages・/decisions・POST /decisions/answer。
+- 2026-12-05（s55。中身は pages.py）: POST /people-pages/memo（人物ノートに足すメモを母艦の inbox/person_memo/ へ）。
 """
 
 from __future__ import annotations
