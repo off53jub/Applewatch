@@ -84,8 +84,9 @@ def _hash(text: str) -> str:
 
 # MARK: 人物の対応表（母艦の state/people-index.md。読むだけ）
 
-def people_rows(base: Path | None) -> list[dict]:
-    """[{"call": 呼び名, "app": アプリでの名前か None, "names": {名前・別名…}, "line": 表の 1 行}]"""
+def people_rows(base: Path | None, sections: tuple[str, ...] | None = None) -> list[dict]:
+    """[{"call": 呼び名, "app": アプリでの名前か None, "names": {名前・別名…}, "line": 表の 1 行}]。
+    sections を渡すと、その「## 見出し」の節の行だけ（s57。本人・混ぜてはいけない組などを外すため）"""
     if base is None:
         return []
     try:
@@ -93,7 +94,13 @@ def people_rows(base: Path | None) -> list[dict]:
     except OSError:
         return []
     rows = []
+    section = None
     for ln in text.splitlines():
+        if ln.startswith("## "):
+            section = ln[3:].strip()
+            continue
+        if sections is not None and section not in sections:
+            continue
         if not ln.startswith("|") or ln.startswith("|---") or "呼び名" in ln:
             continue
         cells = [c.strip() for c in ln.strip().strip("|").split("|")]
@@ -297,11 +304,19 @@ def subscription_ask(system: str, prompt: str) -> tuple[str, str, float]:
 
 # MARK: 夜
 
-def run_day(home: Path, base: Path | None, day: str, ask=subscription_ask) -> dict:
-    """1 日ぶん。{"status", "groups": [...], 数…}。ask が例外なら status "sub_failed"（次の晩にまた）"""
+def run_day(home: Path, base: Path | None, day: str, ask=subscription_ask, config: dict | None = None) -> dict:
+    """1 日ぶん。{"status", "groups": [...], 数…}。ask が例外なら status "sub_failed"（次の晩にまた）。
+    config を渡すと、s57 の PLAUD でそろえた人物N を当ててから見せる（"speaker_unify": false なら当てない）"""
     data = load_day(home, day)
     if data is None:
         return {"status": "no_record"}
+    if config is not None:
+        try:
+            import s57unify
+
+            data = s57unify.apply(home, day, data, config)
+        except Exception:  # noqa: BLE001 — そろえられなくても前のまま
+            pass
     if not is_private(data):
         return {"status": "work_day"}
     mat = material(data)
@@ -342,7 +357,7 @@ def nightly(home: Path, base: Path | None, store, today: datetime.date, config: 
         day = (today - datetime.timedelta(days=k)).isoformat()
         if (days.get(day) or {}).get("status") not in (None, "sub_failed", "no_record"):
             continue
-        result = run_day(home, base, day, ask)
+        result = run_day(home, base, day, ask, config)
         result["at"] = datetime.datetime.now(JST).isoformat(timespec="seconds")
         days[day] = result
         done[day] = counts(result)
