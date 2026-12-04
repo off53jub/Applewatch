@@ -126,6 +126,10 @@ def run_all() -> int:
     import v51checks_deepread
 
     failed += v51checks_deepread.run_all()
+    # s52（2026-12-04。PLAUD の分け方で話し手を付け直す案を数える）の確かめも続けて
+    import v52checks_speakers
+
+    failed += v52checks_speakers.run_all()
     return failed
 
 
