@@ -11,6 +11,8 @@ summary.md の「## s29 の数」の節は ops.write_summary が summary_lines(.
 - 声5・声7・声12・声13 正本の候補（s29pvoice.py。"s29p_canonical": false＝口に出さない・"s29p_canonical_shadow": true＝数える）
 - 声2 2 本のマイク（"s29p_two_mic": true＝影）・声3 雑音を消してから声の特徴（"s29p_denoise_embed": false）・
   声6 重なり（s26pnight.separate・"s26p_separate": false のまま）・声17 モデルの比べ（python pc/s29pvoice.py models）
+- s52（2026-12-04）休みの日の「その日の同行者？」（s52companion.py。オン・夜の 1 段。Opus は定額の枠だけ＝ここだけ言語モデルを使う。
+  "s52_companion": false で止まる）: 同行者のまとまりを "s29_groups" の先頭に "guess" つきで混ぜる
 """
 
 from __future__ import annotations
@@ -205,6 +207,16 @@ def night(home: Path, base: Path | None, store, config: dict, today: datetime.da
             out[name] = {"error": type(error).__name__}
 
     step("light", lambda: light(home, base, store, config, today))
+
+    def companion():  # s52（2026-12-04）休みの日の「その日の同行者？」（Opus・定額の枠。数だけ）
+        import s52companion
+
+        got = s52companion.nightly(home, base, store, today, config, quality.update_day,
+                                   remember=s52companion.remember_samples)
+        _log(s52companion.summary(got))
+        return {d[5:]: v.get("groups", 0) for d, v in got.items()} or "見る日なし"
+
+    step("companion", companion, (config or {}).get("s52_companion") is not False)
     pairs = s29pgate.answered_pairs(home, base)
     scored: dict = {}
 

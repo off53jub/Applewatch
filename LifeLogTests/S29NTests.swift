@@ -147,6 +147,49 @@ final class S29NTests: XCTestCase {
         XCTAssertTrue(split.cards.contains { $0.id == "p:40" })
     }
 
+    // MARK: s52 休みの日の「その日の同行者？」
+
+    func testCompanionGuessDecodesComesFirstAndSkipsDayLimit() throws {
+        let body = """
+        {"available":true,"s29_groups":[
+          {"id":"g29-1","labels":["人物12","人物40"],"score":0.9,"seconds":400,"days":3},
+          {"id":"s29g-c1","labels":["人物50","人物51","人物52"],"score":2.0,"days":1,"guess":" 見本花子 "},
+          {"id":"s29g-c2","labels":["人物60","人物61"],"score":2.0,"days":1,"guess":"人物99"}]}
+        """
+        let groups = try XCTUnwrap(S29NGroups.decode(Data(body.utf8)))
+        XCTAssertEqual(groups.map(\.guess), [nil, "見本花子", nil], "名前は 20 字まで・「人物」で始まるものは使わない")
+        let people = ["12", "40", "50", "51", "52"].map { person($0) } + [person("7", name: "見本花子")]
+        let day = ["2026-11-29"]
+        let stats: [String: S29NStat] = [
+            "12": stat(lines: 40, days: ["2026-11-27", "2026-11-28"], seconds: 300), "40": stat(lines: 40, days: day, seconds: 300),
+            "50": stat(lines: 20, days: day, seconds: 90), "51": stat(lines: 10, days: day, seconds: 60),
+            "52": stat(lines: 5, days: day, seconds: 40),
+        ]
+        let r = S29NPile.build(people: people, stats: stats, groups: groups, skip: [], passerby: [], done: [],
+                               minDays: 2, minSeconds: 180, selfVoices: 5, selfVoiceHidden: false)
+        let card = try XCTUnwrap(r.cards.first { $0.id == "g:s29g-c1" }, "1 日だけの同行者も日数のしぼりで落とさない")
+        XCTAssertEqual(card.members, ["50", "51", "52"])
+        XCTAssertEqual(card.guess, "見本花子")
+        XCTAssertTrue(r.cards.contains { $0.id == "g:g29-1" }, "声のかたまりはそのまま")
+        var little = stats
+        little["50"] = stat(lines: 20, days: day, seconds: 10)
+        let short = S29NPile.build(people: people, stats: little, groups: groups,
+                                   skip: [], passerby: [], done: [], minDays: 2, minSeconds: 180, selfVoices: 5, selfVoiceHidden: false)
+        XCTAssertFalse(short.cards.contains { $0.id == "g:s29g-c1" }, "秒のしぼりはそのまま（合わせて 110 秒）")
+    }
+
+    func testCompanionClueReachesGuessAndFallsBackToName() {
+        let people = [person("7", name: "見本花子"), person("50")]
+        let known = S29NGuess.companion("見本花子", people: people)
+        XCTAssertEqual(known?.target, "7")
+        XCTAssertEqual(S29NGuess.pick([known!], hinted: [], members: ["50"], blocked: [])?.target, "7", "これだけで「たぶん」に届く")
+        let unknown = S29NGuess.companion("見本三郎", people: people)
+        XCTAssertNil(unknown?.target, "今いない人は名前だけ（押すとその名前を付ける）")
+        XCTAssertEqual(S29NGuess.pick([unknown!], hinted: [], members: ["50"], blocked: [])?.name, "見本三郎")
+        XCTAssertNil(S29NGuess.companion(nil, people: people))
+        XCTAssertNil(S29NGuess.pick([known!], hinted: [], members: ["50"], blocked: ["7"]), "聞かない人は選ばない")
+    }
+
     func testLocalGroupsUseVoiceClosenessAndKeepApart() {
         let a: [Float] = [1, 0, 0]
         let b: [Float] = [0.995, 0.0998, 0]
