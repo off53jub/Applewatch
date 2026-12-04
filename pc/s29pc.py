@@ -13,6 +13,8 @@ summary.md の「## s29 の数」の節は ops.write_summary が summary_lines(.
   声6 重なり（s26pnight.separate・"s26p_separate": false のまま）・声17 モデルの比べ（python pc/s29pvoice.py models）
 - s52（2026-12-04）休みの日の「その日の同行者？」（s52companion.py。オン・夜の 1 段。Opus は定額の枠だけ＝ここだけ言語モデルを使う。
   "s52_companion": false で止まる）: 同行者のまとまりを "s29_groups" の先頭に "guess" つきで混ぜる
+- s53（2026-12-04）夜の Opus の点検（s53opus.py。オン・夜の 1 段・定額の枠だけ。"s53_opus": false で止まる）:
+  テレビ・動画の声の印を GET /media-marks に・Opus が落とした約束を GET /promises-now から外す
 """
 
 from __future__ import annotations
@@ -29,8 +31,8 @@ import s29pgate
 import s29pgroups
 import s29pvoice
 
-FEATURES = ["s29groups", "s29answers", "s29gates", "s29canonical"]
-GETS = ("/s29/gates", "/s29/canonical")
+FEATURES = ["s29groups", "s29answers", "s29gates", "s29canonical", "mediamarks"]
+GETS = ("/s29/gates", "/s29/canonical", "/media-marks")
 TICK = 60.0
 FIRST_WAIT = 300.0
 LIGHT_EVERY = 1800.0
@@ -217,6 +219,15 @@ def night(home: Path, base: Path | None, store, config: dict, today: datetime.da
         return {d[5:]: v.get("groups", 0) for d, v in got.items()} or "見る日なし"
 
     step("companion", companion, (config or {}).get("s52_companion") is not False)
+
+    def opus_check():  # s53（2026-12-04）テレビの声の印と約束の絞り込み（Opus・定額の枠。数だけ）
+        import s53opus
+
+        got = s53opus.nightly(home, base, today, config, quality.update_day)
+        _log(s53opus.summary(got))
+        return {d[5:]: {"marks": v.get("marks", 0), "dropped": v.get("dropped", 0)} for d, v in got.items()} or "見る日なし"
+
+    step("opus_check", opus_check, (config or {}).get("s53_opus") is not False)
     pairs = s29pgate.answered_pairs(home, base)
     scored: dict = {}
 
@@ -372,6 +383,11 @@ def http_get(handler, path: str, query: str = "") -> None:
         return
     if path == "/s29/gates":
         handler.send_json(200, s29pgate.read_gates(S.home))
+        return
+    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）
+        import s53opus
+
+        handler.send_json(200, s53opus.feed(S.home, _config()))
         return
     if path == "/s29/canonical":
         day = (parse_qs(query or "").get("day") or [None])[0]

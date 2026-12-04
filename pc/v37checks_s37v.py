@@ -134,6 +134,10 @@ def run_all() -> int:
     import v52checks_companion
 
     failed += v52checks_companion.run_all()
+    # s53（2026-12-04。夜の Opus のテレビの印と約束の絞り込み）の確かめも続けて
+    import v53checks_opus
+
+    failed += v53checks_opus.run_all()
     return failed
 
 

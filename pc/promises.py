@@ -573,6 +573,13 @@ class Watcher:
         settings = self.settings()
         with self.lock:
             items = [i for i in self.state["items"] if now - float(i.get("created") or 0) < NOW_WINDOW]
+        try:  # s53（2026-12-04）: 夜の Opus が「本人の約束ではない」とした候補は出さない（台帳には残す）
+            import s53opus
+
+            drop = s53opus.dropped(self.home, self.config())
+            items = [i for i in items if i.get("id") not in drop]
+        except Exception:  # noqa: BLE001 — 点検が読めなくても今までどおり出す
+            pass
         items.sort(key=lambda i: -float(i.get("created") or 0))
         out = []
         for i in items[:NOW_LIMIT]:
