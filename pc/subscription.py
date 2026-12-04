@@ -14,6 +14,8 @@
 - API の鍵は子の環境から外す（外さないと claude -p が API の料金で動く）
 - 2026-12-03（s51）: いま使うのは Opus のまとめ（deepread.py）だけ。今月の API が "deep_read_sub_over"（既定 80 ドル）を
   越えたら、ここで頼む（claude_route.json の on は見ない。本人の決定）。ほかの頼みの振り分け（route_for）は PR #130 の続きで使う。
+- 2026-12-05（s54）: 夜の 1 日のまとめは、額に関係なく先にここで Fable（--model fable）に頼む（deepread.py の "deep_read_night_model"）。
+  s52companion.py・s53opus.py の夜の Opus もここを通る。
 """
 from __future__ import annotations
 

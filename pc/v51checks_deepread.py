@@ -81,6 +81,8 @@ class FakeCall:
 
 
 def _config(home: Path, **values) -> None:
+    """設定を書く。夜の定額の枠の Fable（s54）は、試す所以外では切っておく（本物の定額の枠を呼ばないため）"""
+    values.setdefault("deep_read_night_model", None)
     path = home / "LifeLogPC" / "claude-config.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(values), encoding="utf-8")
@@ -296,15 +298,18 @@ def check_work(root: Path, day: str) -> int:
 class FakeSub:
     """定額の枠の作り物（FakeCall と同じ答えを、文で返す）"""
 
-    def __init__(self, fail: bool = False) -> None:
+    def __init__(self, fail: bool = False, fail_model: str | None = None) -> None:
         self.inner = FakeCall()
         self.fail = fail
+        self.fail_model = fail_model
+        self.models: list = []
 
-    def __call__(self, system, prompt):
-        if self.fail:
+    def __call__(self, system, prompt, model=None):
+        self.models.append(model)
+        if self.fail or (model and model == self.fail_model):
             raise RuntimeError("作り物のログイン切れ")
         got = self.inner(system, prompt)
-        return json.dumps(got["data"], ensure_ascii=False), "claude-opus", 0.25
+        return json.dumps(got["data"], ensure_ascii=False), f"claude-{model or 'opus'}", 0.25
 
 
 def check_sub(root: Path, day: str) -> int:
@@ -344,6 +349,62 @@ def check_sub(root: Path, day: str) -> int:
     return failed
 
 
+def check_night(root: Path, day: str) -> int:
+    """s54: 夜は定額の枠の Fable を先に。だめならその回だけ今までの道。昼・夕方は今までどおり"""
+    failed = 0
+    path = root / "LifeLogPC" / "claude-config.json"
+    path.write_text("{}", encoding="utf-8")
+    failed += say(deepread.settings()["night_model"] == "fable", "夜: 既定は定額の枠の Fable")
+    path.write_text(json.dumps({"deep_read_night_model": "gpt"}), encoding="utf-8")
+    failed += say(deepread.settings()["night_model"] == "fable", "夜: 知らない名前は使わない（既定のまま）")
+    path.write_text(json.dumps({"deep_read_night_model": "opus"}), encoding="utf-8")
+    failed += say(deepread.settings()["night_model"] == "opus", "夜: opus に替えられる")
+    # 前の確かめで今月の API が 85 ドルになっているので、80 ドル越えの定額の枠は切って「今までの道」を API にする
+    path.write_text(json.dumps({"deep_read_sub_over": None}), encoding="utf-8")
+    api, sub = FakeCall(), FakeSub()
+    logged: list[str] = []
+    result = deepread.run_slot(root / "home20", Store(day), None, day, "night", logged.append, call=api, sub=sub,
+                               out_dir=root / "out-night")
+    failed += say(not api.calls and sub.models == ["fable", "fable"] and result["via"] == ["subscription:fable"] * 2
+                  and result["usd"] == 0.0, f"夜: 1 回目も議事録も定額の枠の Fable で・API は使わない {sub.models} {result['via']}")
+    body = (root / "out-night" / deepread.file_name(result, deepread.DEFAULT_TIMES)).read_text(encoding="utf-8")
+    failed += say("（Fable）" in body.splitlines()[0] and "定額の枠（Claude Code）の Fable で作りました" in body,
+                  "夜: .md の題と印に Fable")
+    api, sub = FakeCall(), FakeSub(fail_model="fable")
+    result = deepread.run_slot(root / "home21", Store(day), None, day, "night", logged.append, call=api, sub=sub,
+                               out_dir=root / "out-night")
+    failed += say(len(api.calls) == 2 and result["via"] == ["api", "api"] and result["overview"] is not None
+                  and any("今までの道で作ります" in x for x in logged),
+                  f"夜: 定額の枠の Fable がだめなら、その回は今までの道（API の Opus）で作る {result['via']}")
+    api, sub = FakeCall(), FakeSub()
+    deepread.run_slot(root / "home22", Store(day), None, day, "noon", logged.append, call=api, sub=sub,
+                      out_dir=root / "out-night")
+    failed += say(len(api.calls) == 1 and sub.models == [], "夜: 昼のまとめは今までどおり API の Opus")
+    _config(root, deep_read_sub_over=None)
+    api, sub = FakeCall(), FakeSub()
+    deepread.run_slot(root / "home23", Store(day), None, day, "night", logged.append, call=api, sub=sub,
+                      out_dir=root / "out-night")
+    failed += say(len(api.calls) == 2 and sub.models == [], "夜: null なら今までの道だけ")
+    _config(root)
+    seen = {}
+    import subscription
+
+    keep = subscription.config, subscription.status, subscription.ask
+    try:
+        subscription.config = lambda: {"exe": __file__, "models": {"deep": "opus"}}
+        subscription.status = lambda: {}
+
+        def fake_ask(system, prompt, tier, schema, route, purpose, effort=None):
+            seen.update(model=route["models"][tier], effort=effort)
+            return "{}", "claude-fable", 0.1
+        subscription.ask = fake_ask
+        deepread.subscription_ask("s", "p", model="fable")
+    finally:
+        subscription.config, subscription.status, subscription.ask = keep
+    failed += say(seen == {"model": "fable", "effort": "medium"}, f"夜: 定額の枠には --model fable・考える深さは medium {seen}")
+    return failed
+
+
 def check_rules() -> int:
     return say("さん" not in deepread.SYSTEM_RULES and "@" not in deepread.SYSTEM_RULES,
                "指示文: 人の名前・宛先を入れない（公開のリポジトリ）")
@@ -359,7 +420,7 @@ def run_all() -> int:
             day = _weekday_recent()
             for check in (lambda: check_settings(root), check_due, lambda: check_material(day),
                           lambda: check_run(root, day), lambda: check_tick(root, day), lambda: check_work(root, day),
-                          lambda: check_sub(root, day), check_rules):
+                          lambda: check_sub(root, day), lambda: check_night(root, day), check_rules):
                 try:
                     failed += check()
                 except Exception as error:  # noqa: BLE001 — 1 つが落ちても、ほかは確かめる
