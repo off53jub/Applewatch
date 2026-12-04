@@ -2483,6 +2483,14 @@ def place_hints_for(name: str, params: dict) -> tuple[list[str], int]:
         people += placed
     # s32 知7: 職場の時間（"work": true の仕事・会議の時間）は、仕事の言葉を先頭に（s32pwork.py。止める: s32p.hints）
     hints, worked = s32pwork.add_hints(hints, hintpolicy.epoch_of(name), mothership.home(config), params.get("work"))
+    # s58 強化案 5: その日に話しそうな人の名前を後ろに（s58hints.py。今のヒントは消さない。止める: "s58_people_hints": false）
+    try:
+        import s58hints
+
+        hints, named = s58hints.add(hints, hintpolicy.epoch_of(name), mothership.home(config), config)
+        worked += named
+    except Exception:  # noqa: BLE001
+        pass
     return hints, people + worked
 
 

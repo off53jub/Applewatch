@@ -384,10 +384,10 @@ def http_get(handler, path: str, query: str = "") -> None:
     if path == "/s29/gates":
         handler.send_json(200, s29pgate.read_gates(S.home))
         return
-    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）
-        import s53opus
+    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）＋ s58 の音の決まり（s58sound.py）
+        import s58sound
 
-        handler.send_json(200, s53opus.feed(S.home, _config()))
+        handler.send_json(200, s58sound.merged_feed(S.home, _config()))
         return
     if path == "/s29/canonical":
         day = (parse_qs(query or "").get("day") or [None])[0]

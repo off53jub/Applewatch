@@ -138,6 +138,10 @@ def run_all() -> int:
     import v53checks_opus
 
     failed += v53checks_opus.run_all()
+    # s58（2026-12-05。名前のヒント・音の印・約束の多数決）の確かめも続けて
+    import v58checks_text
+
+    failed += v58checks_text.run_all()
     return failed
 
 
