@@ -296,6 +296,7 @@ final class PromiseInbox {
         }
         applyWanted(pipeline)
         await PromiseFeedbackQueue.flush(pc)
+        await S53MediaBook.refresh(pipeline)  // s53: 夜の Opus のテレビの印（3 時間に 1 回まで）
     }
 
     /// 設定を家の PC に渡す（変わったときと、12時間に1回）

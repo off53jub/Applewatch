@@ -157,6 +157,7 @@ final class S29NBook {
                     list.append(S29NClue(name: k.name, target: k.target, reasons: k.reasons, score: k.score))
                 }
             }
+            if let k = S29NGuess.companion(c.guess, people: people) { list.append(k) }
             var hinted: [(id: String, name: String)] = []
             for h in c.hinted {
                 if let p = people.first(where: { $0.id == h }) { hinted.append((id: h, name: p.displayName)) }

@@ -207,6 +207,13 @@ def wrap_hold(original, home_of):
         except Exception:  # noqa: BLE001 — 並べられなくても前の答えのまま
             pass
         groups = read(home)
+        try:  # s52（2026-12-04）: 休みの日の同行者のまとまりを先に（"guess" つき。押すまで何も変えない）
+            import s52companion
+
+            if (config or {}).get("s52_companion") is not False:
+                groups = s52companion.mix(s52companion.read(home), groups, GROUPS_MAX)
+        except Exception:  # noqa: BLE001 — 読めなくても声のかたまりは出す
+            pass
         if groups:
             out = {**out, "s29_groups": groups}
         return out
