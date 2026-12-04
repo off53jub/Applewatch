@@ -132,6 +132,8 @@ def check_unify_rules() -> int:
     failed += say(not any(m["from"] == "人物42" for m in got["maps"]), "ほかの組に多くいる人物N は寄せない", f"{maps}")
     body = json.dumps(got, ensure_ascii=False)
     failed += say(SECRET not in body, "置く中身に文の字を書かない")
+    local = datetime.datetime(2026, 12, 1, 10, 0).timestamp()        # judgecheck と同じ「この PC の時刻」で読んだ 10:00
+    failed += say(s57unify.jst_hint(local) == T0.timestamp(), "録音の頭の目安は機械の時刻の帯によらず日本時間の 10:00")
     return failed
 
 

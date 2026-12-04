@@ -63,6 +63,7 @@ SELF = s52speakers.SELF
 UNNAMED = re.compile(r"人物(\d+)")
 GENERIC = re.compile(r"(speaker|話者|スピーカー|発言者)\s*\d+", re.I)
 CONFIG_KEY = "speaker_unify"
+JST = datetime.timezone(datetime.timedelta(hours=9))
 
 
 def enabled(config: dict | None) -> bool:
@@ -103,6 +104,27 @@ def load_lines(home: Path, day: str) -> list[dict]:
                         "time": key[0], "audio": key[1], "offset": key[2], "id": str(sid) if sid else None,
                         "name": line.get("speaker") if isinstance(line.get("speaker"), str) else None})
     return sorted(out, key=lambda x: x["t"])
+
+
+def jst_hint(hint: float | None) -> float | None:
+    """judgecheck の録音の頭の目安（startTime をこの PC の時刻として読んだ秒）を、日本時間の秒に読み直す。
+    PLAUD の startTime は日本時間。家の PC（日本時間）では同じ値で、UTC の CI でも 9 時間ずれない"""
+    if hint is None:
+        return None
+    wall = datetime.datetime.fromtimestamp(hint)          # この PC の時刻で読んだ壁時計に戻す
+    return wall.replace(tzinfo=JST).timestamp()
+
+
+def timed_recordings(home: Path, base: Path, day: str) -> list[dict]:
+    """s52speakers.timed_recordings と同じ。ただし録音の頭の目安は日本時間で読む（機械の時刻の帯に頼らない）"""
+    recs = judgecheck.load_officials(Path(base), day)
+    if not recs:
+        return []
+    lines = judgecheck.record_lines(Path(home), day)
+    for rec in recs:
+        rec["hint"] = jst_hint(rec.get("hint"))
+        rec["t0"] = judgecheck.estimate_t0(rec["blocks"], lines, rec["hint"])
+    return [r for r in recs if r.get("t0") is not None]
 
 
 def spans(recs: list[dict]) -> list[tuple[float, float]]:
@@ -230,7 +252,7 @@ def plaud_people(base: Path | None, recs: list[dict]) -> dict[str, str]:
 
 def day_unify(home: Path, base: Path, day: str) -> tuple[dict, dict]:
     """(数, 置く中身)"""
-    recs = s52speakers.timed_recordings(Path(home), Path(base), day)
+    recs = timed_recordings(Path(home), Path(base), day)
     lines = load_lines(Path(home), day) if recs else []
     pairs = s52speakers.pair(lines, recs) if recs else []
     got = decide(lines, recs, pairs, plaud_people(base, recs)) if pairs else {"maps": [], "lines": [], "guesses": []}
