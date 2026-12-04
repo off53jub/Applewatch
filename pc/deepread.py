@@ -27,6 +27,11 @@
   claude-config.json の "deep_read_sub_over"（既定 80 ドル。null で使わない）以上なら、Claude Code の claude -p（subscription.py）で
   頼む。API には戻さない（だめなら 15 分おきに 3 回まで頼み直して、その枠はやめる）。帳簿には usd 0・via "subscription"・
   usd_equiv（API ならの目安）で書く。定額の枠の週の上限は本人の Claude と同じ枠。
+- 夜は Fable（2026-12-05 s54。本人「定額で Fable」）: night（会議ごとの議事録も）は、まず定額の枠の Fable で頼む。
+  12/4 の比べで、決まっていないことを「決まったこと」に入れず、宿題の落としも少なかったため（1 日分の比べ。仮説）。
+  考える深さは今までと同じ medium。API の Fable は使わない（Opus の 2 倍の値段）。定額の枠がだめなとき
+  （枠切れ・ログイン切れなど）は、その回だけ今までの道（Opus。API か、80 ドル越えなら定額の枠）で作る。
+  claude-config.json の "deep_read_night_model"（既定 "fable"。"opus" で定額の枠の Opus・null で今までの道だけ）で替えられる。
 - 記録（log.txt）には、数とドルだけを書く（文・名前・題は書かない）。
 """
 
@@ -81,6 +86,8 @@ GAP_MARK = 10 * 60             # これより長く文が無ければ印の行�
 OVERVIEW_TOKENS = 12_000         # 考える分も入る（effort medium で 1 日分の 1 回目に約 6,000 使った。2026-12-03 の試し）
 MINUTES_TOKENS = 12_000
 EFFORT = "medium"
+DEFAULT_NIGHT_MODEL = "fable"    # 夜は定額の枠のこの型で先に頼む（s54。Claude Code の --model の名前）
+NIGHT_MODELS = ("fable", "opus")
 REDO_DAYS = 3
 KEEP_DAYS = 60
 CHECK_EVERY = 60
@@ -160,7 +167,7 @@ class State:
 def settings() -> dict:
     """claude-config.json の "deep_read"・"deep_read_usd"・"deep_read_times"・"deep_read_folder" """
     out = {"on": True, "usd": DEFAULT_USD, "times": dict(DEFAULT_TIMES), "folder": None, "work": True,
-           "sub_over": DEFAULT_SUB_OVER}
+           "sub_over": DEFAULT_SUB_OVER, "night_model": DEFAULT_NIGHT_MODEL}
     try:
         data = json.loads(claude.config_path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -177,7 +184,11 @@ def settings() -> dict:
             out["sub_over"] = None
         elif isinstance(over, (int, float)) and not isinstance(over, bool) and 0 <= over <= 1000:
             out["sub_over"] = float(over)
-    usd = data.get("deep_read_usd")
+    if "deep_read_night_model" in data:
+        night = data["deep_read_night_model"]
+        if night is None or night in NIGHT_MODELS:
+            out["night_model"] = night
+    usd =data.get("deep_read_usd")
     if isinstance(usd, (int, float)) and not isinstance(usd, bool) and 0 <= usd <= 20:
         out["usd"] = float(usd)
     times = data.get("deep_read_times")
@@ -521,11 +532,13 @@ def use_subscription(config: dict) -> bool:
     return over is not None and claude.month_usd() >= over
 
 
-def subscription_ask(system: str, prompt: str) -> tuple[str, str, float]:
-    """定額の枠で 1 回頼む（答えの文, モデル, API ならの目安）。だめなら例外"""
+def subscription_ask(system: str, prompt: str, model: str | None = None) -> tuple[str, str, float]:
+    """定額の枠で 1 回頼む（答えの文, モデル, API ならの目安）。model は Claude Code の --model（無ければ設定の deep）。だめなら例外"""
     import subscription
 
     route = subscription.config()
+    if model:
+        route["models"] = {**(route.get("models") or {}), TIER: model}
     if not os.path.exists(str(route.get("exe") or "")):
         raise subscription.CliFailed("Claude Code が見つかりません")
     rest = subscription.status().get("rest_until")
@@ -552,7 +565,16 @@ def _ask_sub(sub, system: str, prompt: str, log) -> tuple[dict, float, str]:
 
 
 def _ask(call, system: str, prompt: str, tokens: int, config: dict, today: str, log,
-         sub=None) -> tuple[dict, float, str]:
+         sub=None, night_model: str | None = None) -> tuple[dict, float, str]:
+    if night_model:
+        # 夜は定額の枠の Fable（など）を先に。だめならこの回だけ今までの道へ（s54）
+        ask = (lambda s, p: sub(s, p, model=night_model)) if sub is not None else \
+            (lambda s, p: subscription_ask(s, p, model=night_model))
+        try:
+            data, usd, _via = _ask_sub(ask, system, prompt, log)
+            return data, usd, f"subscription:{night_model}"
+        except Stop as stop:
+            log(f"Opus のまとめ: 定額の枠の {night_model} で頼めなかったので、今までの道で作ります（{stop.reason}）")
     if use_subscription(config):
         return _ask_sub(sub or subscription_ask, system, prompt, log)
     spent = claude.LEDGER.day_usd(today, PURPOSE)
@@ -610,10 +632,11 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
         if lines:
             head += "同じ日の午前のまとめ（参考。この範囲の文ではありません）:\n" + "\n".join("・" + x for x in lines) + "\n"
     haystack = judgecheck.norm(text + digest_block)
+    night = config.get("night_model") if slot == "night" else None
     spec = OVERVIEW_SPEC + ("\n" + OVERVIEW_WORK_SPEC if context is not None else "")
     try:
         data, usd, via = _ask(call, system, head + "\n" + spec + "\n" + digest_block + "\n--- 文 ---\n" + text,
-                              OVERVIEW_TOKENS, config, today, log, sub)
+                              OVERVIEW_TOKENS, config, today, log, sub, night)
         result["via"].append(via)
         result["calls"] += 1
         result["usd"] += usd
@@ -626,7 +649,7 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
                     f"文: アプリ {mcounts['app']} 行・PLAUD {mcounts['plaud']} 行\n"
             mspec = MINUTES_SPEC + ("\n" + MINUTES_WORK_SPEC if context is not None else "")
             data, usd, via = _ask(call, system, mhead + "\n" + mspec + "\n\n--- 文 ---\n" + mtext, MINUTES_TOKENS,
-                                  config, today, log, sub)
+                                  config, today, log, sub, night)
             result["via"].append(via)
             result["calls"] += 1
             result["usd"] += usd
@@ -677,10 +700,17 @@ def to_markdown(result: dict) -> str:
     day = result["day"]
     weekday = "月火水木金土日"[datetime.date.fromisoformat(day).weekday()]
     counts = result["counts"]
-    out = [f"# {int(day[5:7])}/{int(day[8:10])}({weekday}) {result['label']}（Opus）", "",
+    first = (result.get("via") or [""])[0]
+    maker = first.split(":", 1)[1].capitalize() if first.startswith("subscription:") else "Opus"
+    out = [f"# {int(day[5:7])}/{int(day[8:10])}({weekday}) {result['label']}（{maker}）", "",
            f"読んだ範囲: {result['range'][0]}〜{result['range'][1]}・アプリ {counts['app']} 行・PLAUD {counts['plaud']} 行"
            f"・作った時刻 {result['generated_at'][11:16]}・${result['usd']:.2f}"]
-    if "subscription" in (result.get("via") or []):
+    vias = result.get("via") or []
+    if any(v.startswith("subscription:") for v in vias):
+        names = sorted({v.split(":", 1)[1] for v in vias if v.startswith("subscription:")})
+        out.append(f"定額の枠（Claude Code）の {'・'.join(n.capitalize() for n in names)} で作りました（夜は定額の枠で先に頼む設定）。"
+                   + ("一部は定額の枠がだめで、今までの道で作りました。" if any(not v.startswith("subscription:") for v in vias) else ""))
+    elif "subscription" in vias:
         out.append("定額の枠（Claude Code）で作りました（今月の API が決めた額を越えたため）。")
     if result.get("work"):
         work = result["work"]
@@ -849,7 +879,7 @@ def tick(now: datetime.datetime | None = None, call=None) -> int:
         counts = result.get("counts") or {}
         State.log(f"Opus のまとめ（{day} {LABELS[slot]}）: 文 {counts.get('lines', 0)} 行（PLAUD {counts.get('plaud', 0)} 行）・"
                   f"会議 {len(result.get('minutes') or [])}・{result.get('calls', 0)} 回・${result.get('usd', 0.0):.3f}"
-                  + ("（定額の枠）" if "subscription" in (result.get("via") or []) else "")
+                  + ("（定額の枠）" if any(str(v).startswith("subscription") for v in (result.get("via") or [])) else "")
                   + (f"。止めた理由: {result['stopped']}" if result.get("stopped") else ""))
     return made
 
