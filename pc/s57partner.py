@@ -234,7 +234,7 @@ def _overlap(a1: float, b1: float, a2: float, b2: float) -> bool:
 # MARK: 集める
 
 def day_votes(home: Path, base: Path | None, day: str, names: Names, config: dict | None,
-              ledger: dict, address: dict, presence: dict, companion: dict) -> tuple[list[tuple[str, str, str, dict]], dict]:
+              ledger: dict, address: dict, avail: dict, companion: dict) -> tuple[list[tuple[str, str, str, dict]], dict]:
     """その日の (人物N, 名前, 出どころ, 添え) の並びと、その日の数"""
     data = s52companion.load_day(home, day)
     votes: list[tuple[str, str, str, dict]] = []
@@ -269,7 +269,7 @@ def day_votes(home: Path, base: Path | None, day: str, names: Names, config: dic
             label = remap.get(label, label)
             if label in present:
                 votes.append((label, who, "address", {}))
-    for n, v in (presence.get("assign") or {}).items():
+    for n, v in (avail.get("assign") or {}).items():
         if not isinstance(v, dict) or day not in (v.get("days") or []):
             continue
         label, who = _label(n), names.find(str(v.get("name") or ""))
@@ -362,17 +362,17 @@ def build(home: Path, base: Path | None, today: datetime.date, config: dict | No
     names = Names(base)
     ledger = _read(Path(base) / "state" / "met_ledger.json", {}) if base else {}
     address = _read(Path(base) / "state" / "s39c_address_names.json", {}) if base else {}
-    presence = _read(Path(base) / "state" / "s37n_presence_names.json", {}) if base else {}
+    avail = _read(Path(base) / "state" / "s37n_presence_names.json", {}) if base else {}
     companion = _read(Path(home) / s52companion.FOLDER / s52companion.FILE, {})
-    ledger, address, presence, companion = (x if isinstance(x, dict) else {} for x in (ledger, address, presence, companion))
+    ledger, address, avail, companion = (x if isinstance(x, dict) else {} for x in (ledger, address, avail, companion))
     if (address.get("on") is False):
         address = {}
-    if (presence.get("on") is False):
-        presence = {}
+    if (avail.get("on") is False):
+        avail = {}
     votes, per_day, lines = [], {}, Counter()
     for back in range(1, BACK_DAYS + 1):
         day = (today - datetime.timedelta(days=back)).isoformat()
-        got, stats = day_votes(home, base, day, names, config, ledger, address, presence, companion)
+        got, stats = day_votes(home, base, day, names, config, ledger, address, avail, companion)
         votes += [(*v, day) for v in got]
         per_day[day] = stats
         data = s52companion.load_day(home, day)
