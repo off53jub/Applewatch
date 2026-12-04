@@ -19,6 +19,8 @@
 - GET /place-pages（"placepages"）← state/places_for_app.json  場所のページ（55）
   {"items":[{"id","name"(≤40),"sure":bool,"visit_days","visits","last_day","spent":int|null,"with":[≤20](≤6),
     "recent":[{"day","time"("HH:MM–HH:MM"),"amount":int|null,"with":[≤20](≤4),"talk"(≤100)}](≤20)}](≤80)}
+  s57（2026-12-05）: 場所のノート・案件のノートも正本に一本化。/place-pages の項目と、/threads の仕事の糸（案件のノートから
+    来たもの）に、人のページと同じ形の省ける "note" が付く（read_note で確かめる・届いたときだけ返す・前の写しには無い）。
 - GET /decisions（"decisions"）← state/decisions_for_app.json  決めごと（DECISIONS.md の Open。61）
   {"items":[{"id","title"(≤60),"deadline":day|null,"default"(≤120),"options":[{"n","label"(≤60),"detail"(≤120),"is_default"}](≤8),
     "background"(≤300),"opened":day|null}](≤30)}
@@ -107,7 +109,7 @@ def _note_line(value) -> str:
 
 
 def read_note(value) -> dict | None:
-    """s55: 人物ノート（"note"）。題の無い節・文でない行は落とす。節が 1 つも無ければ None"""
+    """s55: 人物ノート（"note"）。s57 から場所のノート・案件のノートにも使う。題の無い節・文でない行は落とす。節が 1 つも無ければ None"""
     if not isinstance(value, dict):
         return None
     sections = []
@@ -197,6 +199,9 @@ def read_threads(base: Path) -> dict:
                       "decided": _dated(x.get("decided"), 100, 8), "open": _dated(x.get("open"), 100, 8),
                       "next": A._text(x.get("next"), 100), "days": days, "last_day": days[0],
                       "source": x.get("source") if x.get("source") in ("machine", "claude") else "machine"})
+        note = read_note(x.get("note"))
+        if note is not None:  # s57: 案件のノート（届いたときだけ）
+            items[-1]["note"] = note
         if len(items) >= THREAD_LIMIT:
             break
     items.sort(key=lambda t: t["last_day"], reverse=True)
@@ -228,6 +233,9 @@ def read_place_pages(base: Path) -> dict:
         items.append({"id": pid, "name": name, "sure": _bool(x.get("sure")), "visit_days": days, "visits": visits,
                       "last_day": last, "spent": _yen(x.get("spent")), "with": A._strings(x.get("with"), 20, 6),
                       "recent": recent})
+        note = read_note(x.get("note"))
+        if note is not None:  # s57: 場所のノート（届いたときだけ）
+            items[-1]["note"] = note
         if len(items) >= PLACE_LIMIT:
             break
     items.sort(key=lambda p: (p["last_day"], p["visit_days"]), reverse=True)

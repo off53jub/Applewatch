@@ -92,6 +92,8 @@ struct ThreadPage: Codable, Equatable, Identifiable {
     /// 話に出てくる人・場所（母艦が渡したときだけ。省ける。2026-11-16。強化案 123）
     var people: [PageRef]? = nil
     var places: [PageRef]? = nil
+    /// 案件のノートそのもの（2026-12-05。s57。仕事の糸で、届いたときだけ。前の写しには無い。S57EntityNote.swift）
+    var note: PersonNote? = nil
 }
 
 struct ThreadsFeed: Codable, Equatable {
@@ -121,6 +123,8 @@ struct PlacePage: Codable, Equatable, Identifiable {
     var recent: [PlaceVisit] = []
     /// 「誰と」の番号つきの形（母艦が渡したとき。省ける。2026-11-16。強化案 139）
     var people: [PageRef]? = nil
+    /// 場所のノートそのもの（2026-12-05。s57。届いたときだけ。前の写しには無い。S57EntityNote.swift）
+    var note: PersonNote? = nil
 }
 
 struct PlacePagesFeed: Codable, Equatable {
@@ -237,6 +241,7 @@ enum PagesFeeds {
         var source: String?
         var people: [LossyRow<RawRef>]?
         var places: [LossyRow<RawRef>]?
+        var note: LossyRow<PersonNoteRules.RawNote>?
     }
 
     private struct RawThreadsFeed: Decodable {
@@ -264,6 +269,7 @@ enum PagesFeeds {
         var with: [LossyRow<String>]?
         var recent: [LossyRow<RawVisit>]?
         var people: [LossyRow<RawRef>]?
+        var note: LossyRow<PersonNoteRules.RawNote>?
     }
 
     private struct RawPlacesFeed: Decodable {
@@ -509,10 +515,13 @@ enum PagesFeeds {
             days.sort(by: >)
             guard let last = days.first, seen.insert(tid).inserted else { continue }
             let source: String = r.source == "claude" ? "claude" : "machine"
-            items.append(ThreadPage(id: tid, title: title, kind: kind, status: status, decided: dated(r.decided, 100, 8),
+            var thread = ThreadPage(id: tid, title: title, kind: kind, status: status, decided: dated(r.decided, 100, 8),
                                     open: dated(r.open, 100, 8), next: MothershipFeeds.cut(r.next, 100) ?? "",
                                     days: Array(days.prefix(30)), last_day: last, source: source,
-                                    people: refs(r.people), places: refs(r.places)))
+                                    people: refs(r.people), places: refs(r.places))
+            // s57: 案件のノート（仕事の糸だけ。私的な糸にはノートが無い）
+            thread.note = kind == "work" ? PersonNoteRules.note(r.note?.value) : nil
+            items.append(thread)
             if items.count >= threadLimit { break }
         }
         items.sort { $0.last_day > $1.last_day }
@@ -553,6 +562,7 @@ enum PagesFeeds {
                                               talk: MothershipFeeds.cut(x.talk, 100) ?? ""))
                 if page.recent.count >= 20 { break }
             }
+            page.note = PersonNoteRules.note(r.note?.value)  // s57: 場所のノート
             items.append(page)
             if items.count >= placeLimit { break }
         }
@@ -1161,6 +1171,8 @@ struct ThreadDetailView: View {
                      ? "家の PCが仕事のまとめ・朝のまとめから整えました（記録の文を引用できたものだけ）。"
                      : "家の PCが、案件のノートの名前が出てきた仕事のまとめの行から並べました。")
             }
+            // 案件のノートそのもの（2026-12-05。s57。S57EntityNote.swift）
+            EntityNoteArea(note: thread.note, pageName: thread.title, footer: EntityNoteRules.threadFooter)
         }
         .navigationTitle(thread.title)
         .countsOpen("threadDetail")
@@ -1242,6 +1254,8 @@ struct PlacePageView: View {
                     Text("会話の1行は、その時間に始まった会話の見出しです（要約なので、事実と違うことがあります）。")
                 }
             }
+            // 場所のノートそのもの（2026-12-05。s57。S57EntityNote.swift）
+            EntityNoteArea(note: place.note, pageName: place.name, footer: EntityNoteRules.placeFooter)
         }
         .navigationTitle(shownName)
         .countsOpen("placePage")
