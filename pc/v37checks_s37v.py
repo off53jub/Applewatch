@@ -146,6 +146,10 @@ def run_all() -> int:
     import v57checks_placenote
 
     failed += v57checks_placenote.run_all()
+    # s57（2026-12-05。B7 PLAUD で人物N をそろえる・B8 会話の相手の候補）の確かめも続けて
+    import v57checks_speakers
+
+    failed += v57checks_speakers.run_all()
     # s58（2026-12-05。名前のヒント・音の印・約束の多数決）の確かめも続けて
     import v58checks_text
 
