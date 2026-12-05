@@ -178,6 +178,39 @@ final class S29NTests: XCTestCase {
         XCTAssertFalse(short.cards.contains { $0.id == "g:s29g-c1" }, "秒のしぼりはそのまま（合わせて 110 秒）")
     }
 
+    // MARK: s57 会話の相手の候補（出どころが 2 つ以上合ったもの）
+
+    func testPartnerSingleLabelGuessMakesPersonCardWithWhy() throws {
+        let body = """
+        {"available":true,"s29_groups":[
+          {"id":"s29g-p1","labels":["人物70","見本花子"],"score":2.0,"days":1,"guess":"見本花子","why":"会った記録・呼びかけが合った","source":"met_partner"},
+          {"id":"s29g-p2","labels":["人物71","見本三郎"],"score":2.0,"days":1,"guess":"見本三郎"},
+          {"id":"s29g-p3","labels":["人物72","見本四郎"],"score":2.0,"days":1,"why":"会った記録が合った"}]}
+        """
+        let groups = try XCTUnwrap(S29NGroups.decode(Data(body.utf8)))
+        XCTAssertEqual(groups.map(\.why), ["会った記録・呼びかけが合った", nil, nil], "guess の無いまとまりの why は使わない")
+        let people = ["70", "71", "72"].map { person($0) } + [person("7", name: "見本花子")]
+        let day = ["2026-12-03"]
+        let stats: [String: S29NStat] = [
+            "70": stat(lines: 30, days: day, seconds: 300), "71": stat(lines: 20, days: day, seconds: 200),
+            "72": stat(lines: 20, days: day, seconds: 200),
+        ]
+        let r = S29NPile.build(people: people, stats: stats, groups: groups, skip: [], passerby: [], done: [],
+                               minDays: 2, minSeconds: 180, selfVoices: 5, selfVoiceHidden: false)
+        let known = try XCTUnwrap(r.cards.first { $0.id == "p:70" }, "1 人の候補も 1 日だけで落とさない")
+        XCTAssertEqual(known.guess, "見本花子")
+        XCTAssertEqual(known.guessWhy, "会った記録・呼びかけが合った")
+        XCTAssertEqual(known.hinted, [], "名前の人は「同じ声のまとまり」の手がかりにしない")
+        let unknown = try XCTUnwrap(r.cards.first { $0.id == "p:71" }, "今いない人の名前でも 1 問になる")
+        XCTAssertEqual(unknown.guess, "見本三郎")
+        XCTAssertNil(r.cards.first { $0.id == "p:72" }, "guess も名前のある人も無ければ、日数のしぼりで落ちる（今まで通り）")
+
+        let clue = try XCTUnwrap(S29NGuess.companion(known.guess, people: people, why: known.guessWhy))
+        XCTAssertEqual(clue.target, "7")
+        XCTAssertEqual(clue.reasons, ["会った記録・呼びかけが合った"])
+        XCTAssertEqual(S29NGuess.companion("見本花子", people: people)?.reasons, [S29NGuess.companionReason], "why が無ければ s52 の言葉")
+    }
+
     func testCompanionClueReachesGuessAndFallsBackToName() {
         let people = [person("7", name: "見本花子"), person("50")]
         let known = S29NGuess.companion("見本花子", people: people)

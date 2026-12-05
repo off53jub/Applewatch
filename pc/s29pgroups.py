@@ -210,8 +210,15 @@ def wrap_hold(original, home_of):
         try:  # s52（2026-12-04）: 休みの日の同行者のまとまりを先に（"guess" つき。押すまで何も変えない）
             import s52companion
 
-            if (config or {}).get("s52_companion") is not False:
-                groups = s52companion.mix(s52companion.read(home), groups, GROUPS_MAX)
+            first = s52companion.read(home) if (config or {}).get("s52_companion") is not False else []
+            try:  # s57 B8（2026-12-05）: 出どころが 2 つ以上合った相手の候補を、同行者の次に（"guess"・"why" つき）
+                import s57partner
+
+                first = s57partner.mix(first, s57partner.read(home, config))
+            except Exception:  # noqa: BLE001 — 読めなくても同行者と声のかたまりは出す
+                pass
+            if first:
+                groups = s52companion.mix(first, groups, GROUPS_MAX)
         except Exception:  # noqa: BLE001 — 読めなくても声のかたまりは出す
             pass
         if groups:
