@@ -27,6 +27,13 @@
 - POST /decisions/answer（"decisions"）{"id", "choice": 0〜20（0 はデフォルト）, "day"} → 今の決めごとの写しで id と選択肢を
   確かめ、母艦の inbox/decision_answers.jsonl に {"id","title","choice","label","day","at"} を 1 行（帳面に書くのは母艦の
   Build-Decisions.py。選んだものの文は写しから作り、アプリの送った文は使わない）。写しに無い id・選択肢は 409。
+- GET /summaries（"summaries"。s60・2026-12-05）← state/summaries_for_app.json  月・年のまとめと会った記録（母艦の
+  Build-SummariesForApp.py が digests/monthly・digests/yearly の md と state/met_ledger.json から作る）
+  {"version":1,"generated_at","months":[{"month":"YYYY-MM","title"(≤60),"sections":[{"title"(≤60),"lines":[文(≤300)](≤80)}](≤20)}](≤24),
+    "years":[{"year":"YYYY",…同じ形}](≤5),
+    "met":{"recent":[{"day","person"(≤20),"kind":"会った"|"通話・オンライン","where"(≤40),"what"(≤80),"talk"(≤80),"sure":bool}](≤60),
+           "by_month":[{"month","met_days","online_days","people":[≤20](≤20)}](≤24)}}
+  行は md の 1 行のまま（"- "・"### "・"| a | b |"）。新しい順に並べ直して返す。
 読むだけ（POST は 1 行足すだけ）。型・長さ・形を確かめ、おかしな行は落とす。無い・読めないときは {"available": false, "reason": …}。
 中身（名前・題・選んだもの）は記録（log.txt）に書かない。
 """
@@ -49,7 +56,8 @@ THREADS = Path("state") / "threads_for_app.json"
 PLACES = Path("state") / "places_for_app.json"
 DECISIONS = Path("state") / "decisions_for_app.json"
 ANSWERS = Path("inbox") / "decision_answers.jsonl"
-FEATURES = ("peoplepages", "threads", "placepages", "decisions")
+SUMMARIES = Path("state") / "summaries_for_app.json"
+FEATURES = ("peoplepages", "threads", "placepages", "decisions", "summaries")
 PEOPLE_LIMIT = 120
 # s55: 人物ノートそのもの（"note"）と、アプリから足すメモ（POST /people-pages/memo）
 NOTE_NAME = 40
@@ -416,6 +424,96 @@ def http_post_person_memo(handler, base: Path | None, data: bytes, log) -> None:
     handler.send_json(200, {"ok": True})
 
 
+# MARK: - 月・年のまとめと会った記録（s60）
+
+SUM_MONTHS = 24
+SUM_YEARS = 5
+SUM_SECTIONS = 20
+SUM_LINES = 80
+SUM_TITLE = 60
+MET_RECENT = 60
+MET_PEOPLE = 20
+MET_KINDS = ("会った", "通話・オンライン")
+MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+YEAR = re.compile(r"\d{4}")
+
+
+def _sum_sections(value) -> list[dict]:
+    out = []
+    for s in _rows(value, SUM_SECTIONS):
+        title = A._text(s.get("title"), SUM_TITLE)
+        if not title:
+            continue
+        lines = []
+        for raw in (s.get("lines") if isinstance(s.get("lines"), list) else [])[:SUM_LINES * 4]:
+            line = _note_line(raw)
+            if line:
+                lines.append(line)
+            if len(lines) >= SUM_LINES:
+                break
+        if lines:
+            out.append({"title": title, "lines": lines})
+        if len(out) >= SUM_SECTIONS:
+            break
+    return out
+
+
+def _sum_list(value, key: str, pattern: re.Pattern, limit: int) -> list[dict]:
+    out, seen = [], set()
+    for x in _rows(value, limit):
+        k = x.get(key)
+        if not isinstance(k, str) or not pattern.fullmatch(k) or k in seen:
+            continue
+        sections = _sum_sections(x.get("sections"))
+        if not sections:
+            continue
+        seen.add(k)
+        out.append({key: k, "title": A._text(x.get("title"), SUM_TITLE), "sections": sections})
+        if len(out) >= limit:
+            break
+    out.sort(key=lambda m: m[key], reverse=True)
+    return out
+
+
+def _met(value) -> dict:
+    value = value if isinstance(value, dict) else {}
+    recent = []
+    for r in _rows(value.get("recent"), MET_RECENT):
+        day, person = A._day(r.get("day")), A._text(r.get("person"), 20)
+        if day is None or not person or r.get("kind") not in MET_KINDS:
+            continue
+        recent.append({"day": day, "person": person, "kind": r["kind"], "where": A._text(r.get("where"), 40),
+                       "what": A._text(r.get("what"), 80), "talk": A._text(r.get("talk"), 80), "sure": _bool(r.get("sure"))})
+        if len(recent) >= MET_RECENT:
+            break
+    recent.sort(key=lambda r: r["day"], reverse=True)  # 同じ日の中の並びは母艦のまま
+    by_month, seen = [], set()
+    for m in _rows(value.get("by_month"), SUM_MONTHS):
+        month = m.get("month")
+        met_days = A._int(m.get("met_days"), 0, 31)
+        if not isinstance(month, str) or not MONTH.fullmatch(month) or month in seen or met_days is None:
+            continue
+        seen.add(month)
+        by_month.append({"month": month, "met_days": met_days, "online_days": A._int(m.get("online_days"), 0, 31) or 0,
+                         "people": A._strings(m.get("people"), 20, MET_PEOPLE)})
+        if len(by_month) >= SUM_MONTHS:
+            break
+    by_month.sort(key=lambda m: m["month"], reverse=True)
+    return {"recent": recent, "by_month": by_month}
+
+
+def read_summaries(base: Path) -> dict:
+    data, failure = A._load(base, SUMMARIES, "月・年のまとめ")
+    if failure or data is None:
+        return failure or {"available": False, "reason": "母艦の月・年のまとめの形が違います"}
+    if not any(k in data for k in ("months", "years", "met")):
+        return {"available": False, "reason": "母艦の月・年のまとめの形が違います"}
+    return {"available": True, "version": A._version(data), "generated_at": A._iso(data.get("generated_at")),
+            "months": _sum_list(data.get("months"), "month", MONTH, SUM_MONTHS),
+            "years": _sum_list(data.get("years"), "year", YEAR, SUM_YEARS),
+            "met": _met(data.get("met"))}
+
+
 READERS = {"/people-pages": read_people_pages, "/threads": read_threads, "/place-pages": read_place_pages,
-           "/decisions": read_decisions}
+           "/decisions": read_decisions, "/summaries": read_summaries}
 POSTS = {"/decisions/answer": http_post_decision, "/people-pages/memo": http_post_person_memo}
