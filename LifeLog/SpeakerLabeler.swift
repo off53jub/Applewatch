@@ -90,6 +90,8 @@ actor SpeakerLabeler {
         /// s34 の自6・自7 で家の PC の見本から足した「自動の印」の声（覚えた時刻の鍵＝S29RVoiceInfo.key）。
         /// ふだんの自動で覚えた声の 20 個の数には入れず、押し出さない（数の上限は S34AVoiceRules）。外すのは設定の「外す」だけ。nil は前の形
         var s34Auto: [String]? = nil
+        /// s58: 相手の端末が自動で覚えた声（名前の無い人だけ。比べるだけに使い、覚え足し・渡し返しには使わない。S58PeerVoices.swift）。nil は前の形
+        var peerVoices: [Voice]? = nil
 
         var isSelf: Bool { id == SpeakerLabeler.selfID }
         var displayName: String { isSelf ? SpeakerLabeler.selfName : name ?? "人物\(id)" }
@@ -426,6 +428,8 @@ actor SpeakerLabeler {
         for (key, c) in clusters {
             let sample = Sample(audio: file, start: c.longest.start, end: c.longest.end)
             if let match = assigned[key], let i = index(of: match.person) {
+                // s58: 相手の端末の番号の、名前の無い人物N に当てた数（2 台でそろったか。数だけ）
+                if let n = Int(match.person), !isOwnID(n), !store.people[i].isNamed { Tally.add("s58.otherNumber") }
                 store.people[i].seconds += c.seconds
                 store.people[i].lastHeard = .now
                 // 覚え足すのは、2番目に近い人よりはっきり近いときだけ。ほかの人なのに自分の声くらい大きいときは覚えない
@@ -600,9 +604,17 @@ actor SpeakerLabeler {
     private func distance(_ embedding: [Float], to person: Person) -> Float {
         let ds = person.voices.filter { $0.model == Self.model && $0.embedding.count == embedding.count }
             .map { 1 - zip($0.embedding, embedding).reduce(0) { $0 + $1.0 * $1.1 } }.sorted()
-        guard !ds.isEmpty else { return 1 }
-        let top = ds.prefix(3)
-        return top.reduce(0, +) / Float(top.count)
+        var own: Float = 1
+        if !ds.isEmpty {
+            let top = ds.prefix(3)
+            own = top.reduce(0, +) / Float(top.count)
+        }
+        // s58: 名前の無い人は、相手の端末の声とも比べる（マイクが違うので厳しめ。S58PeerVoices.swift）
+        if person.peerVoices != nil,
+           let peer = S58PeerVoices.peerDistance(embedding, to: person, on: S58PeerVoices.sharing) {
+            return min(own, peer)
+        }
+        return own
     }
 
     // MARK: - 登録と手直し
@@ -1242,6 +1254,8 @@ actor SpeakerLabeler {
         var hidden: Bool? = nil
         /// s29 の 声21（前の形には無い）
         var quiet: Bool? = nil
+        /// s58: 名前の無い人の、自動で覚えた声の新しいもの（前の形には無い。S58PeerVoices.swift）
+        var shared: [SyncVoice]? = nil
     }
 
     struct SyncPeople: Codable, Sendable {
@@ -1262,13 +1276,18 @@ actor SpeakerLabeler {
         // 2か月より前に消した印は、もう渡さない
         let cutoff = Date.now.addingTimeInterval(-60 * 24 * 3600)
         let removed = (store.removed ?? [:]).filter { $0.value > cutoff }
+        // s58: 名前の無い人物N の自動の声も少しだけ渡す（相手の端末が同じ人物N と聞き分けられるように）
+        let sharedIDs = S58PeerVoices.sharing ? S58PeerVoices.sharedIDs(store.people, now: .now) : []
         let people = store.people.sorted { $0.id < $1.id }.map { p in
             SyncPerson(id: p.id, name: p.name, context: p.context,
                        voices: p.voices.filter(\.pinned).map { SyncVoice(embedding: Self.pack($0.embedding), added: $0.added, model: $0.model) },
                        // 細かく変わり続けないように、分と日にそろえる
                        seconds: (p.seconds / 60).rounded(.down) * 60,
                        lastHeard: Date(timeIntervalSince1970: (p.lastHeard.timeIntervalSince1970 / 86400).rounded(.down) * 86400),
-                       samples: p.samples, updated: p.updated, hidden: p.hidden, quiet: p.quiet)
+                       samples: p.samples, updated: p.updated, hidden: p.hidden, quiet: p.quiet,
+                       shared: sharedIDs.contains(p.id)
+                           ? S58PeerVoices.pick(p.voices).map { SyncVoice(embedding: Self.pack($0.embedding), added: $0.added, model: $0.model) }
+                           : nil)
         }
         return SyncPeople(people: people, removed: removed)
     }
@@ -1305,17 +1324,22 @@ actor SpeakerLabeler {
                     p.samples.append(sample)
                 }
                 p.samples = Array(p.samples.suffix(3))
+                // s58: 相手の自動の声は、届いたもので置き換える（名前のある人・自分には持たない）
+                p.peerVoices = S58PeerVoices.received(Self.sharedVoices(rp), for: p)
                 if !added.isEmpty || p.name != before.name || p.context != before.context || p.hidden != before.hidden
-                    || p.quiet != before.quiet || p.seconds != before.seconds || p.lastHeard != before.lastHeard || p.samples != before.samples {
+                    || p.quiet != before.quiet || p.seconds != before.seconds || p.lastHeard != before.lastHeard || p.samples != before.samples
+                    || !S58PeerVoices.same(p.peerVoices, before.peerVoices) {
                     store.people[i] = p
                     if !added.isEmpty { trimVoices(i) }
                     changed = true
                 }
             } else {
                 if let gone = removed[rp.id], gone >= remoteTouched { continue }
-                store.people.append(Person(id: rp.id, name: rp.name, context: rp.context, voices: voices,
-                                           seconds: rp.seconds, lastHeard: rp.lastHeard, samples: rp.samples,
-                                           updated: rp.updated, hidden: rp.hidden, quiet: rp.quiet))
+                var np = Person(id: rp.id, name: rp.name, context: rp.context, voices: voices,
+                                seconds: rp.seconds, lastHeard: rp.lastHeard, samples: rp.samples,
+                                updated: rp.updated, hidden: rp.hidden, quiet: rp.quiet)
+                np.peerVoices = S58PeerVoices.received(Self.sharedVoices(rp), for: np)
+                store.people.append(np)
                 removed[rp.id] = nil
                 changed = true
             }
@@ -1354,6 +1378,20 @@ actor SpeakerLabeler {
         }
         save()
         return map
+    }
+
+    /// s58: 相手が渡した自動の声（省ける欄 shared）を声の形に（無ければ nil）
+    nonisolated static func sharedVoices(_ rp: SyncPerson) -> [Voice]? {
+        rp.shared.map { list in
+            list.map { Voice(embedding: unpack($0.embedding), pinned: false, added: $0.added, model: $0.model) }
+        }
+    }
+
+    /// s58: iPad の夜の整理で、iPad の番号の人物N を iPhone の番号の人物N に寄せる組（iPad のときだけ。S58PeerVoices.mergePlan）
+    func peerMergePlan(keep: Set<String>, apart: Set<[String]>, limit: Float) -> [(source: String, target: String)] {
+        guard idFloor >= 100_000, S58PeerVoices.merging else { return [] }
+        let own = Set(store.people.compactMap { p in Int(p.id).flatMap { isOwnID($0) ? p.id : nil } })
+        return S58PeerVoices.mergePlan(store.people, isOwn: { own.contains($0) }, keep: keep, apart: apart, limit: limit)
     }
 
     // MARK: - 中身

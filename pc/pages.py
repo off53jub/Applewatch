@@ -5,13 +5,22 @@
   {"version":1,"generated_at","items":[{"id","name"(≤20),"group"(≤10),"aliases":[≤20](≤10),
     "last_talk":{"day","summary"(≤120),"source":"app"|"line"}|null,"last_line":day|null,"line_7d","line_30d","talks_30d",
     "topics":[{"text"(≤60),"day"|null}](≤5),"promises":[{"text"(≤80),"by":"me"|"them","day"|null,"source"}](≤8),
-    "likes":[≤60](≤6),"next_line"(≤100),"next_why"(≤80),"upcoming":{"day","time","title"(≤40)}|null,"updated":day}](≤60)}
+    "likes":[≤60](≤6),"next_line"(≤100),"next_why"(≤80),"upcoming":{"day","time","title"(≤40)}|null,"updated":day}](≤120)}
+  s55（2026-12-05）: 人物ノートを正本に一本化。項目に省ける "note" が付く（届いたときだけ返す。前の写しには無い）:
+    "note":{"name"(≤40),"sections":[{"title"(≤60),"auto":bool,"lines":[文(≤300。頭の空白は残す)](≤40)}](≤20)}
+  auto は機械が書き直す箱（本人が中を直しても消える）。行は markdown の 1 行（"- "・"  - "・"### "・"| a | b |"）。
+  最近話していない人（数が 0・last_talk が null）も届くので、人数の上限を 60 から 120 にした。
+- POST /people-pages/memo（features の "personmemo"。s55）{"id"(≤80), "name"(≤80), "text"(1〜500 字)} → 母艦の
+  inbox/person_memo/<UTC の yyyymmddTHHMMSS>-<16進 6 字>.json に {"id","name","text","at"(+09:00)} を 1 つ置く
+  （ノートに書き足すのは母艦）。制御文字は改行のほかは断る（400）。母艦のフォルダが無ければ書かずに 503。
 - GET /threads（"threads"）← state/threads_for_app.json  話題の糸（何日もまたぐ同じ話。54）
   {"items":[{"id","title"(≤40),"kind":"work"|"private","status":"open"|"settled","decided":[{"text"(≤100),"day"|null}](≤8),
     "open":[…](≤8),"next"(≤100),"days":[day](≤30),"last_day":day,"source":"machine"|"claude"}](≤40)}
 - GET /place-pages（"placepages"）← state/places_for_app.json  場所のページ（55）
   {"items":[{"id","name"(≤40),"sure":bool,"visit_days","visits","last_day","spent":int|null,"with":[≤20](≤6),
     "recent":[{"day","time"("HH:MM–HH:MM"),"amount":int|null,"with":[≤20](≤4),"talk"(≤100)}](≤20)}](≤80)}
+  s57（2026-12-05）: 場所のノート・案件のノートも正本に一本化。/place-pages の項目と、/threads の仕事の糸（案件のノートから
+    来たもの）に、人のページと同じ形の省ける "note" が付く（read_note で確かめる・届いたときだけ返す・前の写しには無い）。
 - GET /decisions（"decisions"）← state/decisions_for_app.json  決めごと（DECISIONS.md の Open。61）
   {"items":[{"id","title"(≤60),"deadline":day|null,"default"(≤120),"options":[{"n","label"(≤60),"detail"(≤120),"is_default"}](≤8),
     "background"(≤300),"opened":day|null}](≤30)}
@@ -25,7 +34,12 @@
 from __future__ import annotations
 
 import datetime
+import json
+import os
 import re
+import secrets
+import threading
+import unicodedata
 from pathlib import Path
 
 import appfeeds as A
@@ -36,7 +50,18 @@ PLACES = Path("state") / "places_for_app.json"
 DECISIONS = Path("state") / "decisions_for_app.json"
 ANSWERS = Path("inbox") / "decision_answers.jsonl"
 FEATURES = ("peoplepages", "threads", "placepages", "decisions")
-PEOPLE_LIMIT = 60
+PEOPLE_LIMIT = 120
+# s55: 人物ノートそのもの（"note"）と、アプリから足すメモ（POST /people-pages/memo）
+NOTE_NAME = 40
+NOTE_SECTIONS = 20
+NOTE_TITLE = 60
+NOTE_LINES = 40
+NOTE_LINE = 300
+MEMO_INBOX = Path("inbox") / "person_memo"
+MEMO_FEATURE = "personmemo"
+MEMO_KEY_MAX = 80
+MEMO_TEXT_MAX = 500
+JST = datetime.timezone(datetime.timedelta(hours=9))
 THREAD_LIMIT = 40
 PLACE_LIMIT = 80
 DECISION_LIMIT = 30
@@ -75,6 +100,38 @@ def _head(data: dict, items: list) -> dict:
 
 # MARK: - 人のページ（53）
 
+def _note_line(value) -> str:
+    """ノートの 1 行。改行・タブなどの制御文字は空白にし、右の空白を除く（頭の空白は字下げなので残す）"""
+    if not isinstance(value, str):
+        return ""
+    text = "".join(" " if unicodedata.category(c) == "Cc" else c for c in value).rstrip()
+    return text[:NOTE_LINE] if text.strip() else ""
+
+
+def read_note(value) -> dict | None:
+    """s55: 人物ノート（"note"）。s57 から場所のノート・案件のノートにも使う。題の無い節・文でない行は落とす。節が 1 つも無ければ None"""
+    if not isinstance(value, dict):
+        return None
+    sections = []
+    for s in _rows(value.get("sections"), NOTE_SECTIONS):
+        title = A._text(s.get("title"), NOTE_TITLE)
+        if not title:
+            continue
+        lines = []
+        for raw in (s.get("lines") if isinstance(s.get("lines"), list) else [])[:NOTE_LINES * 4]:
+            line = _note_line(raw)
+            if line:
+                lines.append(line)
+            if len(lines) >= NOTE_LINES:
+                break
+        sections.append({"title": title, "auto": _bool(s.get("auto")), "lines": lines})
+        if len(sections) >= NOTE_SECTIONS:
+            break
+    if not sections:
+        return None
+    return {"name": A._text(value.get("name"), NOTE_NAME), "sections": sections}
+
+
 def read_people_pages(base: Path) -> dict:
     data, failure = A._load(base, PEOPLE, "人のページ")
     if failure or data is None or not isinstance(data.get("items"), list):
@@ -102,15 +159,19 @@ def read_people_pages(base: Path) -> dict:
             time = up.get("time") if isinstance(up.get("time"), str) and HM.fullmatch(up["time"]) else ""
             upcoming = {"day": up["day"], "time": time, "title": A._text(up["title"], 40)}
         seen.add(pid)
-        items.append({"id": pid, "name": name, "group": A._text(x.get("group"), 10),
-                      "aliases": A._strings(x.get("aliases"), 20, 10), "last_talk": last_talk,
-                      "last_line": A._day(x.get("last_line")),
-                      "line_7d": A._int(x.get("line_7d"), 0, 1_000_000) or 0,
-                      "line_30d": A._int(x.get("line_30d"), 0, 1_000_000) or 0,
-                      "talks_30d": A._int(x.get("talks_30d"), 0, 1_000_000) or 0,
-                      "topics": _dated(x.get("topics"), 60, 5), "promises": promises,
-                      "likes": A._strings(x.get("likes"), 60, 6), "next_line": A._text(x.get("next_line"), 100),
-                      "next_why": A._text(x.get("next_why"), 80), "upcoming": upcoming, "updated": A._day(x.get("updated"))})
+        item = {"id": pid, "name": name, "group": A._text(x.get("group"), 10),
+                "aliases": A._strings(x.get("aliases"), 20, 10), "last_talk": last_talk,
+                "last_line": A._day(x.get("last_line")),
+                "line_7d": A._int(x.get("line_7d"), 0, 1_000_000) or 0,
+                "line_30d": A._int(x.get("line_30d"), 0, 1_000_000) or 0,
+                "talks_30d": A._int(x.get("talks_30d"), 0, 1_000_000) or 0,
+                "topics": _dated(x.get("topics"), 60, 5), "promises": promises,
+                "likes": A._strings(x.get("likes"), 60, 6), "next_line": A._text(x.get("next_line"), 100),
+                "next_why": A._text(x.get("next_why"), 80), "upcoming": upcoming, "updated": A._day(x.get("updated"))}
+        note = read_note(x.get("note"))
+        if note is not None:  # s55: 届いたときだけ（前の形のままの写しは、行の形を変えない）
+            item["note"] = note
+        items.append(item)
         if len(items) >= PEOPLE_LIMIT:
             break
     return _head(data, items)
@@ -138,6 +199,9 @@ def read_threads(base: Path) -> dict:
                       "decided": _dated(x.get("decided"), 100, 8), "open": _dated(x.get("open"), 100, 8),
                       "next": A._text(x.get("next"), 100), "days": days, "last_day": days[0],
                       "source": x.get("source") if x.get("source") in ("machine", "claude") else "machine"})
+        note = read_note(x.get("note"))
+        if note is not None:  # s57: 案件のノート（届いたときだけ）
+            items[-1]["note"] = note
         if len(items) >= THREAD_LIMIT:
             break
     items.sort(key=lambda t: t["last_day"], reverse=True)
@@ -169,6 +233,9 @@ def read_place_pages(base: Path) -> dict:
         items.append({"id": pid, "name": name, "sure": _bool(x.get("sure")), "visit_days": days, "visits": visits,
                       "last_day": last, "spent": _yen(x.get("spent")), "with": A._strings(x.get("with"), 20, 6),
                       "recent": recent})
+        note = read_note(x.get("note"))
+        if note is not None:  # s57: 場所のノート（届いたときだけ）
+            items[-1]["note"] = note
         if len(items) >= PLACE_LIMIT:
             break
     items.sort(key=lambda p: (p["last_day"], p["visit_days"]), reverse=True)
@@ -255,6 +322,100 @@ def http_post_decision(handler, base: Path, data: bytes, log) -> None:
     handler.send_json(200, {"ok": True, "label": row["label"]})
 
 
+# MARK: - 人物ノートに足すメモ（s55）
+
+_memo_lock = threading.Lock()
+
+
+def memo_features(base: Path | None) -> list[str]:
+    """母艦のフォルダがあるときだけ "personmemo"（無ければアプリはメモの欄を出さない）"""
+    try:
+        return [MEMO_FEATURE] if base is not None and Path(base).is_dir() else []
+    except OSError:
+        return []
+
+
+def _no_control(text: str, newline: bool) -> bool:
+    return all(unicodedata.category(c) != "Cc" or (newline and c == "\n") for c in text)
+
+
+def parse_person_memo(data: bytes) -> dict:
+    """POST /people-pages/memo の中身。おかしければ ValueError。返すのは {"id","name","text"}"""
+    body = A._json_body(data)
+    out = {}
+    for key, label in (("id", "id"), ("name", "name")):
+        value = body.get(key)
+        value = value.strip() if isinstance(value, str) else ""
+        if not value or len(value) > MEMO_KEY_MAX or not _no_control(value, newline=False):
+            raise ValueError(f"{label} は 1〜{MEMO_KEY_MAX} 文字の文です（制御文字は使えません）")
+        out[key] = value
+    text = body.get("text")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip() if isinstance(text, str) else ""
+    if not text:
+        raise ValueError("メモが空です")
+    if len(text) > MEMO_TEXT_MAX:
+        raise ValueError(f"メモは {MEMO_TEXT_MAX} 文字までです")
+    if not _no_control(text, newline=True):
+        raise ValueError("メモに使えない文字（改行のほかの制御文字）があります")
+    out["text"] = text
+    return out
+
+
+def write_person_memo(base: Path, memo: dict, now: datetime.datetime | None = None) -> Path:
+    """母艦の inbox/person_memo/ に 1 つ置く（一時ファイルに書いてから入れ替える）。母艦のフォルダが無ければ OSError"""
+    if not Path(base).is_dir():
+        raise FileNotFoundError("母艦のフォルダがありません")
+    moment = now or datetime.datetime.now(datetime.timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.astimezone()
+    stamp = moment.astimezone(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
+    row = {"id": memo["id"], "name": memo["name"], "text": memo["text"],
+           "at": moment.astimezone(JST).isoformat(timespec="seconds")}
+    folder = Path(base) / MEMO_INBOX
+    with _memo_lock:
+        folder.mkdir(parents=True, exist_ok=True)
+        for _ in range(20):
+            final = folder / f"{stamp}-{secrets.token_hex(3)}.json"
+            if not final.exists():
+                break
+        else:
+            raise FileExistsError("同じ名前のファイルがあります")
+        tmp = folder / f".{final.name}.{os.getpid()}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(json.dumps(row, ensure_ascii=False))
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp, final)
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    return final
+
+
+def http_post_person_memo(handler, base: Path | None, data: bytes, log) -> None:
+    try:
+        memo = parse_person_memo(data)
+    except ValueError as error:
+        handler.send_json(400, {"error": str(error)})
+        return
+    if base is None or not Path(base).is_dir():
+        log("人のメモを母艦に置けませんでした: 母艦のフォルダがありません")
+        handler.send_json(503, {"error": "母艦のフォルダが見つからないので置けませんでした"})
+        return
+    try:
+        write_person_memo(base, memo)
+    except OSError as error:
+        log(f"人のメモを母艦に置けませんでした: {type(error).__name__}")
+        handler.send_json(503, {"error": "母艦に置けませんでした"})
+        return
+    # 名前・メモの中身は書かない（長さだけ）
+    log(f"{handler.client_address[0]} から人のメモを母艦へ: 1 件（{len(memo['text'])} 文字）")
+    handler.send_json(200, {"ok": True})
+
+
 READERS = {"/people-pages": read_people_pages, "/threads": read_threads, "/place-pages": read_place_pages,
            "/decisions": read_decisions}
-POSTS = {"/decisions/answer": http_post_decision}
+POSTS = {"/decisions/answer": http_post_decision, "/people-pages/memo": http_post_person_memo}
