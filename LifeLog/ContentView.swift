@@ -948,6 +948,9 @@ private struct SettingsView: View {
     var body: some View {
         NavigationStack {
             LLList {
+                // よく変える設定（録り方の組・場面・よく触るスイッチを、設定のいちばん上でそのまま変えられる。2026-12-05。s62。
+                // 前は録り方の組が「ほかの設定」の奥、場面は「設定」側だけにあった。数は端末の 30 日の回数・無いうちは仮の並び）
+                S26UQuickSection(limit: 5)
                 S40BatteryFirstSection()  // 届くのは後でいい（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
                 S33ASettingsTopSection()  // どこ？（画面と機能を探す。2026-11-27。s33 の 強15。S33AViews.swift）
                 S36ASettingsTopSection()  // よく使う設定（K36-1 の nav.settings_top。無ければ出さない。2026-11-28。s36 の 大3。S36AViews.swift）

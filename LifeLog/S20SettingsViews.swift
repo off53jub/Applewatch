@@ -23,10 +23,12 @@ struct S20SettingsSection: View {
 
     @ViewBuilder
     private func sceneSection() -> some View {
+        // 押した場面のスイッチがあとで変わっていたら、どれも選んでいない見え方にする（s62）
+        let now = current.isEmpty ? nil : pipeline.currentScene
         Section {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(LifeScene.allCases) { scene in
-                    let on = current == scene.rawValue
+                    let on = now == scene
                     Button {
                         apply(scene)
                     } label: {
@@ -45,8 +47,10 @@ struct S20SettingsSection: View {
                 }
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
-            if let scene = LifeScene(rawValue: current) {
+            if let scene = now {
                 Text(scene.note).font(.caption).foregroundStyle(LL.dim)
+            } else if let was = LifeScene(rawValue: current) {
+                Text("「\(was.label)」のあとで、スイッチを 1 つずつ変えています").font(.caption).foregroundStyle(LL.dim)
             }
             if let changed {
                 Label(changed, systemImage: "checkmark.circle").font(.caption).foregroundStyle(LL.good)
@@ -104,6 +108,23 @@ extension Pipeline {
         HolidayNudges.shared.sendWatchContext()
         Tally.add("s20.scene." + scene.rawValue)
         return values.count
+    }
+
+    /// いまの場面（最後に押した場面で、そのスイッチがまだ押したときのままのときだけ。s62・2026-12-05）。
+    /// 前は押した場面の名前をそのまま出していて、あとで 1 つずつ変えても「◯◯の場面」に見えた
+    var currentScene: LifeScene? {
+        guard let scene = LifeScene(rawValue: UserDefaults.standard.string(forKey: SceneSets.currentKey) ?? "") else { return nil }
+        for (key, want) in SceneSets.values(for: scene) {
+            let now: Bool?
+            switch key {
+            case .stopAlerts: now = stopAlertsOn
+            case .places: now = places.isOn
+            case .batterySaver: now = chunkBatterySaver
+            default: now = UserDefaults.standard.object(forKey: key.rawValue) as? Bool
+            }
+            if now != want { return nil }
+        }
+        return scene
     }
 }
 

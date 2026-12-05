@@ -180,6 +180,25 @@ final class S21Tests: XCTestCase {
         XCTAssertEqual(battery.count, 6)
     }
 
+    /// s62（2026-12-05）: 早さ優先のあとに精度優先を押すと、両方の組に当てはまる並びになる。前は先に並ぶ「早さ優先」に見えた
+    func testPresetOverlapShowsChosen() {
+        let both = S21Preset.Values(chunkLength: .short, batterySaver: false, skipSilence: false, dropNoVoice: false, standby: true,
+                                    watchDirect: true, watchRelay: true, useCloud: true, correction: true, speakers: true)
+        XCTAssertTrue(S21Preset.matches(.speed, both, hasCloudKey: true))
+        XCTAssertTrue(S21Preset.matches(.accuracy, both, hasCloudKey: true))
+        // キーがあれば精度優先のほうが合うスイッチが多い（5 と 4）
+        XCTAssertEqual(S21Preset.matching(both, hasCloudKey: true), .accuracy)
+        // キーが無いと 4 と 4 で決められない → 押した組を覚えていればそれ
+        XCTAssertNil(S21Preset.matching(both, hasCloudKey: false))
+        XCTAssertEqual(S21Preset.current(both, hasCloudKey: false, chosen: .accuracy, snapshot: both.signature), .accuracy)
+        XCTAssertEqual(S21Preset.current(both, hasCloudKey: false, chosen: .speed, snapshot: both.signature), .speed)
+        // 押したあとに 1 つ変えたら、押した組は使わずに決め直す
+        var changed = both
+        changed.standby = false
+        XCTAssertNil(S21Preset.current(changed, hasCloudKey: false, chosen: .speed, snapshot: both.signature))
+        XCTAssertEqual(S21Preset.current(changed, hasCloudKey: true, chosen: .speed, snapshot: both.signature), .accuracy)
+    }
+
     // MARK: - 使2 進み具合の文
 
     func testProgressMessages() {
