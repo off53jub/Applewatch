@@ -8,6 +8,7 @@ summary.md の「## s21 の数」の節は ops.write_summary が summary_lines(.
 - 速9: 1 時間ごとに log.txt を回す・週 1 回 semantic.db の空きを詰める（housekeep.py。"housekeep": false で止める）
 - 精1: 01:00〜05:00 に 1 回、昨日〜3 日前の PLAUD との文字の合い方を quality-daily.json に（plaudmatch.py）
 - s52（2026-12-04）: 精1 と同じ回に、PLAUD の分け方で話し手を付け直す案を数える（数えるだけ。s52speakers.py）
+- s57（2026-12-05）B7: 同じ回に、PLAUD の 1 人の組の中の人物N を録音の中だけでそろえる（s57unify.py。"speaker_unify": false で止める）
 - 精10: 00:00〜05:00 に、前から 7 日たっていれば、モデルごとの当たり率と重み（仮）を HOME/engine-weights.json に（plaudmatch.py）
 - 精15: 重い仕事の時間帯に、PC の版が変わっていれば正解集の点数を出す（goldset.py）
   精1・精10・精15 は、新しい区切りが待っているあいだ（jobfirst.busy()）はしない。
@@ -149,6 +150,15 @@ def tick(moment: datetime.datetime | None = None) -> dict:
             fixed = s52speakers.nightly(home, base, moment.date(), quality.update_day, config)
             S.main.log(s52speakers.summary(fixed))
             done["speaker_fix"] = {d: v.get("change") for d, v in fixed.items()}
+        if config.get("speaker_unify") is not False:
+            # s57 B7: PLAUD の 1 人の組の中の人物N を、1 つの録音の中だけでそろえる（家の PC の写しの上だけ。s57unify.py）
+            try:
+                import s57unify
+                unified = s57unify.nightly(home, base, moment.date(), quality.update_day, config)
+                S.main.log(s57unify.summary(unified))
+                done["speaker_unify"] = {d: v.get("lines_changed") for d, v in unified.items()}
+            except Exception as error:  # noqa: BLE001 — そろえられなくても夜のほかの段は続ける
+                S.main.log(f"s57 PLAUD で人物N をそろえる: 失敗 {type(error).__name__}")
     if moment.hour < 5 and base is not None and base.is_dir() and config.get("engine_weights_measure") is not False:
         body = plaudmatch.weekly(home, base, moment)
         if body is not None:

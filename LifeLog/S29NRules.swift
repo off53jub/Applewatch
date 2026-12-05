@@ -186,6 +186,8 @@ struct S29NGroup: Codable, Equatable, Sendable {
     var fromPC: Bool = true
     /// s52（2026-12-04）休みの日の「その日の同行者」の名前（家の PC が Opus に聞いたもの。省ける・押すまで何も変えない）
     var guess: String? = nil
+    /// s57（2026-12-05）guess の手がかりの言葉（家の PC の固定の言葉。「会った記録・呼びかけが合った」など。省ける）
+    var why: String? = nil
 }
 
 enum S29NGroups {
@@ -196,6 +198,7 @@ enum S29NGroups {
         var seconds: Double?
         var days: Int?
         var guess: String?
+        var why: String?
     }
 
     private struct RawFeed: Decodable {
@@ -232,11 +235,18 @@ enum S29NGroups {
             if let s = g.seconds, s.isFinite, s >= 0 { seconds = s }
             var days: Int?
             if let d = g.days, d >= 0 { days = d }
+            let guess = guessName(g.guess)
             out.append(S29NGroup(id: id, labels: labels, score: score, seconds: seconds, days: days, fromPC: true,
-                                 guess: guessName(g.guess)))
+                                 guess: guess, why: guess == nil ? nil : whyText(g.why)))
             if out.count >= limit { break }
         }
         return out
+    }
+
+    /// s57 手がかりの言葉（1〜40 文字。だめなら nil＝s52 の決まりの言葉）
+    static func whyText(_ raw: String?) -> String? {
+        guard let t = HomeFeeds.trimmed(raw), t.count <= 40 else { return nil }
+        return t
     }
 
     /// s52 同行者の名前（1〜20 文字・「人物」で始まらない。だめなら nil）
@@ -291,6 +301,8 @@ struct S29NCard: Codable, Equatable, Identifiable, Sendable {
     var hinted: [String] = []
     /// s52 その日の同行者の名前（家の PC のまとまりの guess。「たぶん ◯◯さん」の手がかり）
     var guess: String? = nil
+    /// s57 guess の手がかりの言葉（無ければ s52 の決まりの言葉）
+    var guessWhy: String? = nil
     var lines = 0
     var days = 0
     var seconds: Double = 0
@@ -368,15 +380,20 @@ enum S29NPile {
                 if done.contains(cardID) { continue }
                 var card = S29NCard(kind: .group, id: cardID, members: members, groupID: g.id, groupFromPC: g.fromPC, hinted: hinted)
                 card.guess = g.guess
+                card.guessWhy = g.why
                 fill(&card, stats: stats)
                 if let s = g.seconds { card.seconds = max(card.seconds, s) }
                 if let d = g.days { card.days = max(card.days, min(d, S29NSettings.windowDays)) }
                 for m in members { used.insert(m) }
                 units.append(card)
-            } else if members.count == 1, hinted.count == 1 {
+            } else if members.count == 1, hinted.count == 1 || g.guess != nil {
                 let cardID = "p:" + members[0]
                 if done.contains(cardID) { continue }
-                var card = S29NCard(kind: .person, id: cardID, members: members, groupID: g.id, groupFromPC: g.fromPC, hinted: hinted)
+                // s57: [人物N, 名前] の候補は guess を手がかりにする（名前の人は「同じ声のまとまり」ではないので hinted にしない）
+                var card = S29NCard(kind: .person, id: cardID, members: members, groupID: g.id, groupFromPC: g.fromPC,
+                                    hinted: g.guess != nil ? [] : hinted)
+                card.guess = g.guess
+                card.guessWhy = g.why
                 fill(&card, stats: stats)
                 used.insert(members[0])
                 units.append(card)
@@ -464,9 +481,10 @@ enum S29NGuess {
     static let companionReason = "その日の予定・LINE と話の中身から"
 
     /// s52 その日の同行者の手がかり（今いる人ならその人。いなければ名前だけ＝押すとその名前を付ける）
-    static func companion(_ name: String?, people: [SpeakerLabeler.Person]) -> S29NClue? {
+    static func companion(_ name: String?, people: [SpeakerLabeler.Person], why: String? = nil) -> S29NClue? {
         guard let name else { return nil }
-        return S29NClue(name: name, target: S29NRules.namedPerson(name, in: people), reasons: [companionReason], score: companionScore)
+        return S29NClue(name: name, target: S29NRules.namedPerson(name, in: people), reasons: [why ?? companionReason],
+                        score: companionScore)
     }
 
     /// 候補を 1 人に。同じ人（target か名前）の点は足す。まとまりの中の人・聞かない人（blocked）は選ばない。
