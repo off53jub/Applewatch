@@ -440,6 +440,42 @@ enum DemoData {
         RecordingExperiment.start = yesterday
     }
 
+    /// 場所のノートの見本（2026-12-05。s57。S57EntityNote.swift）。すべて作り物
+    private static func demoPlaceNote() -> PersonNote {
+        var visits = PersonNoteSection(title: "立ち寄り", auto: true)
+        visits.lines = ["- 行った日: 2 日（立ち寄り 3 回・うち名前が確か 3 回）", "| 日 | 時間 | 名前 | 決済 | 誰と |", "|---|---|---|---:|---|",
+                        "| 11/14 | 12:10–12:50 | 確か | 780円 | 見本 花子 |"]
+        var talks = PersonNoteSection(title: "そこでの会話", auto: true)
+        talks.lines = ["- 11/14 12:10–12:50: 見本の資料の話"]
+        var hand = PersonNoteSection(title: "メモ")
+        hand.lines = ["- 窓ぎわの席が静か（見本）"]
+        return PersonNote(name: "見本カフェ", sections: [visits, talks, hand])
+    }
+
+    /// 案件のノートの見本（2026-12-05。s57）。すべて作り物
+    private static func demoProjectNote() -> PersonNote {
+        var memo = PersonNoteSection(title: "メモ")
+        memo.lines = ["見本案件の窓口（見本）"]
+        var thread = PersonNoteSection(title: "話題の糸", auto: true)
+        thread.lines = ["- いま: まだのことがある", "- 次の一手: 見本の資料を直して送る", "### 決まったこと", "- 締め切りは金曜（見本）"]
+        return PersonNote(name: "見本案件", sections: [memo, thread])
+    }
+
+    /// 人物ノートの見本（2026-12-05。s55。S55PersonNote.swift）。自動の箱・字下げ・小見出し・表・たたむ長さの節。すべて作り物
+    private static func demoNote() -> PersonNote {
+        var now = PersonNoteSection(title: "いまの様子", auto: true)
+        now.lines = ["- 見本の資料の締め切りが近い", "  - 金曜までに送ると言っていた（見本）", "- 来月に見本の旅行"]
+        var basic = PersonNoteSection(title: "基本")
+        basic.lines = ["- 仕事の見本の人", "### 好み", "- 甘いもの（見本）", "| 日 | こと |", "|---|---|", "| 11/14 | 見本の打ち合わせ |"]
+        var memo = PersonNoteSection(title: "メモ")
+        var lines: [String] = []
+        for i in 1...9 {
+            lines.append("- 見本のメモ \(i)")
+        }
+        memo.lines = lines
+        return PersonNote(name: "見本 花子", sections: [now, basic, memo])
+    }
+
     /// 人・話題の糸・場所・決めごとのページの見本（2026-11-15。PagesFeeds.swift）。名前・お店・話・決めごとはすべて作り物。
     /// 長いクロージャの式は CI が落ちるので、明示的なループと型で書く
     private static func installPages(base: URL, now: Date, day: String, yesterday: String, tomorrow: String) {
@@ -461,6 +497,7 @@ enum DemoData {
         hanako.next_line = "旅行の宿は決まりましたか（見本）"
         hanako.next_why = "来月の旅行の宿をまだ決めていない"
         hanako.upcoming = PageUpcoming(day: tomorrow, time: "15:00", title: "見本の会議")
+        hanako.note = demoNote()
         var taro = PersonPage(id: "pp-demo000000002", name: "見本 太郎")
         taro.group = "友人"
         taro.last_talk = PageTalk(day: yesterday, summary: "LINE「週末どうする？」", source: "line")
@@ -484,6 +521,7 @@ enum DemoData {
         work.next = "見本の資料を直して送る"
         work.days = [day, yesterday]
         work.source = "claude"
+        work.note = demoProjectNote()
         var trip = ThreadPage(id: "th-demo000000002", title: "見本の旅行", kind: "private", status: "settled", last_day: yesterday)
         trip.decided = [PageDated(text: "宿は予約した（見本）", day: yesterday)]
         trip.days = [yesterday]
@@ -497,6 +535,7 @@ enum DemoData {
         cafe.with = ["見本 花子"]
         cafe.recent = [PlaceVisit(day: day, time: "12:10–12:50", amount: 780, with: ["見本 花子"], talk: "見本の資料の話"),
                        PlaceVisit(day: yesterday, time: "09:00–09:20", amount: nil, with: [], talk: "")]
+        cafe.note = demoPlaceNote()
         var longPlace = PlacePage(id: "pl-demo000000002", name: DemoData.longPlaceName, sure: true, visit_days: 1, visits: 1, last_day: yesterday)
         longPlace.recent = [PlaceVisit(day: yesterday, time: "10:00–10:30", amount: nil, with: [], talk: DemoData.longTaskText)]
         let places = PlacePagesFeed(generated_at: stamp, items: [cafe, longPlace])

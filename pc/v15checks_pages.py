@@ -87,8 +87,9 @@ def check_people() -> int:
         failed += say(set(a) == {"id", "name", "group", "aliases", "last_talk", "last_line", "line_7d", "line_30d", "talks_30d",
                                  "topics", "promises", "likes", "next_line", "next_why", "upcoming", "updated"},
                       "人のページ: 行の形は約束どおり")
-        write(base, pages.PEOPLE, {"items": [dict(good, id=f"pp-{i}") for i in range(100)]})
-        failed += say(len(pages.read_people_pages(base)["items"]) == pages.PEOPLE_LIMIT == 60, "人のページ: 60 人まで")
+        # s55: ノートのある人も届くので 60 から 120 に（v55checks_personmemo.py）
+        write(base, pages.PEOPLE, {"items": [dict(good, id=f"pp-{i}") for i in range(200)]})
+        failed += say(len(pages.read_people_pages(base)["items"]) == pages.PEOPLE_LIMIT == 120, "人のページ: 120 人まで")
     return failed
 
 
