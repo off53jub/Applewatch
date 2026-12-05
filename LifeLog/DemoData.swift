@@ -553,6 +553,26 @@ enum DemoData {
         if let data = try? encoder.encode(decisions) {
             try? data.write(to: base.appendingPathComponent(PagesBook.decisionsFile), options: .atomic)
         }
+        installSummaries(base: base, stamp: stamp, day: day, yesterday: yesterday)
+    }
+
+    /// 月・年のまとめと会った記録の見本（2026-12-05。s60。S60Summaries.swift）。名前・お店・話はすべて作り物
+    private static func installSummaries(base: URL, stamp: String, day: String, yesterday: String) {
+        let month: String = String(day.prefix(7))
+        let flow = SummarySection(title: "この月の流れ", lines: ["- 前半は見本の資料づくりが中心だった（見本）", "- たぶん: 週末は見本の友だちと遊ぶ日が多かった"])
+        let met = SummarySection(title: "会った人", lines: ["| 人 | 会った日 | 主に |", "|---|---|---|", "| 見本 太郎 | 2 | 見本カフェで食事 |"])
+        let done = SummarySection(title: "やったこと（1 行ずつ）", lines: ["- 会った: 1 人・だれかと会った日 2 日", "- 書き残した: 1 日のまとめ 20 日分"])
+        let thisMonth = SummaryPage(key: month, title: "月のまとめ（見本）", sections: [flow, met, done])
+        let year = SummaryPage(key: String(day.prefix(4)), title: "年のまとめ（見本）",
+                               sections: [SummarySection(title: "月ごとの流れ", lines: ["### 見本の月", "- 見本の資料づくりを始めた"])])
+        var log = MetLog()
+        log.recent = [MetEntry(day: day, person: "見本 太郎", kind: "会った", place: "見本カフェ", what: "食事", talk: "見本の旅行の話", sure: true),
+                      MetEntry(day: yesterday, person: "見本 花子", kind: "通話・オンライン", place: "", what: "通話", talk: "", sure: false)]
+        log.by_month = [MetMonth(month: month, met_days: 2, online_days: 1, people: ["見本 太郎", "見本 花子"])]
+        let feed = SummariesFeed(generated_at: stamp, months: [thisMonth], years: [year], met: log)
+        if let data = try? JSONEncoder().encode(feed) {
+            try? data.write(to: base.appendingPathComponent(SummariesBook.file), options: .atomic)
+        }
     }
 
     /// PayPay のスクショから読めたことにする行（PayPayShotView の見本。1つは「もうある」）

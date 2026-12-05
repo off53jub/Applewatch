@@ -160,6 +160,7 @@ def run_all() -> int:
     failed += v58checks_text.run_all()
     failed += __import__("v58checks_voices").run_all()  # s58（2026-12-05。人ごとの声の見本・たぶん・日をまたぐしきい）
     failed += __import__("v59checks_worknames").run_all()  # s59（2026-12-05。職場の名前の候補を相手の候補の出どころに）
+    failed += __import__("v60checks_summaries").run_all()  # s60（2026-12-05。月・年のまとめと会った記録を GET /summaries で）
     return failed
 
 

@@ -1677,6 +1677,7 @@ final class Pipeline {
         Task { await SettleBook.shared.refresh(homePC) }
         Task { await CheckupBook.shared.refresh(homePC) }  // 1日1分の答え合わせ・夜の繋がり探し（30分に1回まで。2026-11-16。強化案 136・137。Checkups.swift）
         Task { await PagesBook.shared.refresh(homePC) }  // 人・話題の糸・場所・決めごとのページ（30分に1回まで。2026-11-15。強化案 53〜55・61。PagesFeeds.swift）
+        Task { await SummariesBook.shared.refresh(homePC) }  // 月・年のまとめと会った記録（30分に1回まで。2026-12-05。s60。S60Summaries.swift）
         Task { await NoticeGate.scanDelivered(appOpened: true) }
         Task { await checkPCSilence() }
         noteRecordingExperiment()
