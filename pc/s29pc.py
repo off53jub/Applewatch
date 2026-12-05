@@ -15,6 +15,8 @@ summary.md の「## s29 の数」の節は ops.write_summary が summary_lines(.
   "s52_companion": false で止まる）: 同行者のまとまりを "s29_groups" の先頭に "guess" つきで混ぜる
 - s57 B8（2026-12-05）会話の相手の候補（s57partner.py。オン・夜の 1 段・0 円。会った記録・呼びかけ・予定などが 2 つ以上
   合ったときだけ。"speaker_partner": false で止まる）: 同行者のまとまりの次に "guess"・"why" つきで混ぜる
+  s59（2026-12-05）その出どころに職場の名前（母艦の s58_work_names.json）を足した: 職場の会話の寄った人物N に、窓の候補と
+  呼びかけ・声の見本・別の日の窓・前の晩の候補のどれかが合ったときだけ。"speaker_work_names": false で職場の分だけ止まる
 - s53（2026-12-04）夜の Opus の点検（s53opus.py。オン・夜の 1 段・定額の枠だけ。"s53_opus": false で止まる）:
   テレビ・動画の声の印を GET /media-marks に・Opus が落とした約束を GET /promises-now から外す
 """

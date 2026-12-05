@@ -18,7 +18,24 @@
             会った記録の根拠に「予定」があれば met と同じ出どころなので、2 つに数えない。
 - companion 家の PC の HOME/s52c/companion.json（休みの日の同行者・Opus）。
 - plaud     家の PC の HOME/speaker-unify/<日>.json の名前の候補（s57unify。PLAUD の組の中の名前のある人・PLAUD の名前）。
+- work_names（s59・2026-12-05）母艦の state/s58_work_names.json（s58b-Work-Names.py。職場の時間の窓＝会議・PLAUD の録音ごとの
+            名前の候補と出どころ・重み）。下の「職場の名前」。
 人の名前は母艦の state/people-index.md の「家族」「友人」「仕事」の節の人だけ（本人の節の名前は使わない）。
+職場の名前（work_names）だけは、職場の人が people-index に無いことが多いので、窓の候補の名前をそのまま使う
+（people-index にあればその名前に読み替える・本人の節の名前と英数字だけの名前は使わない）。
+
+職場の名前（s59・どれも仮）
+- 職場の会話（記録の "work" の並びに start がある会話。その日の並びが無ければ場所に「職場」）で、声の寄った人物N だけを見る。
+- 窓の候補の点を、呼びかけ（address）を抜いて数え直す（呼びかけと同じ言葉かもしれない分の mention も引く）。
+  WORK_STRONG 以上の候補がちょうど 1 人の窓だけ使う（2 人以上なら使わない＝1 つの窓で 1 つの人物N に出すのは 1 人まで）。
+- その窓と時間が重なる職場の会話の、寄った人物N に "work_names" の票。これだけでは候補にしない。
+  ほかに 1 つ以上、別の手がかりが同じ人を指したときだけ候補にする:
+    address     窓の中で本人が「〇〇さん」と呼んだ直後に話したのがその人物N（s58b の person_n。s39c の呼びかけと同じ鍵）
+    voice       s58voices の「たぶん」（HOME/s58v/guesses.json）がその人物N を同じ人に当てている
+    work_again  別の日の職場の窓でも、同じ人物N に同じ人が出た（WORK_AGAIN_DAYS 日以上）
+    earlier     前の晩に同じ人物N を同じ人に出していて、そのときの窓が今の窓と別（HOME/s57p/partner.json の windows）
+- 同じ人物N に職場の窓が別の人を出していれば候補にしない。s37n の会議・仕事のまとめは同じ材料なので職場の名前の相手には数えない。
+- 止めるのは config.json の "speaker_work_names": false（職場の名前だけ。"speaker_partner": false なら全部止まる）。
 
 決め方（どれも仮）
 - 人物N ごとに、昨日から BACK_DAYS 日の出どころを集め、同じ人を指した出どころの種類が MIN_KINDS 以上で、
@@ -66,7 +83,17 @@ SECTIONS = ("家族", "友人", "仕事")
 MET_AGAIN_DAYS = 2       # 仮: 会った記録で同じ声が寄っていた日がこれ以上なら、もう 1 つの手がかりに数える
 KIND_WORDS = {"met": "会った記録", "met_again": "別の日の会った記録", "address": "呼びかけ", "calendar": "予定",
               "meeting": "会議の出席者", "source": "仕事のまとめ", "line_call": "LINE の通話", "place": "いつもの場所",
-              "talk": "会話の中身", "companion": "その日の同行者", "plaud": "PLAUD の聞き分け"}
+              "talk": "会話の中身", "companion": "その日の同行者", "plaud": "PLAUD の聞き分け",
+              "work_names": "職場の窓", "work_again": "別の日の職場の窓", "voice": "声の見本", "earlier": "前の晩の候補"}
+WORK_KEY = "speaker_work_names"   # s59: false で職場の名前だけ止める
+WORK_FILE = "s58_work_names.json"
+WORK_STRONG = 2.0        # 仮: 窓の候補の点（呼びかけを抜いた）の下限（s58b の windows_with_score2 と同じ 2）
+WORK_AGAIN_DAYS = 2      # 仮: 同じ人物N に同じ人が出た職場の窓の日数がこれ以上なら、もう 1 つの手がかり
+WORK_SIGNALS = frozenset({"address", "voice", "work_again", "earlier"})   # work_names の相手に数える手がかり
+WORK_WEIGHTS = {"title": 2.0, "address": 2.0, "calendar": 2.0, "mention": 1.5, "teams_time": 1.0, "plaud_items": 1.0,
+                "meeting_in": 1.0, "plaud_title": 0.5, "teams_day": 0.5}   # s58b の rule.weights が無いときの写し
+WORK_CAP = 3             # s58b の address_cap と同じ
+MAX_WINDOWS = 20
 PRESENCE_KINDS = ("meeting", "source", "calendar", "line_call", "place", "talk", "address")   # 母艦 s37n の KINDS
 JST = datetime.timezone(datetime.timedelta(hours=9))
 UNNAMED = s57unify.UNNAMED
@@ -77,6 +104,10 @@ CAL_ROW = re.compile(r"^- (\d{1,2}):(\d{2}) - (\d{1,2}):(\d{2})\s+(.*)$")
 
 def enabled(config: dict | None) -> bool:
     return (config or {}).get(CONFIG_KEY) is not False
+
+
+def work_enabled(config: dict | None) -> bool:
+    return enabled(config) and (config or {}).get(WORK_KEY) is not False
 
 
 def _read(path: Path, default):
@@ -149,12 +180,56 @@ class Names:
                     i = text.find(n, i + 1)
         return {x for x in out if self.find(x) is not None}
 
+    def work(self, name: str) -> str | None:
+        """職場の窓の候補の名前 → 出す名前。people-index にあればその名前・無ければそのまま（1〜20 字）。
+        本人の節の名前・英数字だけの名前（id のまま）・「人物N」は None"""
+        name = (name or "").strip()
+        if not name or len(name) > 20 or UNNAMED.fullmatch(name) or re.fullmatch(r"[\x00-\x7f]+", name):
+            return None
+        if s52companion.find_row(name, self.mine) is not None or any(
+                same_name(name, n) for r in self.mine for n in r["names"] | {r["call"]}):
+            return None
+        found = self.find(name)
+        if found:
+            return found
+        rows = [r for r in self.rows if any(same_name(name, n) for n in r["names"] | {r["call"]})]
+        return ((rows[0]["app"] or rows[0]["call"]) if len(rows) == 1 else None) or name
+
+
+def same_name(a: str, b: str) -> bool:
+    """同じ人の名前か（敬称を外して同じ・または 2 字以上の名字がフルネームの頭）"""
+    x, y = s52companion._bare(a), s52companion._bare(b)
+    if not x or not y:
+        return False
+    short, long_ = sorted((x, y), key=len)
+    return x == y or (len(short) >= 2 and long_.startswith(short))
+
 
 # MARK: 会話
 
+def work_starts(data: dict) -> list[float] | None:
+    """記録の "work"（職場の会話の start の並び）。無い日は None（分からない）"""
+    raw = (data or {}).get("work")
+    if not isinstance(raw, list):
+        return None
+    return [t for t in (_when(x) for x in raw) if t is not None]
+
+
+def is_work(c: dict, starts: list[float] | None) -> bool:
+    """職場の会話か: その日の並びがあれば start が並びにある（1 ミリ秒まで・records.mark_work と同じ）、
+    並びの無い日だけ場所に「職場」"""
+    if isinstance(c.get("work"), bool):
+        return c["work"]
+    if starts is None:
+        return "職場" in str(c.get("place") or "")
+    a = _when(c.get("start"))
+    return a is not None and any(abs(a - t) <= 0.0015 for t in starts)
+
+
 def conversations(data: dict) -> list[dict]:
-    """[{"a", "b", "dominant": 人物N か None, "lines": {人物N: 数}}]（動画・テレビの会話は除く）"""
+    """[{"a", "b", "dominant": 人物N か None, "lines": {人物N: 数}, "work": 職場か}]（動画・テレビの会話は除く）"""
     out = []
+    starts = work_starts(data)
     for c in (data or {}).get("conversations") or []:
         if not isinstance(c, dict) or c.get("media"):
             continue
@@ -174,7 +249,8 @@ def conversations(data: dict) -> list[dict]:
             label, n = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0]
             if n >= DOM_LINES and n / others >= DOM_SHARE:
                 dominant = label
-        out.append({"a": a, "b": b if b is not None and b >= a else a, "dominant": dominant, "lines": dict(counts)})
+        out.append({"a": a, "b": b if b is not None and b >= a else a, "dominant": dominant, "lines": dict(counts),
+                    "work": is_work(c, starts)})
     return out
 
 
@@ -231,11 +307,111 @@ def _overlap(a1: float, b1: float, a2: float, b2: float) -> bool:
     return a1 <= b2 and a2 <= b1
 
 
+# MARK: 職場の名前（s59）
+
+def window_pick(cands: list, weights: dict, cap: int) -> dict | None:
+    """窓の候補から、呼びかけを抜いた点が WORK_STRONG 以上のただ 1 人（2 人以上・0 人なら None）。
+    {"name", "base", "calls": {人物N の番号: 回数}}"""
+    strong = []
+    for c in cands or []:
+        if not isinstance(c, dict) or not isinstance(c.get("sources"), dict) or not isinstance(c.get("name"), str):
+            continue
+        src = {str(k): int(v) for k, v in c["sources"].items() if isinstance(v, (int, float)) and v > 0}
+        calls = src.get("address", 0)
+        base = 0.0
+        for kind, n in src.items():
+            if kind == "address":
+                continue
+            if kind == "mention":
+                n = min(max(n - calls, 0), cap)   # 呼びかけと同じ言葉かもしれない分は引く
+                if n <= 0:
+                    continue
+                base += float(weights.get(kind, 0.0)) * n
+            else:
+                base += float(weights.get(kind, 0.0))
+        if base >= WORK_STRONG:
+            pn = c.get("person_n") if isinstance(c.get("person_n"), dict) else {}
+            strong.append({"name": c["name"], "base": round(base, 2),
+                           "calls": {str(k): int(v) for k, v in pn.items() if isinstance(v, (int, float))}})
+    return strong[0] if len(strong) == 1 else None
+
+
+def work_windows(base: Path | None) -> dict[str, list[dict]]:
+    """母艦の s58_work_names.json → {日: [{"id", "a", "b", "pick"}]}（止めてある・読めなければ {}）"""
+    if base is None:
+        return {}
+    body = _read(Path(base) / "state" / WORK_FILE, {})
+    if not isinstance(body, dict) or body.get("on") is False:
+        return {}
+    rule = body.get("rule") if isinstance(body.get("rule"), dict) else {}
+    weights = rule.get("weights") if isinstance(rule.get("weights"), dict) else WORK_WEIGHTS
+    cap = int(rule.get("address_cap") or WORK_CAP)
+    out: dict[str, list[dict]] = defaultdict(list)
+    for w in body.get("windows") or []:
+        if not isinstance(w, dict):
+            continue
+        day, start, end = str(w.get("day") or ""), str(w.get("start") or ""), str(w.get("end") or "")
+        try:
+            datetime.date.fromisoformat(day)
+        except ValueError:
+            continue
+        a, b = _clock(day, start), _clock(day, end)
+        if a is None or b is None:
+            continue
+        if w.get("end_next_day") or b < a:
+            b += 86400
+        out[day].append({"id": f"{day}|{start}|{str(w.get('kind') or '')[:8]}", "a": a, "b": b,
+                         "pick": window_pick(w.get("candidates") or [], weights, cap)})
+    return dict(out)
+
+
+def voice_names(home: Path) -> dict[str, dict[str, str]]:
+    """s58voices の「たぶん」（HOME/s58v/guesses.json）→ {日: {人物N: 名前}}。無ければ {}"""
+    body = _read(Path(home) / "s58v" / "guesses.json", {})
+    out: dict[str, dict[str, str]] = defaultdict(dict)
+    for g in (body.get("groups") if isinstance(body, dict) else None) or []:
+        if not isinstance(g, dict) or not isinstance(g.get("labels"), list):
+            continue
+        labels = [x for x in g["labels"] if isinstance(x, str)]
+        named = [x for x in labels if not UNNAMED.fullmatch(x)]
+        if len(named) != 1:
+            continue
+        for x in labels:
+            if UNNAMED.fullmatch(x):
+                out[str(g.get("day") or "")][x] = named[0]
+    return dict(out)
+
+
+def work_votes(convs: list[dict], windows: list[dict], names: Names, remap: dict, voices: dict[str, str]
+               ) -> list[tuple[str, str, str, dict]]:
+    """職場の会話の寄った人物N に、時間の重なる窓のただ 1 人の候補（work_names）と、同じ人を指す呼びかけ・声の見本"""
+    votes = []
+    for c in convs:
+        if not c["dominant"] or not c.get("work"):
+            continue
+        for w in windows:
+            if w["pick"] is None or not _overlap(w["a"], w["b"], c["a"], c["b"]):
+                continue
+            who = names.work(w["pick"]["name"])
+            if who is None:
+                continue
+            label = c["dominant"]
+            votes.append((label, who, "work_names", {"window": w["id"]}))
+            calls = {remap.get(x, x) for x in (_label(n) for n in w["pick"]["calls"]) if x}
+            if label in calls:
+                votes.append((label, who, "address", {"work": True}))
+            heard = voices.get(label)
+            if heard and same_name(heard, who):
+                votes.append((label, who, "voice", {}))
+    return votes
+
+
 # MARK: 集める
 
 def day_votes(home: Path, base: Path | None, day: str, names: Names, config: dict | None,
-              ledger: dict, address: dict, avail: dict, companion: dict) -> tuple[list[tuple[str, str, str, dict]], dict]:
-    """その日の (人物N, 名前, 出どころ, 添え) の並びと、その日の数"""
+              ledger: dict, address: dict, avail: dict, companion: dict,
+              work: dict | None = None, voices: dict | None = None) -> tuple[list[tuple[str, str, str, dict]], dict]:
+    """その日の (人物N, 名前, 出どころ, 添え) の並びと、その日の数。work は work_windows・voices は voice_names（s59）"""
     data = s52companion.load_day(home, day)
     votes: list[tuple[str, str, str, dict]] = []
     stats = Counter()
@@ -290,6 +466,13 @@ def day_votes(home: Path, base: Path | None, day: str, names: Names, config: dic
         who = names.find(g["name"])
         if who:
             votes.append((g["label"], who, "plaud", {}))
+    if work and work_enabled(config):
+        stats["work_conversations"] = sum(1 for c in convs if c.get("work"))
+        stats["work_dominant"] = sum(1 for c in convs if c.get("work") and c["dominant"])
+        stats["work_windows"] = len(work.get(day) or [])
+        stats["work_windows_picked"] = sum(1 for w in work.get(day) or [] if w["pick"])
+        heard = {remap.get(k, k): v for k, v in ((voices or {}).get(day) or {}).items()}
+        votes += work_votes(convs, work.get(day) or [], names, remap, heard)
     for _, _, kind, _ in votes:
         stats[kind] += 1
     return votes, dict(stats)
@@ -302,12 +485,15 @@ def keys_of(kind: str, extra: dict) -> set[str]:
     return {kind}
 
 
-def decide(votes: list[tuple[str, str, str, dict, str]]) -> list[dict]:
-    """(人物N, 名前, 出どころ, 添え, 日) → 候補 [{"label", "guess", "kinds", "days"}]"""
+def decide(votes: list[tuple[str, str, str, dict, str]], prior: dict[str, dict] | None = None) -> list[dict]:
+    """(人物N, 名前, 出どころ, 添え, 日) → 候補 [{"label", "guess", "kinds", "days"(, "windows")}]。
+    prior は前の晩の候補 {人物N: {"guess", "windows"}}（s59 の earlier 用）"""
     by: dict[str, dict[str, set]] = defaultdict(lambda: defaultdict(set))
     days: dict[tuple[str, str], set] = defaultdict(set)
     met_days: dict[tuple[str, str], set] = defaultdict(set)
     cal_in_met: dict[tuple[str, str], bool] = defaultdict(bool)
+    work_days: dict[tuple[str, str], set] = defaultdict(set)
+    work_wins: dict[tuple[str, str], set] = defaultdict(set)
     for label, who, kind, extra, day in votes:
         by[label][who] |= keys_of(kind, extra)
         days[(label, who)].add(day)
@@ -315,6 +501,9 @@ def decide(votes: list[tuple[str, str, str, dict, str]]) -> list[dict]:
             met_days[(label, who)].add(day)
             if extra.get("calendar_in_met"):
                 cal_in_met[(label, who)] = True
+        if kind == "work_names":
+            work_days[(label, who)].add(day)
+            work_wins[(label, who)].add(str(extra.get("window") or day))
     out = []
     for label, whos in by.items():
         scored = []
@@ -324,13 +513,33 @@ def decide(votes: list[tuple[str, str, str, dict, str]]) -> list[dict]:
                 kinds.discard("calendar")      # 会った記録が予定を根拠にしていれば同じ出どころ
             if len(met_days[(label, who)]) >= MET_AGAIN_DAYS:
                 kinds.add("met_again")         # 別の日に会ったときも同じ声が寄っていた（別の出来事＝別の手がかり。仮）
+            if "work_names" in kinds:
+                if len(work_days[(label, who)]) >= WORK_AGAIN_DAYS:
+                    kinds.add("work_again")    # 別の日の職場の窓でも同じ人物N に同じ人（仮）
+                before = (prior or {}).get(label) or {}
+                was = {str(x) for x in before.get("windows") or []}
+                if before.get("guess") == who and (not was or not was <= work_wins[(label, who)]):
+                    kinds.add("earlier")       # 前の晩に、別の窓か職場の窓でない手がかりで同じ人物N を同じ人に出していた
             scored.append((len(kinds), who, kinds))
         scored.sort(key=lambda x: (-x[0], x[1]))
         n, who, kinds = scored[0]
         rest = scored[1:]
         if n < MIN_KINDS or any(m >= n or m > 1 for m, _, _ in rest):
             continue
-        out.append({"label": label, "guess": who, "kinds": sorted(kinds), "days": sorted(days[(label, who)])})
+        if "work_names" in kinds:
+            # s59: 職場の窓の名前は、呼びかけ・声の見本・別の日の窓・前の晩の候補のどれかと合ったときだけ
+            if not kinds & WORK_SIGNALS:
+                continue
+        if any("work_names" in k for _, _, k in rest):
+            continue                           # s59: 同じ人物N に職場の窓が別の人を出していれば、どの候補も出さない
+        g = {"label": label, "guess": who, "kinds": sorted(kinds), "days": sorted(days[(label, who)])}
+        if work_wins[(label, who)]:
+            wins = set(work_wins[(label, who)])
+            before = (prior or {}).get(label) or {}
+            if "earlier" in kinds:
+                wins |= {str(x) for x in before.get("windows") or []}
+            g["windows"] = sorted(wins)[-MAX_WINDOWS:]
+        out.append(g)
     return sorted(out, key=lambda g: (g["guess"], g["label"]))
 
 
@@ -358,7 +567,18 @@ def groups_of(guesses: list[dict], lines: dict[str, int]) -> list[dict]:
 
 # MARK: 夜
 
-def build(home: Path, base: Path | None, today: datetime.date, config: dict | None = None) -> dict:
+def prior_guesses(home: Path) -> dict[str, dict]:
+    """前の晩の候補 {人物N: {"guess", "windows"}}（s59 の earlier 用。読めなければ {}）"""
+    body = _read(Path(home) / FOLDER / FILE, {})
+    out = {}
+    for g in (body.get("guesses") if isinstance(body, dict) else None) or []:
+        if isinstance(g, dict) and isinstance(g.get("label"), str) and isinstance(g.get("guess"), str):
+            out[g["label"]] = {"guess": g["guess"], "windows": [str(x) for x in g.get("windows") or []]}
+    return out
+
+
+def build(home: Path, base: Path | None, today: datetime.date, config: dict | None = None,
+          back_days: int = BACK_DAYS) -> dict:
     names = Names(base)
     ledger = _read(Path(base) / "state" / "met_ledger.json", {}) if base else {}
     address = _read(Path(base) / "state" / "s39c_address_names.json", {}) if base else {}
@@ -369,24 +589,39 @@ def build(home: Path, base: Path | None, today: datetime.date, config: dict | No
         address = {}
     if (avail.get("on") is False):
         avail = {}
+    work = work_windows(base) if work_enabled(config) else {}
+    voices = voice_names(home) if work else {}
+    prior = prior_guesses(home) if work else {}
     votes, per_day, lines = [], {}, Counter()
-    for back in range(1, BACK_DAYS + 1):
+    for back in range(1, back_days + 1):
         day = (today - datetime.timedelta(days=back)).isoformat()
-        got, stats = day_votes(home, base, day, names, config, ledger, address, avail, companion)
+        got, stats = day_votes(home, base, day, names, config, ledger, address, avail, companion, work, voices)
         votes += [(*v, day) for v in got]
         per_day[day] = stats
         data = s52companion.load_day(home, day)
         if data is not None:
             for c in conversations(s57unify.apply(home, day, data, config)):
                 lines.update(c["lines"])
-    guesses = decide(votes)
+    guesses = decide(votes, prior)
     groups = groups_of(guesses, lines)
     counts = {"votes": len(votes), "labels_voted": len({v[0] for v in votes}), "guesses": len(guesses),
               "groups": len(groups), "by_kind": dict(Counter(v[2] for v in votes)),
               "people_rows": len(names.rows)}
+    if work:
+        work_g = [g for g in guesses if "work_names" in g["kinds"]]
+        counts["work"] = {"labels_voted": len({v[0] for v in votes if v[2] == "work_names"}),
+                          "guesses": len(work_g),
+                          "windows_used": len({w for g in work_g for w in g.get("windows") or []
+                                               if w[:10] >= (today - datetime.timedelta(days=back_days)).isoformat()}),
+                          "windows": sum(len(work.get((today - datetime.timedelta(days=k)).isoformat()) or [])
+                                         for k in range(1, back_days + 1)),
+                          "windows_picked": sum(1 for k in range(1, back_days + 1)
+                                                for w in work.get((today - datetime.timedelta(days=k)).isoformat()) or []
+                                                if w["pick"]),
+                          "signals": dict(Counter(k for g in work_g for k in g["kinds"] if k in WORK_SIGNALS))}
     return {"version": VERSION, "made_at": datetime.datetime.now().isoformat(timespec="seconds"),
             "rule": {"min_kinds": MIN_KINDS, "dom_lines": DOM_LINES, "dom_share": DOM_SHARE, "met_hours": MET_HOURS,
-                     "back_days": BACK_DAYS, "仮": True},
+                     "back_days": back_days, "work_strong": WORK_STRONG, "work_again_days": WORK_AGAIN_DAYS, "仮": True},
             "counts": counts, "per_day": per_day, "guesses": guesses, "groups": groups,
             "note": "s57 B8 会話の相手の候補（仮）。押すまで何も変えない"}
 
@@ -444,7 +679,10 @@ def summary(counts: dict) -> str:
     if not counts:
         return "s57 相手の候補: 止めている・母艦なし"
     kinds = "・".join(f"{KIND_WORDS.get(k, k)} {v}" for k, v in sorted(counts.get("by_kind", {}).items()))
-    return f"s57 相手の候補: 票 {counts['votes']}（{kinds or 'なし'}）→ 候補 {counts['guesses']} 人物N・{counts['groups']} まとまり"
+    work = counts.get("work")
+    tail = (f"（うち職場の窓 {work['guesses']} 人物N・窓 {work['windows_used']}/{work['windows']}）" if work else "")
+    return (f"s57 相手の候補: 票 {counts['votes']}（{kinds or 'なし'}）→ 候補 {counts['guesses']} 人物N・"
+            f"{counts['groups']} まとまり{tail}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -452,9 +690,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--home", default=os.path.join(os.environ.get("LOCALAPPDATA", ""), "LifeLogPC"))
     parser.add_argument("--base", default=r"D:\Lifelog")
     parser.add_argument("--today", default=None)
+    parser.add_argument("--days", type=int, default=BACK_DAYS, help="昨日から何日ぶん見るか（夜の段は 7）")
     a = parser.parse_args(argv)
     today = datetime.date.fromisoformat(a.today) if a.today else datetime.date.today()
-    body = build(Path(a.home), Path(a.base), today, {})
+    body = build(Path(a.home), Path(a.base), today, {}, back_days=a.days)
     print(json.dumps({"counts": body["counts"], "per_day": body["per_day"],
                       "guess_kinds": Counter("+".join(g["kinds"]) for g in body["guesses"]),
                       "group_sizes": [sum(1 for x in g["labels"] if s57unify.unnamed(x)) for g in body["groups"]]},
