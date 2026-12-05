@@ -39,6 +39,7 @@ import voicetone  # noqa: E402
 
 SAT = "2026-11-21"   # 土曜
 WED = "2026-11-18"   # 水曜
+TODAY = datetime.date(2026, 11, 23)   # 確かめの「今日」（決めておく。本物の今日で動かすと、確かめ待ちの 14 日が過ぎた日から落ちる）
 assert datetime.date.fromisoformat(SAT).weekday() == 5 and datetime.date.fromisoformat(WED).weekday() == 2
 
 
@@ -204,7 +205,7 @@ def check_files(mother: Path) -> int:
     raw = store.path(day).read_bytes()
     logs: list[str] = []
     (mother / "inbox").mkdir(parents=True, exist_ok=True)
-    out = holidaymarks.run(home, store, mother, {}, logs.append, [day, WED])
+    out = holidaymarks.run(home, store, mother, {}, logs.append, [day, WED], today=TODAY)
     failed += say(out["counts"] == {"loud_venue": 1, "couple_topic": 1} and out["pending"] == 1,
                   f"置く: 印の数 {out['counts']}")
     failed += say(store.path(day).read_bytes() == raw, "置く: 記録（records）を書き換えない")
@@ -216,10 +217,10 @@ def check_files(mother: Path) -> int:
     queue = json.loads((dest / "needs_check.json").read_text(encoding="utf-8"))
     failed += say(isinstance(queue["items"], list) and all(i["kind"] == "couple_topic" for i in queue["items"]),
                   "置く: 確かめ待ちの束（needs_check.json）")
-    again = holidaymarks.run(home, store, mother, {}, logs.append, [day])
+    again = holidaymarks.run(home, store, mother, {}, logs.append, [day], today=TODAY)
     failed += say(again["copied"] == 0, "置く: 中身が同じなら書き直さない")
     failed += say(all(name not in "\n".join(logs) for name in ("甲", "乙", "最近どうなの")), "記録（log）には数だけ")
-    off = holidaymarks.run(home, store, mother, {}, logs.append, [day], mother_copy=False)
+    off = holidaymarks.run(home, store, mother, {}, logs.append, [day], mother_copy=False, today=TODAY)
     failed += say(off["copied"] == 0, "母艦への写しだけ止められる")
     custom = holidaymarks.settings({"holiday_marks": {"venue_min_lines": 99, "unknown": 1}})
     failed += say(custom["venue_min_lines"] == 99 and "unknown" not in custom and holidaymarks.DEFAULTS["_note"].startswith("仮"),
