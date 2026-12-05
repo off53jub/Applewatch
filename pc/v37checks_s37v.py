@@ -158,6 +158,7 @@ def run_all() -> int:
     import v58checks_text
 
     failed += v58checks_text.run_all()
+    failed += __import__("v58checks_voices").run_all()  # s58（2026-12-05。人ごとの声の見本・たぶん・日をまたぐしきい）
     return failed
 
 

@@ -149,6 +149,7 @@ def light(home: Path, base: Path | None, store, config: dict, today: datetime.da
     if on(config, "s29p_groups"):
         body = s29pgroups.build(home, store, today, s29pgate.answered_pairs(home, base))
         out["groups"] = len(body["groups"])
+    out["s58"] = __import__("s58voices").tick(home, base, store, config, today, log=_log, update_day=quality.update_day)  # s58 声の見本・たぶん・日をまたぐしきい
     return out
 
 
