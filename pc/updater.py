@@ -10,11 +10,26 @@ GitHub の off53jub/Applewatch のリリースのうち、名前が pc-v で始�
 4. タスク スケジューラの Lifelog-HomePC-Autostart で起動し直す（無ければ同じ引数で直接起動する）
 5. 自分を消す
 Python のまま動かしているとき（exe でないとき）は、新しい版があるかを確かめるだけで、入れ替えない。
+
+s59（2026-12-05）で足したもの（本人の頼み「運用で俺に手間がかからないように」）:
+- 夜の窓: 自動の入れ替えは日本時間の 03:00〜05:00 だけ（config.json の "update_window": "03:00-05:00"。
+  false か "off" で窓なし＝いつでも）。取ってきて展開するのはいつでも。窓の中でも、文字にしている最中は待つ（今のまま）。
+  見守りの画面の「更新を確かめる」は窓を見ずにすぐ入れ替える。窓の中で手が空かない夜が続いても止まりきらないよう、
+  今の番号のまま "update_window_max_days"（既定 3 日・仮）待ったら、窓の外でも手が空いたときに入れ替える（0 か false でしない）。
+- 起動の確かめと自動の戻し: 入れ替えた .cmd が、起動し直したあと GET http://127.0.0.1:<番号>/ が
+  {"app": "LifeLogPC", "build": <新しい番号>} を返すかを "update_health_seconds"（既定 900 秒・仮）まで見る。
+  返らなければ、新しい版を止めて「<フォルダ> 動かなかった版」に移し、「前の版」をもとの名前に戻して起動し直し、
+  <home>/update/hold-<番号>.txt を置く（その番号は、もっと新しい番号が出るまで取らない）。
+  120 秒にしなかったのは、実測で起動から受け付けまで 1 分 47 秒〜6 分 37 秒かかっていたため（2026-11-29〜12-05 の 8 回）。
+  "update_health": false で確かめない（前と同じ）。
+- 結果は <home>/update/outcome-<番号>.txt（ok・rolledback・stuck・unknown）に置き、次に確かめるときに log.txt と
+  quality-daily.json（update_ok・update_rollback・update_stuck・update_unchecked）に 1 行・1 つ足して消す。知らせは出さない。
 """
 
 from __future__ import annotations
 
 import base64
+import datetime
 import hashlib
 import json
 import os
@@ -40,6 +55,20 @@ IDLE_RETRY = 30.0            # 文字にしている最中なら、この間を�
 DOWNLOAD_MAX = 3_000_000_000
 TAG = re.compile(r"pc-v(\d+)-(\d+)")
 SHA = re.compile(r"\b([0-9a-fA-F]{64})\b")
+# s59: 夜の窓・起動の確かめ・保留
+JST = datetime.timezone(datetime.timedelta(hours=9), "JST")   # この PC の時計の地域に左右されないよう、日本時間を決め打ち
+WINDOW = "03:00-05:00"       # 自動の入れ替えをしてよい時間（日本時間）
+WINDOW_MAX_DAYS = 3.0        # 仮: 同じ版をこれだけ待ったら、窓の外でも手が空いたときに入れ替える
+HEALTH_SECONDS = 900         # 仮: 起動し直してから、新しい版が答えるのを待つ秒（実測の起動は最長 6 分 37 秒）
+HEALTH_LIMITS = (30, 3600)
+DEFAULT_PORT = 47615         # lifelog_pc.PORT と同じ（起動の確かめで、この PC の中から聞く番号）
+HOLD = re.compile(r"hold-(\d+)\.txt")
+OUTCOME = re.compile(r"outcome-(\d+)\.txt")
+OUTCOMES = {"ok": ("update_ok", "新しい版が答えました"),
+            "rolledback": ("update_rollback", "新しい版が答えなかったので、前の版に戻しました"),
+            "stuck": ("update_stuck", "新しい版が答えませんでしたが、フォルダを動かせず新しい版のままです"),
+            "unknown": ("update_unchecked", "新しい版が答えるかを確かめられませんでした（新しい版のままです）")}
+HEALTH_FAIL = 7              # 起動の確かめの PowerShell が「答えなかった」ときの終わりの番号（ほかの番号は「確かめられなかった」）
 
 
 # MARK: - 決まり（テストできるよう、外に触れない関数にしてある）
@@ -58,15 +87,16 @@ def asset_url(release: dict, name: str) -> tuple[str, int] | None:
     return None
 
 
-def pick_release(releases, build: int) -> dict | None:
+def pick_release(releases, build: int, skip=()) -> dict | None:
     """リリースの一覧から、build より新しい pc-v* のうちいちばん新しいもの（zip と sha256 があるもの）。
-    下書きは除く。答えは {"tag", "version", "build", "zip", "zip_size", "sha"}。"""
+    下書きと、skip の番号（s59: 前に入れ替えて動かなかった番号）は除く。答えは {"tag", "version", "build", "zip", "zip_size", "sha"}。"""
     best = None
+    skip = set(skip or ())
     for release in releases if isinstance(releases, list) else []:
         if not isinstance(release, dict) or release.get("draft"):
             continue
         parsed = parse_tag(release.get("tag_name"))
-        if not parsed or parsed[1] <= build:
+        if not parsed or parsed[1] <= build or parsed[1] in skip:
             continue
         zipped, sha = asset_url(release, ZIP_NAME), asset_url(release, SHA_NAME)
         if not zipped or not sha:
@@ -135,6 +165,75 @@ def staging_dir(install: Path) -> Path:
     return Path(install).with_name(Path(install).name + " 新しい版")
 
 
+def failed_dir(install: Path) -> Path:
+    """s59: 起動の確かめで答えなかった版を、前の版に戻すあいだ置いておく所（戻して起動したら消す）"""
+    return Path(install).with_name(Path(install).name + " 動かなかった版")
+
+
+# MARK: - s59 夜の窓・保留
+
+
+def parse_window(value) -> tuple[int, int] | None:
+    """"03:00-05:00" → (180, 300)（日本時間の 0 時からの分）。false・null・""・"off" は窓なし（いつでも）→ None。
+    形が違えば ValueError。始まりと終わりが同じなら窓なし。"23:00-02:00" のように日をまたいでもよい。"""
+    if value is None or value is False or (isinstance(value, str) and value.strip().lower() in ("", "off", "none")):
+        return None
+    match = re.fullmatch(r"\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*", value) if isinstance(value, str) else None
+    if not match:
+        raise ValueError(f"update_window の形が違います: {value!r}（例 \"03:00-05:00\"）")
+    h1, m1, h2, m2 = (int(g) for g in match.groups())
+    if h1 > 24 or h2 > 24 or m1 > 59 or m2 > 59:
+        raise ValueError(f"update_window の時刻が違います: {value!r}")
+    start, end = (h1 * 60 + m1) % 1440, (h2 * 60 + m2) % 1440
+    return None if start == end else (start, end)
+
+
+def in_window(epoch: float, window: tuple[int, int] | None) -> bool:
+    """epoch（秒）が、日本時間で窓の中か（窓なしなら いつでも True）。この PC・CI の時計の地域は見ない。"""
+    if window is None:
+        return True
+    moment = datetime.datetime.fromtimestamp(float(epoch), JST)
+    minute = moment.hour * 60 + moment.minute
+    start, end = window
+    return start <= minute < end if start < end else (minute >= start or minute < end)
+
+
+def window_text(window: tuple[int, int] | None) -> str:
+    if window is None:
+        return "いつでも"
+    return "{:02d}:{:02d}〜{:02d}:{:02d}".format(window[0] // 60, window[0] % 60, window[1] // 60, window[1] % 60)
+
+
+def held_builds(folder: Path) -> set[int]:
+    """<home>/update/hold-<番号>.txt の番号（前に入れ替えて動かなかった番号）"""
+    try:
+        names = [p.name for p in Path(folder).iterdir()]
+    except OSError:
+        return set()
+    return {int(m.group(1)) for m in (HOLD.fullmatch(n) for n in names) if m}
+
+
+def read_settings(config: dict | None) -> dict:
+    """config.json の s59 の設定を読む（形が違えば既定に。"bad" に違った鍵の名前）"""
+    config = config if isinstance(config, dict) else {}
+    bad = []
+    try:
+        window = parse_window(config.get("update_window", WINDOW))
+    except ValueError:
+        window, bad = parse_window(WINDOW), bad + ["update_window"]
+    seconds = config.get("update_health_seconds", HEALTH_SECONDS)
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) \
+            or not HEALTH_LIMITS[0] <= seconds <= HEALTH_LIMITS[1]:
+        seconds, bad = HEALTH_SECONDS, bad + (["update_health_seconds"] if "update_health_seconds" in config else [])
+    days = config.get("update_window_max_days", WINDOW_MAX_DAYS)
+    if days is False or days is None:
+        days = 0.0
+    elif isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
+        days, bad = WINDOW_MAX_DAYS, bad + ["update_window_max_days"]
+    return {"window": window, "health": config.get("update_health") is not False, "health_seconds": int(seconds),
+            "max_days": float(days), "bad": bad}
+
+
 def _cmd_quote(text: str) -> str:
     """.cmd に書く引数（% は %% にする。" を含むものは使わない）"""
     text = str(text).replace("%", "%%")
@@ -143,26 +242,27 @@ def _cmd_quote(text: str) -> str:
     return f'"{text}"'
 
 
-def start_lines(task: str | None, argv: list[str], cwd: Path, log: Path) -> list[str]:
+def start_lines(task: str | None, argv: list[str], cwd: Path, log: Path, prefix: str = "") -> list[str]:
     """起動し直す行。task があればタスク スケジューラで起動し、20 秒たっても exe が見えなければ（タスクが無ければ）
-    同じ引数で直接起動する。（ラベルの名前は、ほかのラベルの頭と重ならないものにしてある）"""
+    同じ引数で直接起動する。（ラベルの名前は、ほかのラベルの頭と重ならないものにしてある。
+    s59: 1 つの .cmd に 2 回書くときは prefix でラベルを分ける）"""
     direct = f'start "LifeLog PC" /D {_cmd_quote(cwd)} ' + " ".join(_cmd_quote(a) for a in argv)
     if not task:
         return [direct]
     image = Path(argv[0]).name
     return [f"schtasks /run /tn {_cmd_quote(task)} >nul 2>&1",
-            "if errorlevel 1 goto directstart",
+            f"if errorlevel 1 goto {prefix}directstart",
             "set /a k=0",
-            ":checkup",
+            f":{prefix}checkup",
             "ping -n 3 127.0.0.1 >nul",
             f'tasklist /FI "IMAGENAME eq {image}" /NH 2>nul | findstr /I /C:"{image}" >nul',
-            "if not errorlevel 1 goto launched",
+            f"if not errorlevel 1 goto {prefix}launched",
             "set /a k+=1",
-            "if %k% LSS 10 goto checkup",
+            f"if %k% LSS 10 goto {prefix}checkup",
             _say(log, "起動の手順: タスクで起動できなかったので、直接起動します"),
-            ":directstart",
+            f":{prefix}directstart",
             direct,
-            ":launched"]
+            f":{prefix}launched"]
 
 
 def _wait_lines(pid: int, log: Path) -> list[str]:
@@ -198,15 +298,118 @@ def _stop_mcp_lines() -> list[str]:
             "ping -n 2 127.0.0.1 >nul"]
 
 
-def update_script(pid: int, install: Path, staging: Path, backup: Path, task: str | None, argv: list[str],
-                  cwd: Path, log: Path) -> str:
-    """入れ替えの .cmd の中身。1行目と2行目は英数字だけ（chcp 65001 のあとから UTF-8 の名前が読める）。"""
+def health_command(port: int, build: int, seconds: int) -> str:
+    """s59: 起動の確かめの PowerShell の行。seconds のあいだ 3 秒おきに GET http://127.0.0.1:<port>/ を聞き、
+    {"app": "LifeLogPC", "build": <build>} が返れば 0、返らなければ HEALTH_FAIL（7）で終わる。
+    PowerShell が無い・動かないときは、そのほかの番号になる（.cmd は「確かめられなかった」として新しい版のままにする）。"""
+    script = ("$ProgressPreference='SilentlyContinue';"
+              "try{[System.Net.WebRequest]::DefaultWebProxy=$null}catch{};"
+              f"$end=(Get-Date).AddSeconds({int(seconds)});"
+              "while((Get-Date) -lt $end){"
+              f"try{{$j=Invoke-RestMethod -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:{int(port)}/';"
+              f"if($j.app -eq 'LifeLogPC' -and [int]$j.build -eq {int(build)}){{exit 0}}}}catch{{}};"
+              "Start-Sleep -Seconds 3};"
+              f"exit {HEALTH_FAIL}")
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded} >nul 2>&1"
+
+
+def _health_lines(health: dict, install: Path, backup: Path, task: str | None, argv: list[str], cwd: Path,
+                  log: Path) -> list[str]:
+    """s59: 入れ替えたあとの行（起動 → 確かめ → 答えなければ前の版に戻して起動し直す）。
+    どの時点でも、まるごとの版がどこかのフォルダに 1 つは残るよう、フォルダは名前を変える（move）だけで動かし、
+    消すのは「戻した前の版をもとの名前に置けた」あとだけ。"""
     q = _cmd_quote
+    build = int(health["build"])
+    seconds = int(health["seconds"])
+    state = Path(health["state"])
+    failed = Path(health["failed"])
+    image = str(health.get("image") or EXE_NAME)
+    outcome = state / f"outcome-{build}.txt"
+    hold = state / f"hold-{build}.txt"
+    return [
+        _say(log, "更新の手順: 入れ替えました"),
+        *start_lines(task, argv, cwd, log),
+        _say(log, f"更新の手順: 起動しました。新しい版 {build} が答えるかを最大 {seconds} 秒見ます"),
+        health_command(int(health["port"]), build, seconds),
+        "set hc=%errorlevel%",
+        'if "%hc%"=="0" goto healthok',
+        f'if "%hc%"=="{HEALTH_FAIL}" goto unhealthy',
+        _say(log, "更新の手順: 答えるかを確かめられませんでした（PowerShell が動かないかもしれません）。新しい版のままにします"),
+        f">{q(outcome)} echo unknown",
+        "goto finish",
+        ":healthok",
+        _say(log, f"更新の手順: 新しい版 {build} が答えました"),
+        f">{q(outcome)} echo ok",
+        "goto finish",
+        ":unhealthy",
+        _say(log, f"更新の手順: 新しい版 {build} が {seconds} 秒たっても答えないので、前の版に戻します"),
+        f">{q(hold)} echo %date% %time%",
+        f"if not exist {q(backup)} goto stuck",
+        "set /a r=0",
+        ":tryback",
+        f"taskkill /IM {q(image)} /F >nul 2>&1",
+        *(_stop_mcp_lines() if health.get("stop_mcp", True) else []),
+        f"if exist {q(failed)} rmdir /s /q {q(failed)}",
+        f"move {q(install)} {q(failed)} >nul 2>&1",
+        "if not errorlevel 1 goto backout",
+        "set /a r+=1",
+        "if %r% GEQ 30 goto stuck",
+        "ping -n 3 127.0.0.1 >nul",
+        "goto tryback",
+        ":backout",
+        "set /a b=0",
+        ":putback",
+        f"move {q(backup)} {q(install)} >nul 2>&1",
+        "if not errorlevel 1 goto restored",
+        "set /a b+=1",
+        "if %b% GEQ 10 goto putnew",
+        "ping -n 3 127.0.0.1 >nul",
+        "goto putback",
+        ":putnew",
+        _say(log, "更新の手順: 前の版をもとの名前に置けませんでした。新しい版をもとに戻して起動します"),
+        f"move {q(failed)} {q(install)} >nul 2>&1",
+        f">{q(outcome)} echo stuck",
+        "goto relaunch",
+        ":restored",
+        _say(log, f"更新の手順: 前の版に戻しました（{build} は、もっと新しい版が出るまで取りません）"),
+        f">{q(outcome)} echo rolledback",
+        "goto relaunch",
+        ":stuck",
+        _say(log, "更新の手順: 前の版に戻せないので、新しい版のまま起動します"),
+        f">{q(outcome)} echo stuck",
+    ]
+
+
+def update_script(pid: int, install: Path, staging: Path, backup: Path, task: str | None, argv: list[str],
+                  cwd: Path, log: Path, health: dict | None = None, stop_mcp: bool = True) -> str:
+    """入れ替えの .cmd の中身。1行目と2行目は英数字だけ（chcp 65001 のあとから UTF-8 の名前が読める）。
+    s59: health（{"port", "build", "seconds", "state", "failed", "image"}）があれば、入れ替えて起動したあと答えるかを確かめ、
+    答えなければ前の版に戻す（_health_lines）。無ければ前と同じ中身。
+    stop_mcp=False（と health の "stop_mcp": False）は確かめ用（この PC で動いている LifeLogPC.exe --mcp を止めない）。"""
+    q = _cmd_quote
+    if health is not None:
+        failed = Path(health["failed"])
+        tail = [*_health_lines(health, install, backup, task, argv, cwd, log),
+                ":relaunch",
+                *start_lines(task, argv, cwd, log, prefix="bk"),
+                _say(log, "更新の手順: 起動しました"),
+                ":finish",
+                # 動かなかった版は、もとの名前に何かが置けているときだけ消す（置けていなければ、それが残る唯一の版）
+                f"if exist {q(install)} if exist {q(failed)} rmdir /s /q {q(failed)}",
+                '(goto) 2>nul & del "%~f0"']
+    else:
+        tail = [":swapped",
+                _say(log, "更新の手順: 入れ替えました"),
+                ":relaunch",
+                *start_lines(task, argv, cwd, log),
+                _say(log, "更新の手順: 起動しました"),
+                '(goto) 2>nul & del "%~f0"']
     lines = ["@echo off", "chcp 65001 >nul", *_wait_lines(pid, log),
              _say(log, "更新の手順: 前の版を終えました。入れ替えます"),
              # この PC の Claude が使う道具（LifeLogPC.exe --mcp）も同じフォルダを使うので、先に止める
              # （止めないと入れ替えられず、今の版のままになる。2026-11-07）
-             *_stop_mcp_lines(),
+             *(_stop_mcp_lines() if stop_mcp else []),
              f"if exist {q(backup)} rmdir /s /q {q(backup)}",
              f"if exist {q(backup)} goto keepold",
              "set /a m=0",
@@ -226,12 +429,8 @@ def update_script(pid: int, install: Path, staging: Path, backup: Path, task: st
              ":keepold",
              _say(log, "更新の手順: 入れ替えられませんでした（フォルダを使っているソフトがあるかもしれません）。今の版のまま起動します"),
              "goto relaunch",
-             ":swapped",
-             _say(log, "更新の手順: 入れ替えました"),
-             ":relaunch",
-             *start_lines(task, argv, cwd, log),
-             _say(log, "更新の手順: 起動しました"),
-             '(goto) 2>nul & del "%~f0"']
+             *([":swapped"] if health is not None else []),
+             *tail]
     return "\r\n".join(lines) + "\r\n"
 
 
@@ -289,7 +488,9 @@ class Updater:
     def __init__(self, home: Path, build: int, frozen: bool, install: Path, auto: bool,
                  busy: Callable[[], bool], pause: Callable[[], None], resume: Callable[[], None],
                  log: Callable[[str], None], task: str | None = TASK, api: str = API,
-                 exit: Callable[[], None] | None = None) -> None:
+                 exit: Callable[[], None] | None = None, config: Callable[[], dict] | None = None,
+                 port: int = DEFAULT_PORT, record: Callable[[dict], object] | None = None,
+                 now: Callable[[], float] | None = None, sleep: Callable[[float], None] | None = None) -> None:
         self.home = Path(home)
         self.folder = self.home / "update"
         self.build = build
@@ -309,6 +510,14 @@ class Updater:
         self.checked: float | None = None
         self.latest: dict | None = None
         self.error: str | None = None
+        # s59: config.json を読む関数（毎回読むので、書き換えれば起動し直さなくても効く）・起動の確かめで聞く番号・
+        # 結果を quality-daily.json に足す関数・時計（試すときに作り物にする）
+        self.config = config or (lambda: {})
+        self.port = int(port or DEFAULT_PORT)
+        self.record = record or (lambda values: None)
+        self.now = now or time.time
+        self.sleep = sleep or time.sleep
+        self.warned: set[str] = set()
         self.import_urllib()
 
     @staticmethod
@@ -316,8 +525,85 @@ class Updater:
         import urllib.request  # noqa: F401 — exe に入るように
 
     def status(self) -> dict:
+        settings = self.settings()
         return {"build": self.build, "auto": self.auto, "frozen": self.frozen, "state": self.state,
-                "checked": self.checked, "latest": (self.latest or {}).get("tag"), "error": self.error}
+                "checked": self.checked, "latest": (self.latest or {}).get("tag"), "error": self.error,
+                "window": window_text(settings["window"]), "held": sorted(held_builds(self.folder))}
+
+    # MARK: s59 夜の窓・結果・保留
+
+    def settings(self) -> dict:
+        try:
+            config = self.config()
+        except Exception:  # noqa: BLE001 — 読めなければ既定で
+            config = {}
+        settings = read_settings(config)
+        for key in settings["bad"]:
+            if key not in self.warned:
+                self.warned.add(key)
+                self.log(f"更新: config.json の {key} の形が違うので、既定を使います")
+        return settings
+
+    def waited_days(self) -> float:
+        """今の番号のまま、新しい版を入れ替えずに待っている日数（新しい版が続けて出ても数え直さない。
+        入れ替わって今の番号が変われば数え直す）。<home>/update/waiting.json に、初めて待った時刻を置く。"""
+        path = self.folder / "waiting.json"
+        now = self.now()
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("build") == self.build and isinstance(data.get("since"), (int, float)):
+                return max(0.0, (now - float(data["since"])) / 86400.0)
+        except (OSError, ValueError):
+            pass
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"build": self.build, "since": now}), encoding="utf-8")
+        except OSError:
+            pass
+        return 0.0
+
+    def may_swap(self, release: dict, settings: dict) -> tuple[bool, str]:
+        """自動で入れ替えてよいか（夜の窓の中か、同じ版を max_days 日より長く待ったか）と、その理由"""
+        window = settings["window"]
+        if window is None:
+            return True, "窓なし"
+        if in_window(self.now(), window):
+            return True, f"夜の窓（{window_text(window)}）の中"
+        days = settings["max_days"]
+        if days > 0 and self.waited_days() >= days:
+            return True, f"{days:g} 日待っても夜に入れ替えられなかった"
+        return False, f"夜の窓（{window_text(window)}）の外"
+
+    def report_outcomes(self) -> list[tuple[int, str]]:
+        """入れ替えの .cmd が残した結果（outcome-<番号>.txt）を log.txt と quality-daily.json に書いて消す。
+        今の番号以下の保留（hold-<番号>.txt）も消す（もう使わない）。書いた (番号, 結果) を返す。"""
+        done: list[tuple[int, str]] = []
+        try:
+            files = sorted(self.folder.iterdir()) if self.folder.is_dir() else []
+        except OSError:
+            return done
+        for path in files:
+            match = OUTCOME.fullmatch(path.name)
+            if not match:
+                continue
+            try:
+                words = path.read_text(encoding="utf-8", errors="replace").split()
+            except OSError:
+                continue
+            word = words[0].lower() if words else "unknown"
+            key, label = OUTCOMES.get(word, OUTCOMES["unknown"])
+            build = int(match.group(1))
+            self.log(f"更新: {build} の入れ替えの結果: {label}")
+            try:
+                self.record({key: 1})
+            except Exception as error:  # noqa: BLE001 — 品質の記録に書けなくても続ける
+                self.log(f"更新: 結果を品質の記録に書けませんでした: {type(error).__name__}")
+            path.unlink(missing_ok=True)
+            done.append((build, word if word in OUTCOMES else "unknown"))
+        for build in held_builds(self.folder):
+            if build <= self.build:
+                (self.folder / f"hold-{build}.txt").unlink(missing_ok=True)
+        return done
 
     def open(self, url: str, timeout: float = 30.0):
         import urllib.request
@@ -359,14 +645,15 @@ class Updater:
         """見守りの画面のボタン。裏で確かめる。すでに確かめている最中なら False。"""
         if self.running.locked():
             return False
-        threading.Thread(target=self.run, name="updater-now", daemon=True).start()
+        # s59: ボタンからは夜の窓を見ずに、すぐ入れ替える（急ぎの直し用）
+        threading.Thread(target=self.run, kwargs={"manual": True}, name="updater-now", daemon=True).start()
         return True
 
-    def run(self) -> None:
+    def run(self, manual: bool = False) -> None:
         if not self.running.acquire(blocking=False):
             return
         try:
-            self.check_and_apply()
+            self.check_and_apply(manual)
         except Exception as error:  # noqa: BLE001 — 更新できなくても、いつもどおり動く
             self.error = str(error) or repr(error)
             self.state = "確かめられませんでした"
@@ -374,17 +661,23 @@ class Updater:
         finally:
             self.running.release()
 
-    def check_and_apply(self) -> None:
+    def check_and_apply(self, manual: bool = False) -> None:
         self.state = "確かめています"
+        try:  # s59: 前の入れ替えの結果（.cmd が置いたもの）を記録に書く
+            self.report_outcomes()
+        except Exception as error:  # noqa: BLE001
+            self.log(f"更新: 前の入れ替えの結果を読めませんでした: {type(error).__name__}")
         self.log(f"更新: 新しい版があるか確かめます（今の番号 {self.build}）")
         releases = self.fetch_releases()
         self.checked = time.time()
         self.error = None
-        release = pick_release(releases, self.build)
+        held = {b for b in held_builds(self.folder) if b > self.build}
+        release = pick_release(releases, self.build, skip=held)
         self.latest = release
         if release is None:
-            self.state = "今の版がいちばん新しい版です"
-            self.log("更新: 今の版がいちばん新しい版です")
+            note = f"（{'・'.join(map(str, sorted(held)))} は前に動かなかったので飛ばしています）" if held else ""
+            self.state = "今の版がいちばん新しい版です" + note
+            self.log("更新: 今の版がいちばん新しい版です" + note)
             return
         self.log(f"更新: 新しい版 {release['tag']} があります")
         if not self.frozen:
@@ -392,7 +685,7 @@ class Updater:
             self.log("更新: Python のまま動いているので、入れ替えません")
             return
         staging = self.prepare(release, self.install)
-        self.apply(staging, release)
+        self.apply(staging, release, manual)
 
     def download(self, release: dict) -> Path:
         """zip と sha256 を <home>/update/ に取ってきて、ハッシュを確かめる。合わなければ消して RuntimeError。"""
@@ -457,12 +750,29 @@ class Updater:
         self.log(f"更新: 展開しました（{staging}）")
         return staging
 
-    def apply(self, staging: Path, release: dict) -> None:
-        """文字にしている最中のものが無くなるのを待ってから、.cmd に入れ替えを任せて終わる。"""
+    def apply(self, staging: Path, release: dict, manual: bool = False) -> bool:
+        """文字にしている最中のものが無くなるのを待ってから、.cmd に入れ替えを任せて終わる。
+        s59: 自動のとき（manual でないとき）は夜の窓の中だけ。窓の外なら展開したまま待つ（False を返す）。
+        手が空くのを待つあいだに窓が過ぎたら、次の夜にする。"""
+        settings = self.settings()
+        if not manual:
+            allowed, why = self.may_swap(release, settings)
+            if not allowed:
+                self.state = (f"新しい版 {release['tag']} を用意しました（入れ替えは日本時間の "
+                              f"{window_text(settings['window'])} に行います）")
+                self.log(f"更新: {release['tag']} は用意できました。{why}なので、入れ替えは日本時間の "
+                         f"{window_text(settings['window'])} に行います")
+                return False
+            self.log(f"更新: {why}なので、手が空いたら {release['tag']} に入れ替えます")
         self.state = f"新しい版 {release['tag']} に入れ替える時を待っています"
         while True:
             while self.busy():
-                time.sleep(IDLE_RETRY)
+                if not manual and not self.may_swap(release, settings)[0]:
+                    self.state = (f"新しい版 {release['tag']} を用意しました（手が空かないうちに時間が過ぎたので、"
+                                  f"次の {window_text(settings['window'])} に入れ替えます）")
+                    self.log(f"更新: 手が空かないうちに入れ替えの時間が過ぎたので、{release['tag']} は次の夜にします")
+                    return False
+                self.sleep(IDLE_RETRY)
             self.pause()
             if not self.busy():
                 break
@@ -470,9 +780,15 @@ class Updater:
         task = self.task if self.frozen and task_exists(self.task) else None
         log_file = self.home / "log.txt"
         script = self.install.parent / "LifeLogPC-update.cmd"
+        health = None
+        if settings["health"]:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            health = {"port": self.port, "build": int(release["build"]), "seconds": settings["health_seconds"],
+                      "state": self.folder, "failed": failed_dir(self.install), "image": EXE_NAME}
         try:
             text = update_script(os.getpid(), self.install, staging, backup_dir(self.install), task,
-                                 self_command(), self.cwd if self.cwd.exists() else self.install, log_file)
+                                 self_command(), self.cwd if self.cwd.exists() else self.install, log_file,
+                                 health=health)
             script.write_text(text, encoding="utf-8")
             launch(script, self.install.parent)
         except Exception:
@@ -480,9 +796,11 @@ class Updater:
             raise
         self.state = f"{release['tag']} に入れ替えるため、終わります"
         self.log(f"更新: {release['tag']} に入れ替えるため、いったん終わります（手順: {script}、"
-                 + (f"タスク {task} で起動し直します）" if task else "同じ引数で起動し直します）"))
-        time.sleep(0.5)
+                 + (f"タスク {task} で起動し直します）" if task else "同じ引数で起動し直します）")
+                 + (f"。起動したあと {health['seconds']} 秒まで答えるかを見て、答えなければ前の版に戻します" if health else ""))
+        self.sleep(0.5)
         self.exit()
+        return True
 
 
 def restart(home: Path, task: str | None, log: Callable[[str], None], exit: Callable[[], None] | None = None,

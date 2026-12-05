@@ -146,6 +146,10 @@ def run_all() -> int:
     import v57checks_placenote
 
     failed += v57checks_placenote.run_all()
+    # s59（2026-12-05。自分で入れ替えるのは夜の窓だけ・答えなければ前の版に戻す）の確かめも続けて
+    import v59checks_updater
+
+    failed += v59checks_updater.run_all()
     return failed
 
 

@@ -47,6 +47,8 @@ iPhone のアプリは、声のある区間（端末内の文字起こしで決�
   （時刻は 1970 年からの秒。音声は文字にし終えたらすぐ消し、答えは 7 日で消す。起動し直しても続きから文字にする）
 - GET /dash  iPhone のブラウザで見る見守りの画面（合言葉で守る。再起動・更新を確かめるボタン）
 - 自分で新しい版に入れ替える（GitHub の pc-v6-番号 のリリース。config.json の "auto_update": false か --no-auto-update でやめる）
+  s59（2026-12-05）: 自動の入れ替えは日本時間の 03:00〜05:00 だけ（"update_window"）。入れ替えて起動したあと答えなければ
+  前の版に自動で戻し、その番号は飛ばす（"update_health_seconds"・"update_health"。中身は updater.py の先頭）
 - POST /index・POST /search・POST /forget・GET /index/status  意味で探す（この PC の Ollama の bge-m3。features に "semantic"）
 
     LifeLogPC.exe                 普通に起動する（受け付けを始める）
@@ -2391,6 +2393,7 @@ class App:
     auto_update = True
     use_semantic = True
     task = _TASK
+    port = PORT  # s59: 自分で入れ替えたあと、新しい版が答えるかをこの番号で確かめる（serve が決める）
 
 
 def busy() -> bool:
@@ -2806,7 +2809,10 @@ def start_v6(threads: int) -> None:
         # 試すときだけ、環境変数 LIFELOG_UPDATE_API で問い合わせ先を作り物にできる（ふだんは GitHub）
         App.updater = updater.Updater(HOME, BUILD, bool(getattr(sys, "frozen", False)), INSTALL_DIR, App.auto_update,
                                       busy, pause_work, resume_work, log, task=App.task,
-                                      api=os.environ.get("LIFELOG_UPDATE_API") or updater.API)
+                                      api=os.environ.get("LIFELOG_UPDATE_API") or updater.API,
+                                      # s59: 夜の窓・起動の確かめの設定は config.json（毎回読む）。結果は quality-daily.json へ
+                                      config=load_config, port=App.port,
+                                      record=lambda values: quality.add_today(values, HOME))
         App.updater.start()
     except Exception as error:  # noqa: BLE001
         App.updater = None
@@ -3682,6 +3688,7 @@ def serve(engine_factory, port: int, threads: int = 4, watch_port: int = watchro
     # 版 7（records）: 記録の置き場所（後で受け取る文字起こしが音声を移す先なので、先に始める）
     start_records()
     # 版 6: 後で受け取る文字起こし・意味で探す・自分で入れ替える
+    App.port = port  # s59: 入れ替えたあとの起動の確かめで聞く番号
     start_v6(threads)
     # 版 7（ops）: 実機の様子・見えない通知・TestFlight の報告・学び直しと GPU の時間割。失敗しても受け付けは始める
     try:
