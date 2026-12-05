@@ -101,6 +101,12 @@ final class AudioArchive {
     /// この端末が上げた音声の一覧（ほかの端末が聞き直しに使う）
     func syncCopy() -> [String: String] { uploaded }
 
+    /// s61: ほかの端末（家の iPad）が上げた音声か（この端末が上げた音声と同じ名前なら false）
+    func isPeerAudio(_ name: String) -> Bool { remote[name] != nil && uploaded[name] == nil }
+
+    /// s61: この端末の音声か（上げたもの・まだ手元にあるもの）
+    func isOwnAudio(_ name: String) -> Bool { uploaded[name] != nil || Storage.keptAudio(named: name) != nil }
+
     /// ほかの端末が上げた音声の一覧を受け取る。
     func mergeRemote(_ list: [String: String]) {
         let next = remote.merging(list) { _, new in new }

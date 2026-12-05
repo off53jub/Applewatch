@@ -408,6 +408,7 @@ final class HolidayNudges {
     func leftHome(at date: Date) async {
         UserDefaults.standard.set(true, forKey: HolidaySettings.awayKey)
         sendWatchContext()
+        S61AwayBook.regionChanged(at: date)  // 家の iPad へ外出の印をすぐ書く（2026-12-05。s61）
         guard let pipeline, isHoliday(date), HolidayNoticeRules.isCheckupHour(date) else { return }
         let checkup = HolidaySettings.isOn(HolidaySettings.checkupKey)
         let nudge = HolidaySettings.isOn(HolidaySettings.recordNudgeKey)
@@ -434,6 +435,7 @@ final class HolidayNudges {
     func arrivedHome() {
         UserDefaults.standard.set(false, forKey: HolidaySettings.awayKey)
         sendWatchContext()
+        S61AwayBook.regionChanged()  // 家の iPad へ「家にいる」をすぐ書く（2026-12-05。s61）
     }
 
     // MARK: 滞在（PlaceAssist から。休21・休34）

@@ -16,7 +16,8 @@ struct S53Mark: Equatable {
 enum S53MediaRules {
     static let feature = "mediamarks"
     /// 夜の見分けと同じ種類と「放送」
-    static let kinds: Set<String> = ["テレビ", "動画", "ラジオ・音楽", "放送"]
+    /// s61（2026-12-05）: 家の PC が夜に見つけた、外出中に家の iPad が拾った行（pc/s61away.py。S61Away.swift）
+    static let kinds: Set<String> = ["テレビ", "動画", "ラジオ・音楽", "放送", S61AwayRules.kind]
     static let itemLimit = 20000
     /// 覚えておく見た印の数
     static let rememberLimit = 30000
@@ -103,15 +104,21 @@ enum S53MediaBook {
         running = true
         defer { running = false }
         guard let data = try? await pc.appFeed("media-marks", feature: S53MediaRules.feature),
-              let marks = S53MediaRules.decode(data) else { return }
+              var marks = S53MediaRules.decode(data) else { return }
+        // s61: 「iPad が拾った行に印」を切っていれば、その種類は見ない（見たことにもしない＝入れ直せば当たる）
+        if !S61AwayBook.tagOn { marks.removeAll { $0.kind == S61AwayRules.kind } }
         UserDefaults.standard.set(Date.now, forKey: fetchedKey)
         let old = UserDefaults.standard.stringArray(forKey: seenKey) ?? []
         let todo = S53MediaRules.pending(marks, seen: Set(old))
         var count = 0
         for (kind, times) in todo.sorted(by: { $0.key < $1.key }) {
-            count += await pipeline.markMedia(kind) { line in
-                S53MediaRules.markable(line) && S53MediaRules.hits(times, line.time)
+            // s61: 外出中の iPad の行は、自分・名前のある人の行にも付ける（本人はそこにいなかった。時計の行は付けない）
+            let away = kind == S61AwayRules.kind
+            let added = await pipeline.markMedia(kind) { line in
+                (away ? S61AwayRules.markableFromPC(line) : S53MediaRules.markable(line)) && S53MediaRules.hits(times, line.time)
             }
+            count += added
+            if away && added > 0 { Tally.add("s61.tag.fromPC", added) }
         }
         UserDefaults.standard.set(S53MediaRules.remember(old, adding: marks.map(\.id)), forKey: seenKey)
         if count > 0 { Tally.add("s53.media.applied", count) }

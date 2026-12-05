@@ -19,6 +19,8 @@ summary.md の「## s29 の数」の節は ops.write_summary が summary_lines(.
   呼びかけ・声の見本・別の日の窓・前の晩の候補のどれかが合ったときだけ。"speaker_work_names": false で職場の分だけ止まる
 - s53（2026-12-04）夜の Opus の点検（s53opus.py。オン・夜の 1 段・定額の枠だけ。"s53_opus": false で止まる）:
   テレビ・動画の声の印を GET /media-marks に・Opus が落とした約束を GET /promises-now から外す
+- s61（2026-12-05）外出中に家の iPad が拾った行（s61away.py。オン・夜の 1 段・0 円。"s61_ipad_away": false で止まる）:
+  母艦の滞在で外出のあいだを出し、iPad の音声の行に「家の iPad（外出中）」の印を GET /media-marks に足す
 """
 
 from __future__ import annotations
@@ -242,7 +244,16 @@ def night(home: Path, base: Path | None, store, config: dict, today: datetime.da
         return {d[5:]: {"marks": v.get("marks", 0), "dropped": v.get("dropped", 0)} for d, v in got.items()} or "見る日なし"
 
     step("opus_check", opus_check, (config or {}).get("s53_opus") is not False)
-    pairs = s29pgate.answered_pairs(home, base)
+
+    def ipad_away():  # s61（2026-12-05）外出中に家の iPad が拾った行の印（0 円・数だけ。GET /media-marks に足す）
+        import s61away
+
+        got = s61away.nightly(home, base, today, config, quality.update_day)
+        _log(s61away.summary(got))
+        return {"status": got.get("status"), "days": len(got.get("days") or {}), "spans": got.get("spans", 0)}
+
+    step("ipad_away", ipad_away, (config or {}).get("s61_ipad_away") is not False)
+    pairs =s29pgate.answered_pairs(home, base)
     scored: dict = {}
 
     def snorm():

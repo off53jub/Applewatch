@@ -206,12 +206,28 @@ def merged_feed(home: Path | None, config: dict | None, today: datetime.date | N
     import s53opus
 
     base = s53opus.feed(home, config, today)
-    if home is None or not on(config):
+    if home is None:
+        return base
+    # s61（2026-12-05）: 外出中に家の iPad が拾った行の印（s61away.py。種類「家の iPad（外出中）」・source "ipad_away"）
+    away = _ipad_away(home, config, today)
+    if not on(config) and not away:
         return base
     got = [dict(x, source="opus") for x in base.get("items") or []] if base.get("available") else []
     have = {x.get("id") for x in got}
+    extra = []
+    if on(config):
+        try:
+            extra = [x for x in items(home, today) if x["id"] not in have]
+        except Exception:  # noqa: BLE001 — 決まりの印が読めなくても、Opus の印は出す
+            extra = []
+    have |={x["id"] for x in extra}
+    return {"available": True, "items": got + extra + [x for x in away if x["id"] not in have]}
+
+
+def _ipad_away(home: Path, config: dict | None, today: datetime.date | None) -> list[dict]:
     try:
-        extra = [x for x in items(home, today) if x["id"] not in have]
-    except Exception:  # noqa: BLE001 — 決まりの印が読めなくても、Opus の印は出す
-        extra = []
-    return {"available": True, "items": got + extra}
+        import s61away
+
+        return s61away.items(home, today) if s61away.on(config) else []
+    except Exception:  # noqa: BLE001 — 読めなくても、ほかの印は出す
+        return []

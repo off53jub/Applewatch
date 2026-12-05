@@ -68,13 +68,18 @@ final class Pipeline {
     /// 音がしないあいだは録音ファイルに書かない（iPhone と時計）
     /// 録音を休む場所（家など）にいて、書くのを休んでいる
     private(set) var recordingHeld = SilenceGate.held
+    /// 家の iPad が、本人の外出中なので書くのを休んでいる（2026-12-05。s61。S61Away.swift。iPad のときだけ）
+    private(set) var awayHeld = false
 
     /// 休む場所にいるかを確かめて、iPhone と時計に伝える
     func updateHold() {
+        // 家の iPad は、iPhone の外出の印が「出ている」で 10 分（仮）続いたら休む（iPad のときだけ。2026-12-05。s61）
+        let away = S22Device.isPad && S61AwayBook.holding()
+        if away != awayHeld { awayHeld = away }
         // 映画館・ライブ会場で休んでいるあいだも（設定がオンのときだけ。2026-11-21。s19 の 休34。Holiday.swift）
         let held = places.atPausePlace() || HolidayBook.shared.venueHolding()
             // 寝ているあいだ（次10）・一緒にいる人のために休む（体37）。どちらも設定で入れるまで動かない（2026-11-21。s20。S20Book.swift）
-            || S20Hold.holding()
+            || S20Hold.holding() || away
         guard held != recordingHeld || SilenceGate.held != held else { return }
         recordingHeld = held
         SilenceGate.held = held
@@ -550,7 +555,11 @@ final class Pipeline {
             people = await speakers.people()
             hasSelfVoice = await speakers.hasSelfVoice
         }
-        sync.recordsChanged = { [weak self] in self?.recordsVersion += 1 }
+        sync.recordsChanged = { [weak self] in
+            self?.recordsVersion += 1
+            // 家の iPad から届いた行のうち、外出中の分に印を付ける（iPhone のときだけ。2026-12-05。s61。S61Away.swift）
+            S61AwayBook.recordsArrived()
+        }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         // 「頼まれごとを見つけました」は、アプリを開いているときにも出す（2026-11-10。TaskBook.swift の NoticePresenter）
         UNUserNotificationCenter.current().delegate = NoticePresenter.shared
@@ -1242,8 +1251,9 @@ final class Pipeline {
     static let mediaKinds = ["テレビ", "動画", "ラジオ・音楽"]
 
     /// match に当たる行を放送の行（kind）にする。直した行の数を返す。
-    func markMedia(_ kind: String, dropping name: String? = nil, where match: (ConversationLog.Line) -> Bool) async -> Int {
-        let result = await conversations.markMedia(kind, dropping: name, where: match)
+    func markMedia(_ kind: String, dropping name: String? = nil, only: [String]? = nil,
+                   where match: (ConversationLog.Line) -> Bool) async -> Int {
+        let result = await conversations.markMedia(kind, dropping: name, only: only, where: match)
         if result.count > 0 {
             placeIndexBuilt = .distantPast
             recordsVersion += 1

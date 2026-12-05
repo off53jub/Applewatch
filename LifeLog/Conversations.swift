@@ -1287,11 +1287,13 @@ final class ConversationLog {
     /// 記録はいつも直す。ドキュメントを直せなかった日は、直しを覚えて次の機会にやり直す（docError に最初のエラー）。
     /// dropping を渡すと、会話の見出しの「〇〇と」からその名前を外す（名前を付けた人を放送の声にしたとき。2026-11-09）。
     @discardableResult
-    func markMedia(_ kind: String, dropping name: String? = nil,
+    func markMedia(_ kind: String, dropping name: String? = nil, only: [String]? = nil,
                    where match: (Line) -> Bool) async -> (count: Int, docError: Error?) {
         var changed = 0
         var docError: Error?
-        for day in days() {
+        // only を渡すとその日だけ（s61 の外出中の iPad の行。毎回すべての日を読まないように）
+        let known = Set(days())
+        for day in only.map({ $0.filter { known.contains($0) } }) ?? days() {
             var log = load(day)
             var fixes: [(find: String, replace: String)] = []
             for c in log.conversations.indices {

@@ -138,6 +138,8 @@ struct LifeLogApp: App {
         S33ABook.install(pipeline, live: !Self.testing && !Self.demo)
         // s34 の S34A（2026-11-27。S34ABook.swift）: GET /s34 を読む・写真から仕事のまとめを拾う（設定でオンのときだけ）
         S34ABook.install(pipeline, live: !Self.testing && !Self.demo)
+        // s61（2026-12-05。S61Away.swift）: 家の iPad は外出中は録音を止める（iPhone は外出の印を書き、iPad の外出中の行に印）
+        S61AwayBook.install(pipeline, live: !Self.testing && !Self.demo)
         if !Self.testing && !Self.demo {
             Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
                 Task { @MainActor in pipeline.updateHold() }

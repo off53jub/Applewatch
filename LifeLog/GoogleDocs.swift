@@ -442,6 +442,19 @@ final class GoogleDocs {
         return result
     }
 
+    /// 同期フォルダの、その名前のファイルの id（無ければ nil。s61 の外出の印）
+    func syncFileID(named name: String) async throws -> String? {
+        let folder = try await syncFolder()
+        let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        var comps = URLComponents(string: "https://www.googleapis.com/drive/v3/files")!
+        comps.queryItems = [URLQueryItem(name: "q", value: "'\(folder)' in parents and name = '\(escaped)' and trashed = false"),
+                            URLQueryItem(name: "fields", value: "files(id,modifiedTime)"),
+                            URLQueryItem(name: "orderBy", value: "modifiedTime desc"),
+                            URLQueryItem(name: "pageSize", value: "5")]
+        let page = try await request("GET", comps.url!.absoluteString)
+        return (page["files"] as? [[String: Any]])?.first?["id"] as? String
+    }
+
     func downloadSync(id: String) async throws -> Data {
         let req = try await authorized("GET", "https://www.googleapis.com/drive/v3/files/\(id)?alt=media")
         return try await send(req).0

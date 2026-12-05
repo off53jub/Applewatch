@@ -312,6 +312,12 @@ final class PlaceLog: NSObject, CLLocationManagerDelegate {
         onChange?()
     }
 
+    /// いちばん新しい位置（位置を使っていない・まだ無ければ nil。s61 の外出の印。S61Away.swift）
+    func latestSample() -> (time: Date, latitude: Double, longitude: Double, accuracy: Double)? {
+        guard isOn, let last = samples.last else { return nil }
+        return (last.time, last.latitude, last.longitude, last.accuracy)
+    }
+
     /// いま、録音を休む場所にいるか。位置が分からない・位置情報が使えないときは false（書き落とさないように）。
     func atPausePlace() -> Bool {
         guard isOn, authorization == .authorizedAlways || authorization == .authorizedWhenInUse,
