@@ -322,7 +322,7 @@ def pending(home: Path, today: datetime.date, days: int) -> dict:
 
 
 def run(home: Path, store, mother: Path | None, config: dict, log: Callable[[str], None], days: list[str],
-        mother_copy: bool = True) -> dict:
+        mother_copy: bool = True, today: datetime.date | None = None) -> dict:
     made = []
     for day in days:
         try:
@@ -333,7 +333,7 @@ def run(home: Path, store, mother: Path | None, config: dict, log: Callable[[str
         if built is not None:
             made.append(built)
     cfg = settings(config)
-    queue = pending(home, datetime.date.today(), int(cfg["pending_days"]))
+    queue = pending(home, today or datetime.date.today(), int(cfg["pending_days"]))   # today は確かめ用（日が進んでも同じ結果に）
     copied = 0
     if mother_copy and mother is not None and mother.is_dir():
         dest = mother / MOTHER_DIR
