@@ -13,6 +13,8 @@ summary.md の「## s29 の数」の節は ops.write_summary が summary_lines(.
   声6 重なり（s26pnight.separate・"s26p_separate": false のまま）・声17 モデルの比べ（python pc/s29pvoice.py models）
 - s52（2026-12-04）休みの日の「その日の同行者？」（s52companion.py。オン・夜の 1 段。Opus は定額の枠だけ＝ここだけ言語モデルを使う。
   "s52_companion": false で止まる）: 同行者のまとまりを "s29_groups" の先頭に "guess" つきで混ぜる
+- s57 B8（2026-12-05）会話の相手の候補（s57partner.py。オン・夜の 1 段・0 円。会った記録・呼びかけ・予定などが 2 つ以上
+  合ったときだけ。"speaker_partner": false で止まる）: 同行者のまとまりの次に "guess"・"why" つきで混ぜる
 - s53（2026-12-04）夜の Opus の点検（s53opus.py。オン・夜の 1 段・定額の枠だけ。"s53_opus": false で止まる）:
   テレビ・動画の声の印を GET /media-marks に・Opus が落とした約束を GET /promises-now から外す
 """
@@ -221,6 +223,15 @@ def night(home: Path, base: Path | None, store, config: dict, today: datetime.da
 
     step("companion", companion, (config or {}).get("s52_companion") is not False)
 
+    def partner():  # s57 B8（2026-12-05）会話の相手の名前を、2 つ以上の出どころの一致で候補に（0 円・数だけ）
+        import s57partner
+
+        got = s57partner.nightly(home, base, today, config, quality.update_day)
+        _log(s57partner.summary(got))
+        return {"guesses": got.get("guesses", 0), "groups": got.get("groups", 0)} if got else "見る日なし"
+
+    step("partner", partner, (config or {}).get("speaker_partner") is not False)
+
     def opus_check():  # s53（2026-12-04）テレビの声の印と約束の絞り込み（Opus・定額の枠。数だけ）
         import s53opus
 
@@ -385,10 +396,10 @@ def http_get(handler, path: str, query: str = "") -> None:
     if path == "/s29/gates":
         handler.send_json(200, s29pgate.read_gates(S.home))
         return
-    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）
-        import s53opus
+    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）＋ s58 の音の決まり（s58sound.py）
+        import s58sound
 
-        handler.send_json(200, s53opus.feed(S.home, _config()))
+        handler.send_json(200, s58sound.merged_feed(S.home, _config()))
         return
     if path == "/s29/canonical":
         day = (parse_qs(query or "").get("day") or [None])[0]
