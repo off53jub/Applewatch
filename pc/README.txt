@@ -142,6 +142,10 @@ Haas-ja と ReazonSpeech にも「ホットワード」として効かせます�
   「前の版」のフォルダをもとの名前に戻すと、前の版に戻せます。
   取ってきたものは %LOCALAPPDATA%\LifeLogPC\update に置きます。Python のまま動かしているときは入れ替えません。
   自動の更新をやめるときは、config.json に "auto_update": false を足すか、LifeLogPC.exe --no-auto-update で起動します。
+  s59（2026-12-05）から: 自動の入れ替えは日本時間の 03:00〜05:00 だけです（config.json の "update_window"。false で窓なし。
+  「更新を確かめる」はすぐ）。入れ替えて起動したあと、新しい番号が答えるかを最大 900 秒（"update_health_seconds"・仮）見て、
+  答えなければ前の版に自動で戻し、その番号は update\hold-<番号>.txt に残して、もっと新しい番号が出るまで取りません。
+  結果は log.txt と quality-daily.json（update_ok・update_rollback ほか）に残ります（知らせは出しません）。
   ※ 版 5 から版 6 へは自動では替わりません。一度だけ、GitHub の Actions の成果物か、リリースの LifeLogPC.zip を手で展開して
     入れ替えてください。
 ・意味で探す: iPhone から送られた文字起こしの行を、この PC の Ollama の埋め込みのモデル bge-m3（約1.2GB、MIT License）で
