@@ -433,6 +433,10 @@ struct S22SettingEntry: Identifiable {
         // iPhone と iPad で同じ人を同じ人物N に（2026-12-05。s58。初めはオン。S58PeerVoices.swift）
         defaults(S58PeerVoices.onKey, "名前の無い人の声を iPhone と iPad で分け合う", "端末", true),
         defaults(S58PeerVoices.mergeKey, "iPad の人物N を、同じ声の iPhone の人物N に夜に寄せる", "端末", true),
+        // 家の iPad は外出中は録音を止める・外出中の iPad の行に印（2026-12-05。s61。初めはオン。S61Away.swift）
+        defaults(S61AwayRules.onKey, "外出中は家の iPad の録音を止める（iPhone は外出の印を書く）", "端末", true,
+                 after: { $0.updateHold() }),
+        defaults(S61AwayRules.tagKey, "外出中に家の iPad が拾った行に「家の iPad（外出中）」の印", "端末", true),
         // 今日は上の 3 枚だけ・入口は 5 つまで（2026-11-24。s24 の 形1・形5。初めはオン。切ると前の並び）
         defaults(S24Today.foldKey, "今日は上の 3 枚だけ（ほかは畳む）", "見た目", true),
         defaults(S24Entries.limitKey, "入口は 5 つまで（ほかは「ほか」に）", "見た目", true),
@@ -570,6 +574,8 @@ struct S22WatchSettingsSection: View {
     @AppStorage(S22Notices.trainKey) private var train = true
     @AppStorage(S22Notices.whoKey) private var who = false
     @AppStorage(S22Device.readerKey) private var reader = S22Rules.readerDefault(isPad: S22Device.isPad)
+    @AppStorage(S61AwayRules.onKey) private var awayPause = true
+    @AppStorage(S61AwayRules.tagKey) private var awayTag = true
     @State private var hourly = S22Book.hourlyOn
 
     var body: some View {
@@ -587,10 +593,14 @@ struct S22WatchSettingsSection: View {
             Toggle("電車の中で「いま 3 問だけ」", isOn: $train)
             Toggle("会話が終わってすぐ「誰と話した？」", isOn: $who)
             if S22Device.isPad { Toggle("iPad は読むだけ", isOn: $reader) }
+            Toggle("外出中は家の iPad の録音を止める", isOn: $awayPause)
+                .onChange(of: awayPause) { _, _ in pipeline.updateHold() }
+            LabeledContent("いま", value: S61AwayBook.detailText())
+            if !S22Device.isPad { Toggle("外出中に iPad が拾った行に印", isOn: $awayTag) }
         } header: {
             Text("実験と知らせ（s22）")
         } footer: {
-            HelpNote("「1 時間ごとに入れ替える」（初めはオフ）: オンにした日から 8 日、32kbps・48kbps と 45 秒・300 秒の 4 組を 1 時間ごとに入れ替えます（同じ日の中で比べられるので、日による違いが混ざりません）。電池も時計が記録し、家の PC が組ごとに数えます。会議モードのあいだは会議モードの録り方です。\n「こもった音」（初めはオフ）: 高い音が急に消えた区切りが 2 つ続いたら、時計が 1 回震えます（1 時間に 1 回まで・見立て・仮）。\n「電車の中で 3 問」（初めはオン）: 電車の中の会話のあと、1 日 1 回、確かめ待ちを ○× のボタンつきで知らせます。\n「誰と話した？」（初めはオフ）: 名前の無い声と話した会話が終わってすぐ、1 日 3 回まで聞きます（名前・中身は知らせに出しません）。\n「iPad は読むだけ」（iPad は初めオン）: iPad では録音を始めず、同期でも自分の分を書きません（iPhone の記録を読むだけ）。")
+            HelpNote("「1 時間ごとに入れ替える」（初めはオフ）: オンにした日から 8 日、32kbps・48kbps と 45 秒・300 秒の 4 組を 1 時間ごとに入れ替えます（同じ日の中で比べられるので、日による違いが混ざりません）。電池も時計が記録し、家の PC が組ごとに数えます。会議モードのあいだは会議モードの録り方です。\n「こもった音」（初めはオフ）: 高い音が急に消えた区切りが 2 つ続いたら、時計が 1 回震えます（1 時間に 1 回まで・見立て・仮）。\n「電車の中で 3 問」（初めはオン）: 電車の中の会話のあと、1 日 1 回、確かめ待ちを ○× のボタンつきで知らせます。\n「誰と話した？」（初めはオフ）: 名前の無い声と話した会話が終わってすぐ、1 日 3 回まで聞きます（名前・中身は知らせに出しません）。\n「iPad は読むだけ」（iPad は初めオン）: iPad では録音を始めず、同期でも自分の分を書きません（iPhone の記録を読むだけ）。\n「外出中は家の iPad の録音を止める」（初めはオン）: iPhone が「出ている」と 10 分（仮）続いたら、家の iPad は書くのを休み、家に戻ればすぐ戻ります。iPhone の印が 40 分（仮）より古い・無いときは録り続けます。iPhone では、この切り替えで外出の印（家にいる・出ている・時刻だけ。位置は書きません）を書きます。\n「iPad が拾った行に印」（iPhone・初めはオン）: 外出中に家の iPad が拾った行を「家の iPad（外出中）」の放送の行にします（まとめ・人物N に入らない・戻せる・音声は消しません）。")
         }
     }
 }

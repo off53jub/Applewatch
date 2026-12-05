@@ -178,6 +178,33 @@ final class DeviceSync {
 
     private func fileName(_ kind: String) -> String { "\(kind)-\(deviceID).json" }
 
+    // MARK: - s61 外出の印（S61Away.swift）
+
+    /// iPhone: 外出の印を同期フォルダに書く（名前は「種類-端末.json」の形ではないので、同期の読み込みは読み飛ばす）。書けたら true
+    func writeAwayFlag(_ data: Data, name: String) async -> Bool {
+        let key = "s61.flagWriteID"
+        do {
+            // 入れ直しなどで id を忘れていたら、同じ名前のファイルを探して使う（同じ名前のファイルを増やさない）
+            var known = UserDefaults.standard.string(forKey: key)
+            if known == nil { known = try await docs.syncFileID(named: name) }
+            let id = try await docs.uploadSync(data, name: name, id: known)
+            if let id { UserDefaults.standard.set(id, forKey: key) }
+            return id != nil
+        } catch {
+            return false
+        }
+    }
+
+    /// iPad: 外出の印のファイルを名前で探す（無い・探せなければ nil）
+    func awayFlagID(named name: String) async -> String? {
+        try? await docs.syncFileID(named: name)
+    }
+
+    /// iPad: 外出の印を読む（読めなければ nil）
+    func readAwayFlag(id: String) async -> Data? {
+        try? await docs.downloadSync(id: id)
+    }
+
     /// 「day-2026-11-01-1a2b3c4d.json」→（"day-2026-11-01", "1a2b3c4d"）
     private static func parse(_ name: String) -> (kind: String, device: String)? {
         guard name.hasSuffix(".json") else { return nil }

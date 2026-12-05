@@ -462,7 +462,9 @@ private struct TodayView: View {
                                  role: S24Alerts.role(.signExpiry))
                 }
                 if held {
-                    S24RoleLabel(text: "録音を休む場所にいるので、書くのを休んでいます（出れば戻ります）", role: S24Alerts.role(.held))
+                    // 家の iPad が本人の外出中で休んでいるときは、その一言（2026-12-05。s61。S61Away.swift）
+                    S24RoleLabel(text: pipeline.awayHeld ? (S61AwayBook.statusLine() ?? "外出中なので止めています（家に戻れば自動で戻ります）")
+                                     : "録音を休む場所にいるので、書くのを休んでいます（出れば戻ります）", role: S24Alerts.role(.held))
                 }
                 ForEach(stale) { item in
                     S24RoleLabel(text: AppFeeds.freshLine(item), role: S24Alerts.role(.stale))
