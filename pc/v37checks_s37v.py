@@ -138,6 +138,14 @@ def run_all() -> int:
     import v53checks_opus
 
     failed += v53checks_opus.run_all()
+    # s55（2026-12-05。人物ノートを正本に一本化・アプリから足すメモ）の確かめも続けて
+    import v55checks_personmemo
+
+    failed += v55checks_personmemo.run_all()
+    # s57（2026-12-05。場所のノート・案件のノートも正本に一本化）の確かめも続けて
+    import v57checks_placenote
+
+    failed += v57checks_placenote.run_all()
     # s57（2026-12-05。B7 PLAUD で人物N をそろえる・B8 会話の相手の候補）の確かめも続けて
     import v57checks_speakers
 

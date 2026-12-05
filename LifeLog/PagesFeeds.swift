@@ -66,6 +66,8 @@ struct PersonPage: Codable, Equatable, Identifiable {
     var updated: String? = nil
     /// この人とよく行く場所（母艦が番号つきで渡したとき。2026-11-16。強化案 139）
     var places: [PageRef]? = nil
+    /// 人物ノートそのもの（2026-12-05。s55。届いたときだけ。前の写しには無い。S55PersonNote.swift）
+    var note: PersonNote? = nil
 }
 
 struct PeoplePagesFeed: Codable, Equatable {
@@ -90,6 +92,8 @@ struct ThreadPage: Codable, Equatable, Identifiable {
     /// 話に出てくる人・場所（母艦が渡したときだけ。省ける。2026-11-16。強化案 123）
     var people: [PageRef]? = nil
     var places: [PageRef]? = nil
+    /// 案件のノートそのもの（2026-12-05。s57。仕事の糸で、届いたときだけ。前の写しには無い。S57EntityNote.swift）
+    var note: PersonNote? = nil
 }
 
 struct ThreadsFeed: Codable, Equatable {
@@ -119,6 +123,8 @@ struct PlacePage: Codable, Equatable, Identifiable {
     var recent: [PlaceVisit] = []
     /// 「誰と」の番号つきの形（母艦が渡したとき。省ける。2026-11-16。強化案 139）
     var people: [PageRef]? = nil
+    /// 場所のノートそのもの（2026-12-05。s57。届いたときだけ。前の写しには無い。S57EntityNote.swift）
+    var note: PersonNote? = nil
 }
 
 struct PlacePagesFeed: Codable, Equatable {
@@ -157,7 +163,8 @@ struct DecisionsFeed: Codable, Equatable {
 // MARK: - 確かめ方（決まった入力から決まった出力だけ）
 
 enum PagesFeeds {
-    static let peopleLimit = 60
+    /// s55（2026-12-05）: ノートのある人（最近話していない人）も届くので 60 から 120 に（家の PC の pages.PEOPLE_LIMIT と同じ）
+    static let peopleLimit = 120
     static let threadLimit = 40
     static let placeLimit = 80
     static let decisionLimit = 30
@@ -213,6 +220,7 @@ enum PagesFeeds {
         var upcoming: LossyRow<RawUpcoming>?
         var updated: String?
         var places: [LossyRow<RawRef>]?
+        var note: LossyRow<PersonNoteRules.RawNote>?
     }
 
     private struct RawPeopleFeed: Decodable {
@@ -233,6 +241,7 @@ enum PagesFeeds {
         var source: String?
         var people: [LossyRow<RawRef>]?
         var places: [LossyRow<RawRef>]?
+        var note: LossyRow<PersonNoteRules.RawNote>?
     }
 
     private struct RawThreadsFeed: Decodable {
@@ -260,6 +269,7 @@ enum PagesFeeds {
         var with: [LossyRow<String>]?
         var recent: [LossyRow<RawVisit>]?
         var people: [LossyRow<RawRef>]?
+        var note: LossyRow<PersonNoteRules.RawNote>?
     }
 
     private struct RawPlacesFeed: Decodable {
@@ -389,6 +399,7 @@ enum PagesFeeds {
             }
             page.updated = day(r.updated)
             page.places = refs(r.places)
+            page.note = PersonNoteRules.note(r.note?.value)
             items.append(page)
             if items.count >= peopleLimit { break }
         }
@@ -504,10 +515,13 @@ enum PagesFeeds {
             days.sort(by: >)
             guard let last = days.first, seen.insert(tid).inserted else { continue }
             let source: String = r.source == "claude" ? "claude" : "machine"
-            items.append(ThreadPage(id: tid, title: title, kind: kind, status: status, decided: dated(r.decided, 100, 8),
+            var thread = ThreadPage(id: tid, title: title, kind: kind, status: status, decided: dated(r.decided, 100, 8),
                                     open: dated(r.open, 100, 8), next: MothershipFeeds.cut(r.next, 100) ?? "",
                                     days: Array(days.prefix(30)), last_day: last, source: source,
-                                    people: refs(r.people), places: refs(r.places)))
+                                    people: refs(r.people), places: refs(r.places))
+            // s57: 案件のノート（仕事の糸だけ。私的な糸にはノートが無い）
+            thread.note = kind == "work" ? PersonNoteRules.note(r.note?.value) : nil
+            items.append(thread)
             if items.count >= threadLimit { break }
         }
         items.sort { $0.last_day > $1.last_day }
@@ -548,6 +562,7 @@ enum PagesFeeds {
                                               talk: MothershipFeeds.cut(x.talk, 100) ?? ""))
                 if page.recent.count >= 20 { break }
             }
+            page.note = PersonNoteRules.note(r.note?.value)  // s57: 場所のノート
             items.append(page)
             if items.count >= placeLimit { break }
         }
@@ -835,7 +850,7 @@ struct PeoplePagesSection: View {
                     }
                 }
             } footer: {
-                Text("この60日に話した・LINE した人ごとに、最後に話したこと・続いている話題・互いの約束・好み・次に会うときの一言を、家の PCがまとめた1枚です。")
+                Text("人物ノートのある人と、この60日に話した・LINE した人ごとに、最後に話したこと・続いている話題・互いの約束・好み・次に会うときの一言と、人物ノートそのものを、家の PCがまとめた1枚です。")
             }
         }
     }
@@ -975,6 +990,9 @@ struct PersonPageView: View {
                     LabeledContent("次の予定", value: when + " " + up.title)
                 }
             }
+            // 人物ノートそのものと、メモを足す欄（2026-12-05。s55。S55PersonNote.swift）
+            PersonNoteArea(page: page)
+            PersonMemoArea(page: page)
             Section {
                 EmptyView()
             } footer: {
@@ -1153,6 +1171,8 @@ struct ThreadDetailView: View {
                      ? "家の PCが仕事のまとめ・朝のまとめから整えました（記録の文を引用できたものだけ）。"
                      : "家の PCが、案件のノートの名前が出てきた仕事のまとめの行から並べました。")
             }
+            // 案件のノートそのもの（2026-12-05。s57。S57EntityNote.swift）
+            EntityNoteArea(note: thread.note, pageName: thread.title, footer: EntityNoteRules.threadFooter)
         }
         .navigationTitle(thread.title)
         .countsOpen("threadDetail")
@@ -1234,6 +1254,8 @@ struct PlacePageView: View {
                     Text("会話の1行は、その時間に始まった会話の見出しです（要約なので、事実と違うことがあります）。")
                 }
             }
+            // 場所のノートそのもの（2026-12-05。s57。S57EntityNote.swift）
+            EntityNoteArea(note: place.note, pageName: place.name, footer: EntityNoteRules.placeFooter)
         }
         .navigationTitle(shownName)
         .countsOpen("placePage")

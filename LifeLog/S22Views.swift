@@ -430,6 +430,9 @@ struct S22SettingEntry: Identifiable {
         defaults("morningCheck", "毎朝、前の日の点検を知らせる", "知らせ", true),
         defaults("secondOpinion", "もう1つの言語モデルでも見比べる", "文字", false),
         defaults(S22Device.readerKey, "iPad は読むだけ（iPad のときだけ効く）", "端末", S22Rules.readerDefault(isPad: S22Device.isPad)),
+        // iPhone と iPad で同じ人を同じ人物N に（2026-12-05。s58。初めはオン。S58PeerVoices.swift）
+        defaults(S58PeerVoices.onKey, "名前の無い人の声を iPhone と iPad で分け合う", "端末", true),
+        defaults(S58PeerVoices.mergeKey, "iPad の人物N を、同じ声の iPhone の人物N に夜に寄せる", "端末", true),
         // 今日は上の 3 枚だけ・入口は 5 つまで（2026-11-24。s24 の 形1・形5。初めはオン。切ると前の並び）
         defaults(S24Today.foldKey, "今日は上の 3 枚だけ（ほかは畳む）", "見た目", true),
         defaults(S24Entries.limitKey, "入口は 5 つまで（ほかは「ほか」に）", "見た目", true),
