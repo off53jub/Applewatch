@@ -144,10 +144,12 @@ struct S26UQuickSection: View {
     @State private var version = 0
     @State private var note: String?
     @State private var pending: (id: String, on: Bool)?
+    /// 出す数（「今日」は 3・設定のいちばん上は 5。s62）
+    var limit = 3
 
     var body: some View {
         let entries = S22SettingEntry.all
-        let pick = S26UQuick.top(switches: entries.map(\.id), sums: Tally.sums(days: S26UQuick.days))
+        let pick = S26UQuick.top(switches: entries.map(\.id), sums: Tally.sums(days: S26UQuick.days), count: limit)
         Section {
             ForEach(pick.ids, id: \.self) { id in
                 row(id, entries: entries)
@@ -223,7 +225,7 @@ struct S26UQuickSection: View {
             }
         } label: {
             LabeledContent {
-                Text(LifeScene(rawValue: scene)?.label ?? "選んでいない")
+                Text(scene.isEmpty ? "選んでいない" : (pipeline.currentScene?.label ?? "自分で変えた並び"))
             } label: {
                 Label("場面のセット", systemImage: "square.grid.2x2")
             }

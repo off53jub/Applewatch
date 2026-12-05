@@ -62,17 +62,46 @@ enum S21Preset: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// いまの設定がどの組と同じか（どれでもなければ nil）
+    /// いまの設定がどの組と同じか（どれでもなければ nil）。
+    /// 組は触らないスイッチがあるので、2 つの組に同時に当てはまることがある（早さ優先のあとに精度優先を押すと、
+    /// 待機モードなどが早さ優先のまま残り、両方に当てはまる）。2026-12-05 までは先に並ぶ組を返していて、
+    /// 精度優先を押しても開き直すと「早さ優先」に見えた（s62）。いまは当てはまる組のうち、合うスイッチの多い組。同じ数なら nil
     static func matching(_ current: Values, hasCloudKey: Bool) -> S21Preset? {
-        allCases.first { preset in
-            let want = preset.values(hasCloudKey: hasCloudKey)
-            func same<T: Equatable>(_ a: T?, _ b: T?) -> Bool { a == nil || a == b }
-            return same(want.chunkLength, current.chunkLength) && same(want.batterySaver, current.batterySaver)
-                && same(want.skipSilence, current.skipSilence) && same(want.dropNoVoice, current.dropNoVoice)
-                && same(want.standby, current.standby) && same(want.watchDirect, current.watchDirect)
-                && same(want.watchRelay, current.watchRelay) && same(want.useCloud, current.useCloud)
-                && same(want.correction, current.correction) && same(want.speakers, current.speakers)
-        }
+        let hits = allCases.filter { matches($0, current, hasCloudKey: hasCloudKey) }
+        let sized = hits.map { (preset: $0, n: $0.values(hasCloudKey: hasCloudKey).count) }
+        guard let top = sized.map(\.n).max() else { return nil }
+        let best = sized.filter { $0.n == top }
+        return best.count == 1 ? best[0].preset : nil
+    }
+
+    /// 最後に押した組を先に見る（s62）: 押した直後のスイッチの並び（snapshot）から何も変わっていなければ、押した組。
+    /// 変わっていれば（1 つずつ変えた・時計から戻った）、いまの並びで決め直す
+    static func current(_ current: Values, hasCloudKey: Bool, chosen: S21Preset?, snapshot: String?) -> S21Preset? {
+        if let chosen, let snapshot, snapshot == current.signature { return chosen }
+        return matching(current, hasCloudKey: hasCloudKey)
+    }
+
+    static func matches(_ preset: S21Preset, _ current: Values, hasCloudKey: Bool) -> Bool {
+        let want = preset.values(hasCloudKey: hasCloudKey)
+        func same<T: Equatable>(_ a: T?, _ b: T?) -> Bool { a == nil || a == b }
+        return same(want.chunkLength, current.chunkLength) && same(want.batterySaver, current.batterySaver)
+            && same(want.skipSilence, current.skipSilence) && same(want.dropNoVoice, current.dropNoVoice)
+            && same(want.standby, current.standby) && same(want.watchDirect, current.watchDirect)
+            && same(want.watchRelay, current.watchRelay) && same(want.useCloud, current.useCloud)
+            && same(want.correction, current.correction) && same(want.speakers, current.speakers)
+    }
+
+    /// 最後に押した組と、押した直後の並び（UserDefaults。s62）
+    static let chosenKey = "s62.preset.chosen"
+    static let snapshotKey = "s62.preset.snapshot"
+}
+
+extension S21Preset.Values {
+    /// 並びを 1 行の文字にしたもの（押した直後の並びと比べる用）
+    var signature: String {
+        func b(_ x: Bool?) -> String { x.map { $0 ? "1" : "0" } ?? "-" }
+        return [chunkLength?.rawValue ?? "-", b(batterySaver), b(skipSilence), b(dropNoVoice), b(standby),
+                b(watchDirect), b(watchRelay), b(useCloud), b(correction), b(speakers)].joined(separator: ",")
     }
 }
 
