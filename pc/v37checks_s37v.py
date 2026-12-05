@@ -138,6 +138,10 @@ def run_all() -> int:
     import v53checks_opus
 
     failed += v53checks_opus.run_all()
+    # s55（2026-12-05。人物ノートを正本に一本化・アプリから足すメモ）の確かめも続けて
+    import v55checks_personmemo
+
+    failed += v55checks_personmemo.run_all()
     return failed
 
 
