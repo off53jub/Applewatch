@@ -208,18 +208,8 @@ struct PersonNoteArea: View {
     let page: PersonPage
 
     var body: some View {
-        if let note = page.note, !note.sections.isEmpty {
-            let other: String? = (!note.name.isEmpty && PagesFeeds.nameKey(note.name) != PagesFeeds.nameKey(page.name)) ? note.name : nil
-            Section {
-                ForEach(Array(note.sections.enumerated()), id: \.offset) { _, section in
-                    PersonNoteBlock(section: section)
-                }
-            } header: {
-                LLHeader(title: "ノート", symbol: "note.text", trailing: other)
-            } footer: {
-                Text("人物ノートをそのまま写しています。「自動」の付いた箱は機械が書き直すところです（書き足すときは下の「メモを足す」から）。")
-            }
-        }
+        // s57: 場所・案件のページと同じ欄を使う（S57EntityNote.swift）
+        EntityNoteArea(note: page.note, pageName: page.name, footer: EntityNoteRules.personFooter)
     }
 }
 

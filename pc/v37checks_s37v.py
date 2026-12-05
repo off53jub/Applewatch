@@ -142,6 +142,10 @@ def run_all() -> int:
     import v55checks_personmemo
 
     failed += v55checks_personmemo.run_all()
+    # s57（2026-12-05。場所のノート・案件のノートも正本に一本化）の確かめも続けて
+    import v57checks_placenote
+
+    failed += v57checks_placenote.run_all()
     return failed
 
 
