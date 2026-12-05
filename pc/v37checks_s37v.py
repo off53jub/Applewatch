@@ -154,6 +154,12 @@ def run_all() -> int:
     import v57checks_speakers
 
     failed += v57checks_speakers.run_all()
+    # s58（2026-12-05。名前のヒント・音の印・約束の多数決）の確かめも続けて
+    import v58checks_text
+
+    failed += v58checks_text.run_all()
+    failed += __import__("v58checks_voices").run_all()  # s58（2026-12-05。人ごとの声の見本・たぶん・日をまたぐしきい）
+    failed += __import__("v59checks_worknames").run_all()  # s59（2026-12-05。職場の名前の候補を相手の候補の出どころに）
     return failed
 
 

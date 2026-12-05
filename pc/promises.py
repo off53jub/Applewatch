@@ -474,6 +474,21 @@ class Watcher:
             raw_items = raw.get("items") if isinstance(raw, dict) else None
             result["found"] += len(raw_items) if isinstance(raw_items, list) else 0
             found = ground(raw, lines)
+            if found:  # s58 強化案 8: 項目があるときだけ、たずね直して 3 回中 2 回にそろったものを残す（s58vote.py。止める: "s58_promise_vote": false）
+                try:
+                    import s58vote
+
+                    def again(prompt=prompt, lines=lines, work=work) -> list[dict]:
+                        more = claude.call(SYSTEM, prompt, json=True, max_tokens=TOKENS, tier="light",
+                                           purpose=s58vote.VOTE_PURPOSE, work=work is not False, schema=SCHEMA,
+                                           timeout=TIMEOUT, log=self.log)
+                        return ground(more.get("data"), lines)
+
+                    found, voted = s58vote.settle(found, again, float(got.get("usd") or 0.0), config, claude)
+                    if voted["mode"] == "vote":
+                        self.log(f"約束: たずね直して {voted['runs']} 回で決め、そろわなかった {voted['dropped']} 件を外しました")
+                except Exception as error:  # noqa: BLE001 — 多数決が動かなくても、1 回目の答えで続ける
+                    self.log(f"約束: たずね直しをやめました: {type(error).__name__}")
             if tasks is None:
                 tasks = read_task_book(task_book_file(config))
             todos = ((store.day(day) or {}).get("summary") or {}).get("todos") or []

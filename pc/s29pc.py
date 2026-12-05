@@ -15,6 +15,8 @@ summary.md の「## s29 の数」の節は ops.write_summary が summary_lines(.
   "s52_companion": false で止まる）: 同行者のまとまりを "s29_groups" の先頭に "guess" つきで混ぜる
 - s57 B8（2026-12-05）会話の相手の候補（s57partner.py。オン・夜の 1 段・0 円。会った記録・呼びかけ・予定などが 2 つ以上
   合ったときだけ。"speaker_partner": false で止まる）: 同行者のまとまりの次に "guess"・"why" つきで混ぜる
+  s59（2026-12-05）その出どころに職場の名前（母艦の s58_work_names.json）を足した: 職場の会話の寄った人物N に、窓の候補と
+  呼びかけ・声の見本・別の日の窓・前の晩の候補のどれかが合ったときだけ。"speaker_work_names": false で職場の分だけ止まる
 - s53（2026-12-04）夜の Opus の点検（s53opus.py。オン・夜の 1 段・定額の枠だけ。"s53_opus": false で止まる）:
   テレビ・動画の声の印を GET /media-marks に・Opus が落とした約束を GET /promises-now から外す
 """
@@ -149,6 +151,7 @@ def light(home: Path, base: Path | None, store, config: dict, today: datetime.da
     if on(config, "s29p_groups"):
         body = s29pgroups.build(home, store, today, s29pgate.answered_pairs(home, base))
         out["groups"] = len(body["groups"])
+    out["s58"] = __import__("s58voices").tick(home, base, store, config, today, log=_log, update_day=quality.update_day)  # s58 声の見本・たぶん・日をまたぐしきい
     return out
 
 
@@ -395,10 +398,10 @@ def http_get(handler, path: str, query: str = "") -> None:
     if path == "/s29/gates":
         handler.send_json(200, s29pgate.read_gates(S.home))
         return
-    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）
-        import s53opus
+    if path == "/media-marks":  # s53（2026-12-04）: Opus が見つけたテレビ・動画の声の行（s53opus.py）＋ s58 の音の決まり（s58sound.py）
+        import s58sound
 
-        handler.send_json(200, s53opus.feed(S.home, _config()))
+        handler.send_json(200, s58sound.merged_feed(S.home, _config()))
         return
     if path == "/s29/canonical":
         day = (parse_qs(query or "").get("day") or [None])[0]
