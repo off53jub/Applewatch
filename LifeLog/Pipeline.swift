@@ -2545,6 +2545,17 @@ final class Pipeline {
             into.insert(m.target)
             merged += 1
         }
+        // s58: iPad の人物N を、声がはっきり近い iPhone の人物N に寄せる（iPad のときだけ・戻せる。S58PeerVoices.swift）
+        var peerMerged = 0
+        let peerPlan = await speakers.peerMergePlan(keep: keep.union(into), apart: apart, limit: speakerStrictness.strictLimit)
+        for m in peerPlan {
+            if Task.isCancelled { break }
+            guard await speakers.mayTidy(m.source) else { continue }
+            await mergePerson(m.source, into: m.target, automatic: true)
+            peerMerged += 1
+        }
+        merged += peerMerged
+        Tally.add("s58.peerMerged", peerMerged)
         people = await speakers.people()
         Tally.add("voice.tidyMerged", merged)
         Tally.add("voice.tidyForgot", forgot)
