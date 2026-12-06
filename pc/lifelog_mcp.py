@@ -10,7 +10,7 @@
 - search_text         言葉で探す（空白で区切った言葉が全部ある行）
 - search_meaning      意味で探す（この PC の Ollama の bge-m3。今の semantic.db を読むだけ）
 - conversations_with  人の名前で、その人と話した会話を探す
-- get_conversation    1つの会話の中身（行ごとの時刻・話し手・文）
+- get_conversation    1つの会話の中身（行ごとの時刻・話し手・文）。職場ではない会話には、母艦が結んだ相手を "linked" で添える（s63）
 - search_digest       仕事のまとめ（iPhone がドライブの「仕事のまとめ.json」に書くもの）の行を、言葉で探す
 - get_digest          1日の仕事のまとめを、見出しごとに読む
 - search_place        場所の名前（一部でよい）で、その場所にいた日・時間（母艦の1日の年表の位置の行）      2026-11-16
@@ -52,6 +52,7 @@ import gpu
 import mothership
 import motherquery  # 2026-11-16（強化案 129）: 場所・年表・約束・人と場所のページ（母艦を読むだけ）
 import records
+import s63pmcp_links  # 2026-12-06（s63・案 32-19）: 会話に、母艦が結んだ相手（支払い・写真・LINE・予定・場所）を添える
 import s26pmcp  # 2026-11-25（s26 結7）: 体・LINE・写真・予定の実績・出来事の流れと、候補を置く道具
 import semantic
 
@@ -319,7 +320,10 @@ TOOLS = [
          "limit": {"type": "integer", "description": f"出す会話の数（{LIMIT_MAX} まで。既定 {LIMIT_DEFAULT}）"}}}},
     {"name": "get_conversation",
      "description": "1つの会話の中身（行ごとの時刻・話し手・文）。id はほかの道具が返す \"日|始まりのミリ秒\"。"
-                    "職場の会話と分からない会話は出さない。",
+                    "職場の会話と分からない会話は出さない。"
+                    "職場ではないと分かっている会話には、母艦が結んだ相手（支払い・写真・LINE・予定・場所・相手の推し）を"
+                    "\"linked\"（{note, items, more?}。10 件まで）で添える。tier の「確か」は時刻や中身が強く合うもの、"
+                    "「たぶん」は当たらないことがあるもの（相手の推しは必ず「たぶん」）。職場のものは添えない。無ければ linked は付かない。",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {
          "id": {"type": "string", "description": "会話の id（例 2026-11-07|1762498800000）"}}}},
     {"name": "search_digest",
@@ -653,6 +657,12 @@ class Tools:
             maybe = s26pvoice.read_maybe(self.home).get(conversation_id(day, c))
             if maybe:
                 out["maybe_person"] = maybe
+        except Exception:  # noqa: BLE001
+            pass
+        try:  # s63（案 32-19）: 母艦が結んだ相手。職場・分からない会話には添えない。無い・壊れているときは付けない
+            linked = s63pmcp_links.attachments(s63pmcp_links.links_home(self.config), day, c)
+            if linked:
+                out["linked"] = linked
         except Exception:  # noqa: BLE001
             pass
         return {"conversation": out, "excluded_work": 0}

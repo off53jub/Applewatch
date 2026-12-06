@@ -162,6 +162,7 @@ def run_all() -> int:
     failed += __import__("v59checks_worknames").run_all()  # s59（2026-12-05。職場の名前の候補を相手の候補の出どころに）
     failed += __import__("v60checks_summaries").run_all()  # s60（2026-12-05。月・年のまとめと会った記録を GET /summaries で）
     failed += __import__("v61checks_ipadaway").run_all()  # s61（2026-12-05。外出中に家の iPad が拾った行に夜に印）
+    failed += __import__("v63checks_mcplinks").run_all()  # s63（2026-12-06。get_conversation に母艦が結んだ相手を添える）
     return failed
 
 
