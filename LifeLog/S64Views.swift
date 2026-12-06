@@ -15,7 +15,11 @@ enum S64Deep {
     /// 奥を開いたとき: まだ帳に無い目次の行を今日で足す
     static func noteSeen(now: Date = .now) {
         let before = firstSeen
-        let after = S64Layout.noteSeen(S33AWhere.entries.map(\.id), in: before, today: now)
+        // この版より前から使っている端末（帳がまだ空で、数えた日が 14 日以上ある）では、いまある行は前からあった行。
+        // 14 日前に見えたことにして、更新したその日から畳めるようにする。新しく入れた端末と、あとから足した行は今日から数える
+        let counted = S64Layout.screenSums(Tally.days(S64Layout.window, now: now), today: now).counted
+        let stamp = before.isEmpty && counted >= S64Layout.graceDays ? S64Layout.daysBefore(S64Layout.graceDays, from: now) : now
+        let after = S64Layout.noteSeen(S33AWhere.entries.map(\.id), in: before, today: stamp)
         if after != before { UserDefaults.standard.set(after, forKey: seenKey) }
     }
 
