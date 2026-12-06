@@ -195,7 +195,8 @@ final class S21Tests: XCTestCase {
         // 押したあとに 1 つ変えたら、押した組は使わずに決め直す
         var changed = both
         changed.standby = false
-        XCTAssertNil(S21Preset.current(changed, hasCloudKey: false, chosen: .speed, snapshot: both.signature))
+        // 待機モードを切ると早さ優先には当てはまらなくなり、残るのは精度優先だけ
+        XCTAssertEqual(S21Preset.current(changed, hasCloudKey: false, chosen: .speed, snapshot: both.signature), .accuracy)
         XCTAssertEqual(S21Preset.current(changed, hasCloudKey: true, chosen: .speed, snapshot: both.signature), .accuracy)
     }
 
