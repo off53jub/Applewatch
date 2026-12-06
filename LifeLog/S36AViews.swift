@@ -93,21 +93,31 @@ struct S36ADeepList: View {
         let hits = S33AWhere.search(query)
         LLList {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                Section {
-                    moved("直す", detail: "確かめ待ち・名前付け・言葉の登録", symbol: "tray.full", badge: fixCount, id: "s36a.deep.fix") {
-                        pipeline.tab = .fix
+                // よく開くもの 5 つ・あまり開いていないものは「ほか」へ（2026-12-06。s64。S64Rules.swift）
+                let plan = S64Deep.plan()
+                if !plan.top.isEmpty {
+                    Section {
+                        ForEach(plan.top) { pick in
+                            if let f = pick.front {
+                                front(f, top: true)
+                            } else if let e = pick.entry {
+                                S64TopRow(entry: e)
+                            }
+                        }
+                    } header: {
+                        LLHeader(title: "よく開くもの", symbol: "star")
+                    } footer: {
+                        Text("この端末で 30 日に開いた回数の多い順です。")
                     }
-                    moved("記録", detail: "日ごと・人・場所・お金", symbol: "books.vertical", badge: 0, id: "s36a.deep.records") {
-                        pipeline.tab = .records
+                }
+                if !plan.fronts.isEmpty {
+                    Section {
+                        ForEach(plan.fronts, id: \.self) { front($0, top: false) }
+                    } header: {
+                        LLHeader(title: "前の入口", symbol: "square.grid.2x2")
+                    } footer: {
+                        Text("下の入口を 今日・仕事・タスク・人 の 4 つにして、ほかはここにまとめました（消した画面はありません）。")
                     }
-                    moved("ふり返り", detail: "数の小さなグラフ・物語・月の 1 枚", symbol: "clock.arrow.circlepath", badge: 0,
-                          id: "s36a.deep.lookBack") {
-                        pipeline.openRoute(.tab(.lookBack))
-                    }
-                } header: {
-                    LLHeader(title: "前の入口", symbol: "square.grid.2x2")
-                } footer: {
-                    Text("下の入口を 今日・仕事・タスク・人 の 4 つにして、ほかはここにまとめました（消した画面はありません）。")
                 }
                 if s36.offered, s36.feed?.stop != nil {
                     Section {
@@ -120,13 +130,14 @@ struct S36ADeepList: View {
                         .accessibilityIdentifier("s36a.deep.stop")
                     }
                 }
-                ForEach(S33AWhere.toc()) { group in
+                ForEach(plan.groups) { group in
                     Section {
                         ForEach(group.entries) { S36AWhereRow(entry: $0) }
                     } header: {
                         LLHeader(title: group.place, symbol: "list.bullet")
                     }
                 }
+                if !plan.rest.isEmpty { S64RestSection(entries: plan.rest) }
                 Section {
                     Toggle("下の入口を 4 つ＋奥にする", isOn: $tabsOn)
                         .onChange(of: tabsOn) { Tally.add(tabsOn ? "s36a.tabs.on" : "s36a.tabs.off") }
@@ -149,7 +160,34 @@ struct S36ADeepList: View {
         .searchable(text: $query, prompt: "画面や機能の名前（例: 直す・仕事のまとめ・声の名前）")
         .navigationTitle("奥")
         .countsOpen("s36aDeep")
-        .onAppear { s36.opened() }
+        .onAppear {
+            s36.opened()
+            S64Deep.noteSeen()
+        }
+    }
+
+    /// 前の入口の 1 行（よく開くものの段に出すときは、押した数 s64.deep.top.<id> も数える）
+    @ViewBuilder
+    private func front(_ f: S64Front, top: Bool) -> some View {
+        let mark: () -> Void = { if top { Tally.add("s64.deep.top." + f.tocId) } }
+        switch f {
+        case .fix:
+            moved("直す", detail: "確かめ待ち・名前付け・言葉の登録", symbol: "tray.full", badge: fixCount, id: "s36a.deep.fix") {
+                mark()
+                pipeline.tab = .fix
+            }
+        case .records:
+            moved("記録", detail: "日ごと・人・場所・お金", symbol: "books.vertical", badge: 0, id: "s36a.deep.records") {
+                mark()
+                pipeline.tab = .records
+            }
+        case .lookBack:
+            moved("ふり返り", detail: "数の小さなグラフ・物語・月の 1 枚", symbol: "clock.arrow.circlepath", badge: 0,
+                  id: "s36a.deep.lookBack") {
+                mark()
+                pipeline.openRoute(.tab(.lookBack))
+            }
+        }
     }
 
     private func moved(_ title: String, detail: String, symbol: String, badge: Int, id: String,
