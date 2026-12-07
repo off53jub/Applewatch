@@ -114,9 +114,10 @@ def join_units(convs: list[dict], gap_min: float = s65voice.JOIN_GAP_MIN) -> dic
 
 
 def day_lines(parsed: dict, vectors: dict[str, np.ndarray]) -> tuple[list[dict], list[dict]]:
-    """(会話の並び, 行の並び)。テレビなどの声の会話・行は入れない。行は {conv, audio, offset, T, dur, dev, v, app}"""
+    """(会話の並び, 行の並び)。テレビなどの声の会話・行は入れない。行は {conv, audio, offset, T, dur, dev, v, app, guess}
+    s66: end の無い行は終わりを補って使う（guess=True。特徴は置き場所の「音声|始まり」で補った区間に当たる）"""
     convs, lines = [], []
-    for ci, conv in enumerate(parsed.get("conversations") or []):
+    for ci, conv in enumerate((voices.with_ends(parsed) or {}).get("conversations") or []):
         if not isinstance(conv, dict) or conv.get("media"):
             continue
         devs: Counter = Counter()
@@ -138,7 +139,8 @@ def day_lines(parsed: dict, vectors: dict[str, np.ndarray]) -> tuple[list[dict],
                 n = float(np.linalg.norm(v))
                 v = v / n if n > 0 and np.isfinite(n) else None
             lines.append({"conv": ci, "audio": audio, "offset": round(float(start), 2), "T": T, "dur": dur,
-                          "dev": dev_of(audio), "v": v, "app": voices.label_of(line)})
+                          "dev": dev_of(audio), "v": v, "app": voices.label_of(line),
+                          "guess": bool(line.get(voices.GUESS_FLAG))})
             mine.append(T)
         if not mine:
             continue

@@ -66,6 +66,7 @@ class State:
     jobs = None
     base: Callable[[], Path] | None = None
     embed: Callable | None = None
+    vad: Callable | None = None  # s66: 音声のファイル → 声のある区間（Silero VAD）。補った終わりの区間を縮めるのに使う
     log: Callable[[str], None] = staticmethod(lambda _m: None)
     thread: threading.Thread | None = None
     refreshing = False
@@ -180,8 +181,16 @@ def cached(day: str) -> tuple[Callable, Callable]:
             names[str(found)] = name
         return found
 
+    guessed: set[str] | None = None
+
     def embed(path: Path, ranges: list[tuple[float, float]]) -> list:
-        return voices.cached_embed(State.home, day, names.get(str(path)), path, ranges, State.embed)
+        nonlocal guessed
+        if guessed is None:  # s66: 終わりを補った行は、ここでは置かない（update_day が VAD で終わりを合わせて置く）
+            guessed = set()
+            for s in voices.segments((State.store.day(day) if State.store is not None else None) or {}):
+                if s["guessed"]:
+                    guessed.add(voices.key_start(s["key"]))
+        return voices.cached_embed(State.home, day, names.get(str(path)), path, ranges, State.embed, guessed)
 
     return find, embed
 
@@ -193,7 +202,9 @@ def run_voices(days: int, budget: float, today: datetime.date | None = None) -> 
     State.voices_busy = True
     try:
         today = today or datetime.date.today()
-        added = voices.update_recent(State.home, State.store, find_audio, State.embed, days, budget, today)
+        # s66: 終わりを補った区間は VAD で終わりを合わせて測る。文字起こしの仕事が待っていれば音声 1 つごとの切れ目で譲る
+        added = voices.update_recent(State.home, State.store, find_audio, State.embed, days, budget, today,
+                                     vad=State.vad, yield_to=jobfirst.busy)
         built = voices.run(State.home, State.store, State.log, today)
         update_day(State.home, today.isoformat(), {"same_person_across": len(built["across"]),
                                                    "same_person_maybe": len(built["maybe"])})
@@ -311,9 +322,10 @@ def _loop() -> None:
 
 
 def start(home: Path, store, jobs, base: Callable[[], Path] | None, embed: Callable | None,
-          log: Callable[[str], None]) -> None:
+          log: Callable[[str], None], vad: Callable | None = None) -> None:
     """夜の流れを始める（lifelog_pc.py の start_v6 から）。store（記録）が無ければ始めない"""
     State.home, State.store, State.jobs, State.base, State.embed, State.log = Path(home), store, jobs, base, embed, log
+    State.vad = vad
     if store is None or State.thread is not None:
         return
     State.thread = threading.Thread(target=_loop, name="quality-night", daemon=True)

@@ -164,6 +164,7 @@ def run_all() -> int:
     failed += __import__("v61checks_ipadaway").run_all()  # s61（2026-12-05。外出中に家の iPad が拾った行に夜に印）
     failed += __import__("v63checks_mcplinks").run_all()  # s63（2026-12-06。get_conversation に母艦が結んだ相手を添える）
     failed += __import__("v65checks_voice").run_all()  # s65（2026-12-07。声 → 人の新しい決め方・影）
+    failed += __import__("v66checks_voiceends").run_all()  # s66（2026-12-08。終わりの無い行の終わりを補って声を測る）
     return failed
 
 

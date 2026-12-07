@@ -34,6 +34,8 @@ from typing import Callable
 
 import numpy as np
 
+import voices  # s66: 終わりの無い行の終わりを補う（voices.with_ends）
+
 UNNAMED = re.compile(r"人物(\d+)")
 FOLDER = "same-person"
 CLIPS = 3              # 1つの人物N から声の特徴を取る行の数
@@ -283,7 +285,8 @@ def run_day(home: Path, store, day: str, find_audio, embed, log: Callable[[str],
     if parsed is None:
         return None
     started = time.time()
-    built = build_day(day, parsed, find_audio, embed)
+    # s66: end の無い行も、終わりを補って使う（置き場所は「音声|始まり」で補った区間に当たる）
+    built = build_day(day, voices.with_ends(parsed), find_audio, embed)
     save_day(home, built)
     prune(home)
     log(f"同じ人かも（{day}）: 人物N {built['labels']}・声を測れた {built['measured']} → 組 {len(built['groups'])}、"

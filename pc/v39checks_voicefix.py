@@ -90,6 +90,7 @@ def check_patch() -> int:
 def _npz(home: Path, day: str, model: str) -> None:
     store = voices.DayStore(home, day)
     store.vectors = {f"a.m4a|{i}.00|{i + 2}.00": np.ones(4, np.float32) for i in range(3)}
+    store.fill = voices.FILL_VERSION  # s66: 補った終わりの区間まで見終えた日（見ていない日は v66checks_voiceends.py で）
     saved = voices.MODEL
     voices.MODEL = model
     try:
