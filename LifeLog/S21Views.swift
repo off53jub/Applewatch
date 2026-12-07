@@ -10,7 +10,7 @@ struct S21PresetSection: View {
     @State private var note: String?
 
     var body: some View {
-        let current = S21Preset.matching(currentValues, hasCloudKey: pipeline.settings.hasAPIKey)
+        let current = pipeline.currentPreset
         Section {
             HStack(spacing: LL.Space.s) {
                 ForEach(S21Preset.allCases) { preset in
@@ -43,13 +43,6 @@ struct S21PresetSection: View {
         }
     }
 
-    private var currentValues: S21Preset.Values {
-        S21Preset.Values(chunkLength: pipeline.chunkLength, batterySaver: pipeline.chunkBatterySaver,
-                         skipSilence: pipeline.skipSilence, dropNoVoice: pipeline.dropNoVoice, standby: pipeline.standbyOn,
-                         watchDirect: pipeline.homePC.watchDirect, watchRelay: pipeline.homePC.watchRelay,
-                         useCloud: pipeline.settings.useCloud, correction: pipeline.correctionOn, speakers: pipeline.speakerLabelsOn)
-    }
-
     private func apply(_ preset: S21Preset) {
         let count = pipeline.applyPreset(preset)
         LLHaptic.done.play()
@@ -73,16 +66,27 @@ extension Pipeline {
         if let x = v.correction, llmKey != nil { correctionOn = x }
         if let x = v.speakers { speakerLabelsOn = x }
         Tally.add("s21.preset." + preset.rawValue)
+        // 押した組と押した直後の並びを覚える（開き直しても押した組に見えるように。s62）
+        let defaults = UserDefaults.standard
+        defaults.set(preset.rawValue, forKey: S21Preset.chosenKey)
+        defaults.set(presetValues.signature, forKey: S21Preset.snapshotKey)
         return v.count
     }
 
-    /// いまの組（自分で選んだ組なら nil）
+    /// いまのスイッチの並び（組で切り替える 10 個）
+    var presetValues: S21Preset.Values {
+        S21Preset.Values(chunkLength: chunkLength, batterySaver: chunkBatterySaver, skipSilence: skipSilence,
+                         dropNoVoice: dropNoVoice, standby: standbyOn, watchDirect: homePC.watchDirect,
+                         watchRelay: homePC.watchRelay, useCloud: settings.useCloud, correction: correctionOn,
+                         speakers: speakerLabelsOn)
+    }
+
+    /// いまの組（自分で選んだ組なら nil）。最後に押した組を先に見る（s62）
     var currentPreset: S21Preset? {
-        S21Preset.matching(S21Preset.Values(chunkLength: chunkLength, batterySaver: chunkBatterySaver, skipSilence: skipSilence,
-                                            dropNoVoice: dropNoVoice, standby: standbyOn, watchDirect: homePC.watchDirect,
-                                            watchRelay: homePC.watchRelay, useCloud: settings.useCloud, correction: correctionOn,
-                                            speakers: speakerLabelsOn),
-                           hasCloudKey: settings.hasAPIKey)
+        let defaults = UserDefaults.standard
+        return S21Preset.current(presetValues, hasCloudKey: settings.hasAPIKey,
+                                 chosen: defaults.string(forKey: S21Preset.chosenKey).flatMap(S21Preset.init(rawValue:)),
+                                 snapshot: defaults.string(forKey: S21Preset.snapshotKey))
     }
 }
 

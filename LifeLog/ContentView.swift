@@ -282,6 +282,7 @@ private struct TodayView: View {
                     ForEach(layout.more) { card($0, talks: talks) }
                     S33ARamenSection()  // ラーメンの 1 押し（2026-11-27。s33 の 強22。家の PC が s33 を持つときだけ。S33AViews.swift）
                 }
+                S64TodayLookBackRow()  // ふり返りの入口 1 行（2026-12-06。s64。S64Views.swift）
                 recordGroup(today: today, talks: talks)
             }
             .navigationTitle("今日")
@@ -948,7 +949,10 @@ private struct SettingsView: View {
     var body: some View {
         NavigationStack {
             LLList {
-                S40BatteryFirstSection()  // 届くのは後でいい（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
+                // よく変える設定（録り方の組・場面・よく触るスイッチを、設定のいちばん上でそのまま変えられる。2026-12-05。s62。
+                // 前は録り方の組が「ほかの設定」の奥、場面は「設定」側だけにあった。数は端末の 30 日の回数・無いうちは仮の並び）
+                S26UQuickSection(limit: 5).s64SettingsTap("quick")  // 押した数（s64。S64Views.swift）
+                S40BatteryFirstSection().s64SettingsTap("batteryFirst")  // 届くのは後でいい（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
                 S33ASettingsTopSection()  // どこ？（画面と機能を探す。2026-11-27。s33 の 強15。S33AViews.swift）
                 S36ASettingsTopSection()  // よく使う設定（K36-1 の nav.settings_top。無ければ出さない。2026-11-28。s36 の 大3。S36AViews.swift）
                 Section {
@@ -976,6 +980,7 @@ private struct SettingsView: View {
                 }
             }
         }
+        .s64SettingsWatch()  // 何も押さずに閉じた回数（2026-12-06。s64。S64Views.swift）
     }
 
     /// 点検（毎日見るもの・調子が悪いとき）
@@ -995,12 +1000,12 @@ private struct SettingsView: View {
     private func fullCheckPage() -> some View {
         Section {
             NavigationLink("自己点検（実機で動いたか・画面を開いた回数も）") { DiagnosticsView() }
-            NavigationLink("聞き取りの成績") { ListenQualityView() }
+            NavigationLink("聞き取りの成績") { ListenQualityView() }.s64SettingsTap("listenQuality")
             NavigationLink("録音の抜けと数の照合") { RecordingMapView() }
             if !pipeline.watchDelays.entries.isEmpty {
-                NavigationLink("時計の遅れ") { WatchDelayView() }
+                NavigationLink("時計の遅れ") { WatchDelayView() }.s64SettingsTap("watchDelay")
             }
-            NavigationLink("クラウドに送ったもの") { CloudLogView() }
+            NavigationLink("クラウドに送ったもの") { CloudLogView() }.s64SettingsTap("cloudLog")
         } header: {
             Text("調子")
         } footer: {
@@ -1039,6 +1044,7 @@ private struct SettingsView: View {
             } footer: {
                 Text("Face ID をオンにすると、アプリが前に出るたびに確かめるまで記録を隠します（録音と文字起こしは続きます）。")
             }
+            .s64SettingsTap("everyday")
             S25USimpleSection(simple: $simple)
             detailedLink()
         } else {
@@ -1066,9 +1072,10 @@ struct SettingsBackupSection: View {
 
     var body: some View {
         Section {
-            NavigationLink("登録の控え") { BackupView() }
-            NavigationLink("記録の掃除") { CleanupView() }
+            NavigationLink("登録の控え") { BackupView() }.s64SettingsTap("backup")
+            NavigationLink("記録の掃除") { CleanupView() }.s64SettingsTap("cleanup")
             Button("今年の分を書き出す") {
+                Tally.add("s64.settings.export")
                 exportNote = "書き出しています…"
                 Task {
                     do {
@@ -1117,6 +1124,7 @@ extension SettingsView {
         } footer: {
             Text("Face ID をオンにすると、アプリが前に出るたびに確かめるまで記録を隠します（録音と文字起こしは続きます）。")
         }
+        .s64SettingsTap("everyday")
         // 休日の知らせ・時計の外出モード・映画館で休む（2026-11-21。s19。Holiday.swift）
         HolidaySettingsSection()
         // 写真から仕事のまとめを拾う（初めはオフ。2026-11-27。s34 の 円1。S34AViews.swift）

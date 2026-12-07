@@ -173,7 +173,7 @@ struct S25UCheckMainSection: View {
     var body: some View {
         Section {
             NavigationLink("自己点検（実機で動いたか・画面を開いた回数も）") { DiagnosticsView() }
-            NavigationLink("聞き取りの成績") { ListenQualityView() }
+            NavigationLink("聞き取りの成績") { ListenQualityView() }.s64SettingsTap("listenQuality")  // s64（S64Views.swift）
             if pipeline.homePC.features.contains("reports") {
                 NavigationLink("報告の棚（母艦の報告を読む）") { S22ReportsView() }
             }
