@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import hashlib
 import json
@@ -89,8 +90,167 @@ def _num(value) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == value
 
 
-def seg_key(audio: str, start: float, end: float) -> str:
-    return f"{audio}|{float(start):.2f}|{float(end):.2f}"
+def seg_key(audio: str, start: float, end: float, guessed: bool = False) -> str:
+    """区間の名前。補った終わりの区間は終わりの前に GUESS を付ける（"音声|始まり|~終わり"）"""
+    return f"{audio}|{float(start):.2f}|{GUESS if guessed else ''}{float(end):.2f}"
+
+
+# MARK: - 終わりの無い行の終わりを補う（s66。2026-12-08。docs/s66-voice-ends.md）
+#
+# アプリが end を書かない道があり（端末内・iPhone の Haas-ja・クラウド・騒がしい所の補い・PC が 1 モデルのとき）、
+# 2026-12-01〜07 の声の行の 55% に end が無かった。その行は今まで声の特徴を取らなかった。
+# 終わりを「同じ音声の次の行の始まり」と「始まり＋文字数÷CPS＋GUESS_PAD」の短いほうで補い、
+# 測るときは音声の中を VAD（Silero）で見て、終わりを声の切れ目に合わせる（trim_span。始まりは変えない）。
+# 補った区間の名前には印（GUESS）を付け、置き場所では「音声|始まり」だけでも引ける（Vectors）。
+# あとで本物の終わりが付いた行は、本物の終わりで測り直して、補った分を消す（二重に置かない）。
+
+CPS = 4.5               # 1 秒に話す文字数（2026-12-01〜07 の end のある行で、1.5 秒以上かの当たりが 適合 84%・再現 89%）
+GUESS_PAD = 0.3
+GUESS = "~"
+GUESS_FLAG = "endGuess"  # with_ends が補った行に付ける印（記録には書かない）
+GUESS_NEXT = "endNext"   # 同じ音声の次の行の始まり（無ければ None。VAD で終わりを伸ばす上限）
+FILL_VERSION = 1        # 置き場所の "fill": 補った区間まで測り終えた日の版。これより古い日は夜にさかのぼって測る
+TRIM_MIN = 0.5          # VAD で縮めた区間がこれより短ければ、縮めない（声の特徴が取れない長さ）
+
+
+def guess_end(start: float, text, next_start: float | None = None) -> float:
+    """終わりの無い行の終わり: 始まり＋文字数÷CPS＋GUESS_PAD と、同じ音声の次の行の始まりの短いほう"""
+    own = float(start) + len("".join(str(text or "").split())) / CPS + GUESS_PAD
+    if _num(next_start) and float(next_start) > float(start):
+        return min(own, float(next_start))
+    return own
+
+
+def with_ends(parsed: dict | None) -> dict | None:
+    """end の無い行に、補った end と印 GUESS_FLAG を付けた写し（元の記録は変えない）。補う行が無ければ元のまま返す"""
+    if not isinstance(parsed, dict):
+        return parsed
+    starts: dict[str, list[float]] = {}
+    need = False
+    for conversation in parsed.get("conversations") or []:
+        for line in (conversation.get("lines") or []) if isinstance(conversation, dict) else []:
+            if not isinstance(line, dict):
+                continue
+            audio, start = line.get("audio"), line.get("offset")
+            if isinstance(audio, str) and audio and _num(start):
+                starts.setdefault(audio, []).append(float(start))
+                need = need or not _num(line.get("end"))
+    if not need:
+        return parsed
+    for values in starts.values():
+        values.sort()
+    conversations = []
+    for conversation in parsed.get("conversations") or []:
+        if not isinstance(conversation, dict) or not conversation.get("lines"):
+            conversations.append(conversation)
+            continue
+        lines = []
+        for line in conversation["lines"]:
+            if isinstance(line, dict) and not _num(line.get("end")) and isinstance(line.get("audio"), str) \
+                    and line["audio"] and _num(line.get("offset")):
+                start = float(line["offset"])
+                offsets = starts[line["audio"]]
+                j = bisect.bisect_right(offsets, start + 0.005)
+                nxt = offsets[j] if j < len(offsets) else None
+                line = dict(line, end=round(guess_end(start, line.get("text"), nxt), 2),
+                            **{GUESS_FLAG: True, GUESS_NEXT: nxt})
+            lines.append(line)
+        conversations.append(dict(conversation, lines=lines))
+    return dict(parsed, conversations=conversations)
+
+
+def key_start(key) -> str | None:
+    """区間の名前の「音声|始まり」の所"""
+    if not isinstance(key, str):
+        return None
+    parts = key.rsplit("|", 2)
+    return parts[0] + "|" + parts[1] if len(parts) == 3 else None
+
+
+def is_guessed(key) -> bool:
+    return isinstance(key, str) and key.rsplit("|", 1)[-1].startswith(GUESS)
+
+
+def trim_span(start: float, end: float, regions: list[tuple[float, float]] | None,
+              limit: float | None = None) -> tuple[float, float]:
+    """補った区間 [start, end] の終わりを VAD に合わせる（始まりは変えない）。
+    1. 補った終わりの所で声が続いていれば、その声の終わりまで伸ばす（limit＝次の行の始まり・始まり＋CLIP_MAX まで）
+    2. そのあと、終わりの後ろの声の無い所を切る（声が無い・TRIM_MIN 秒未満になるなら、そのまま）
+    試験セットの本物の終わりのある行で、本物の終わりとの差の中央値 0.10 秒・特徴の cos の中央値 0.998（docs/s66-voice-ends.md）"""
+    start, end = float(start), float(end)
+    if not regions:
+        return start, end
+    cap = float(limit) if _num(limit) and float(limit) > start else start + CLIP_MAX
+    hi = end
+    for a, b in regions:
+        if a <= end + 0.05 and b > end:
+            hi = max(hi, min(float(b), cap))
+    inside = [(a, b) for a, b in regions if b > start and a < hi]
+    if not inside:
+        return start, end
+    hi = min(hi, float(inside[-1][1]))
+    return (start, hi) if hi - start >= TRIM_MIN else (start, end)
+
+
+class Vectors(dict):
+    """{区間の名前: 声の特徴}。補った終わりの区間（GUESS の印）は「音声|始まり」だけでも引ける
+    （読む側が自分で seg_key(音声, 始まり, 終わり) を作っても、補った分に当たる）。本物の終わりの区間は名前どおりにだけ引く"""
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._starts: dict[str, str] = {}
+        for key in super().keys():
+            if is_guessed(key):
+                self._starts[key_start(key)] = key
+
+    def __setitem__(self, key, value) -> None:
+        super().__setitem__(key, value)
+        if is_guessed(key):
+            self._starts[key_start(key)] = key
+
+    def __delitem__(self, key) -> None:
+        super().__delitem__(key)
+        start = key_start(key)
+        if start is not None and self._starts.get(start) == key:
+            del self._starts[start]
+
+    def pop(self, key, *default):
+        if super().__contains__(key):
+            value = super().__getitem__(key)
+            del self[key]
+            return value
+        if default:
+            return default[0]
+        raise KeyError(key)
+
+    def update(self, *args, **kwargs) -> None:
+        for key, value in dict(*args, **kwargs).items():
+            self[key] = value
+
+    def exact(self, key) -> bool:
+        return super().__contains__(key)
+
+    def guessed_for(self, key) -> str | None:
+        """同じ「音声|始まり」の補った区間の名前"""
+        return self._starts.get(key_start(key))
+
+    def resolve(self, key) -> str | None:
+        if super().__contains__(key):
+            return key
+        return self._starts.get(key_start(key)) if isinstance(key, str) else None
+
+    def __contains__(self, key) -> bool:
+        return self.resolve(key) is not None
+
+    def __getitem__(self, key):
+        found = self.resolve(key)
+        if found is None:
+            raise KeyError(key)
+        return super().__getitem__(found)
+
+    def get(self, key, default=None):
+        found = self.resolve(key)
+        return super().__getitem__(found) if found is not None else default
 
 
 def label_of(line: dict) -> str | None:
@@ -110,9 +270,10 @@ def label_of(line: dict) -> str | None:
 
 
 def segments(parsed: dict) -> list[dict]:
-    """声の特徴を取る区間（その日の記録の行のうち、長さが範囲に入り、テレビなどの声でないもの）"""
+    """声の特徴を取る区間（その日の記録の行のうち、長さが範囲に入り、テレビなどの声でないもの）。
+    s66: end の無い行は終わりを補って入れる（"guessed": True・名前に GUESS の印。s["line"] は補った写し）"""
     out = []
-    for conversation in parsed.get("conversations") or []:
+    for conversation in (with_ends(parsed) or {}).get("conversations") or []:
         if conversation.get("media"):
             continue
         for line in conversation.get("lines") or []:
@@ -123,8 +284,10 @@ def segments(parsed: dict) -> list[dict]:
                 continue
             if not CLIP_MIN <= float(end) - float(start) <= CLIP_MAX:
                 continue
-            out.append({"key": seg_key(audio, start, end), "audio": audio, "start": float(start), "end": float(end),
-                        "label": label_of(line), "line": line})
+            guessed = bool(line.get(GUESS_FLAG))
+            out.append({"key": seg_key(audio, start, end, guessed), "audio": audio, "start": float(start),
+                        "end": float(end), "label": label_of(line), "line": line, "guessed": guessed,
+                        "limit": line.get(GUESS_NEXT) if guessed else None})
     return out
 
 
@@ -136,8 +299,9 @@ class DayStore:
 
     def __init__(self, home: Path, day: str) -> None:
         self.path = folder(home) / f"{day}.npz"
-        self.vectors: dict[str, np.ndarray] = {}
+        self.vectors: Vectors = Vectors()
         self.bad: set[str] = set()
+        self.fill = 0  # s66: 補った終わりの区間まで測り終えた版（FILL_VERSION）。0 は「まだ」
 
     def load(self) -> "DayStore":
         try:
@@ -147,8 +311,9 @@ class DayStore:
                 keys = [str(k) for k in data["keys"]]
                 vecs = np.asarray(data["vecs"], dtype=np.float32)
                 if len(keys) == len(vecs):
-                    self.vectors = {k: vecs[i] for i, k in enumerate(keys)}
+                    self.vectors = Vectors({k: vecs[i] for i, k in enumerate(keys)})
                 self.bad = {str(k) for k in data["bad"]}
+                self.fill = int(data["fill"]) if "fill" in data.files else 0
         except (OSError, KeyError, ValueError):
             pass
         return self
@@ -161,7 +326,7 @@ class DayStore:
         part = self.path.with_name(self.path.stem + ".part.npz")
         with _lock:
             np.savez(part, keys=np.array(keys, dtype=str), vecs=vecs, bad=np.array(sorted(self.bad), dtype=str),
-                     model=np.array(MODEL))
+                     model=np.array(MODEL), fill=np.array(int(self.fill)))
             os.replace(part, self.path)
 
 
@@ -179,50 +344,80 @@ def prune(home: Path, today: datetime.date | None = None) -> int:
 
 
 def update_day(home: Path, store, day: str, find_audio: Callable[[str], Path | None],
-               embed: Callable[[Path, list[tuple[float, float]]], list], deadline: float | None = None) -> dict | None:
-    """その日のまだ測っていない区間を測って置く。記録が無ければ None。数だけを返す"""
+               embed: Callable[[Path, list[tuple[float, float]]], list], deadline: float | None = None,
+               vad: Callable[[Path], list | None] | None = None, yield_to: Callable[[], bool] | None = None) -> dict | None:
+    """その日のまだ測っていない区間を測って置く。記録が無ければ None。数だけを返す。
+    s66: 終わりを補った区間は、vad(音声のファイル) → 声のある区間 があれば、終わりを声の切れ目に合わせて測る（trim_span。始まりは変えない）。
+    同じ「音声|始まり」の補った区間があるのに本物の終わりが付いた区間は、本物の終わりで測り直し、補った分を消す。
+    yield_to() が真になったら（文字起こしの仕事が待っている）、音声 1 つごとの切れ目で止める"""
     parsed = store.day(day) if store is not None else None
     if parsed is None:
         return None
     ds = DayStore(home, day).load()
+    bad_starts = {key_start(k) for k in ds.bad if is_guessed(k)}
     todo: dict[str, list[dict]] = {}
     for s in segments(parsed):
-        if s["key"] in ds.vectors or s["key"] in ds.bad:
+        if s["guessed"]:
+            if s["key"] in ds.vectors or s["key"] in ds.bad or key_start(s["key"]) in bad_starts:
+                continue  # 補った区間は「音声|始まり」で見る（補い方の元の行が変わっても測り直さない）
+        elif ds.vectors.exact(s["key"]) or s["key"] in ds.bad:
             continue
         todo.setdefault(s["audio"], []).append(s)
-    added = bad = missing = unsaved = 0
+    added = bad = missing = unsaved = replaced = trimmed = 0
     stopped = False
     for audio, segs in todo.items():
-        if deadline is not None and time.time() > deadline:
+        if deadline is not None and time.time() > deadline or (yield_to is not None and yield_to()):
             stopped = True
             break
         path = find_audio(audio)
         if path is None:
             missing += len(segs)  # 音声が残っていない（後で届くことがあるので、測れなかった印は付けない）
             continue
+        regions = None
+        if vad is not None and any(s["guessed"] for s in segs):
+            try:
+                regions = vad(path)
+            except Exception:  # noqa: BLE001 — VAD が使えなければ、補った区間をそのまま測る
+                regions = None
+        ranges = []
+        for s in segs:
+            span = trim_span(s["start"], s["end"], regions, s["limit"]) if s["guessed"] else (s["start"], s["end"])
+            trimmed += span != (s["start"], s["end"])
+            ranges.append(span)
         try:
-            got = embed(path, [(s["start"], s["end"]) for s in segs])
+            got = embed(path, ranges)
         except Exception:  # noqa: BLE001 — 読めない音声は飛ばす
             got = [None] * len(segs)
         for s, vector in zip(segs, list(got) + [None] * (len(segs) - len(got))):
             if vector is None or len(vector) == 0:
                 ds.bad.add(s["key"])
                 bad += 1
-            else:
-                ds.vectors[s["key"]] = np.asarray(vector, dtype=np.float32)
-                added += 1
-                unsaved += 1
+                continue
+            if not s["guessed"]:
+                old = ds.vectors.guessed_for(s["key"])
+                if old is not None:
+                    del ds.vectors[old]  # 本物の終わりが付いた: 補った分は消す（同じ行を二重に置かない）
+                    replaced += 1
+            ds.vectors[s["key"]] = np.asarray(vector, dtype=np.float32)
+            added += 1
+            unsaved += 1
         if unsaved >= SAVE_EVERY:
             ds.save()
             unsaved = 0
-    if added or bad:
+    if not stopped and ds.fill < FILL_VERSION:
+        ds.fill = FILL_VERSION  # 補った区間まで見終えた日（音声がもう無い区間は数えない）
         ds.save()
-    return {"added": added, "bad": bad, "missing": missing, "total": len(ds.vectors), "stopped": stopped}
+    elif added or bad:
+        ds.save()
+    return {"added": added, "bad": bad, "missing": missing, "total": len(ds.vectors), "stopped": stopped,
+            "replaced": replaced, "trimmed": trimmed}
 
 
 def cached_embed(home: Path, day: str, name: str | None, path: Path, ranges: list[tuple[float, float]],
-                 embed: Callable) -> list:
-    """置き場所にある区間はそのまま返し、無い区間だけを測る（sameperson.py の 1 日の組を作り直すときに使う）"""
+                 embed: Callable, guessed: set[str] | None = None) -> list:
+    """置き場所にある区間はそのまま返し、無い区間だけを測る（sameperson.py の 1 日の組を作り直すときに使う）。
+    s66: 置き場所は「音声|始まり」でも補った区間に当たる。guessed（終わりを補った行の「音声|始まり」）の区間は
+    測っても置かない（置くのは update_day。VAD で縮めた形で置くため）"""
     ds = DayStore(home, day).load() if name else None
     out: list = [None] * len(ranges)
     need: list[int] = []
@@ -234,11 +429,14 @@ def cached_embed(home: Path, day: str, name: str | None, path: Path, ranges: lis
             need.append(i)
     if need:
         got = embed(path, [ranges[i] for i in need])
+        saved = False
         for i, vector in zip(need, got):
             out[i] = vector
-            if ds is not None and vector is not None and len(vector) > 0:
-                ds.vectors[seg_key(name, *ranges[i])] = np.asarray(vector, dtype=np.float32)
-        if ds is not None:
+            key = seg_key(name, *ranges[i]) if name else None
+            if ds is not None and vector is not None and len(vector) > 0 and key_start(key) not in (guessed or set()):
+                ds.vectors[key] = np.asarray(vector, dtype=np.float32)
+                saved = True
+        if ds is not None and saved:
             ds.save()
     return out
 
@@ -534,27 +732,47 @@ def stale_days(home: Path, store, today: datetime.date | None = None, days: int 
     return out
 
 
+def unfilled_days(home: Path, today: datetime.date | None = None, days: int = REDO_DAYS) -> list[str]:
+    """s66: 直近 days 日のうち、置き場所が今の型なのに、補った終わりの区間をまだ見終えていない日（新しい日から）"""
+    today = today or datetime.date.today()
+    out = []
+    for back in range(days):
+        day = (today - datetime.timedelta(days=back)).isoformat()
+        path = folder(home) / f"{day}.npz"
+        if not path.is_file():
+            continue
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                if str(data["model"]) == MODEL and (int(data["fill"]) if "fill" in data.files else 0) < FILL_VERSION:
+                    out.append(day)
+        except (OSError, KeyError, ValueError):
+            continue
+    return out
+
+
 def night_days(home: Path, store, today: datetime.date | None = None) -> int:
-    """夜の流れで測る日数。前の型の日が残っていれば REDO_DAYS、無ければ WINDOW"""
-    return REDO_DAYS if stale_days(home, store, today) else WINDOW
+    """夜の流れで測る日数。前の型の日か、補った終わりの区間をまだ見ていない日（s66）が残っていれば REDO_DAYS、無ければ WINDOW。
+    さかのぼる夜は quality.py が VOICES_REDO_BUDGET 秒まで・文字起こしの仕事が来たら止めるので、30 日ぶんは何晩かに分かれる"""
+    return REDO_DAYS if stale_days(home, store, today) or unfilled_days(home, today) else WINDOW
 
 
 def update_recent(home: Path, store, find_audio, embed, days: int, budget: float,
-                  today: datetime.date | None = None) -> dict:
+                  today: datetime.date | None = None, vad: Callable[[Path], list | None] | None = None,
+                  yield_to: Callable[[], bool] | None = None) -> dict:
     """直近 days 日の、まだ測っていない区間を新しい日から測る（budget 秒まで）。足した数の合計を返す"""
     today = today or datetime.date.today()
     deadline = time.time() + budget
-    total = {"added": 0, "bad": 0, "missing": 0, "stopped": False}
+    total = {"added": 0, "bad": 0, "missing": 0, "stopped": False, "replaced": 0, "trimmed": 0}
     for back in range(days):
-        if time.time() > deadline:
+        if time.time() > deadline or (yield_to is not None and yield_to()):
             total["stopped"] = True
             break
         day = (today - datetime.timedelta(days=back)).isoformat()
-        got = update_day(home, store, day, find_audio, embed, deadline)
+        got = update_day(home, store, day, find_audio, embed, deadline, vad=vad, yield_to=yield_to)
         if got is None:
             continue
-        for key in ("added", "bad", "missing"):
-            total[key] += got[key]
+        for key in ("added", "bad", "missing", "replaced", "trimmed"):
+            total[key] += got.get(key, 0)
         total["stopped"] = total["stopped"] or got["stopped"]
     prune(home, today)
     return total

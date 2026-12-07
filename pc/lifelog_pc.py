@@ -2786,8 +2786,10 @@ def start_v6(threads: int) -> None:
     except Exception as error:  # noqa: BLE001
         log(f"s34 の見回りを始められませんでした: {type(error).__name__}")
     # 2026-11-13（施策 9・10・11）: 夜の流れ（品質の記録・同じ人かも・夜の読み直し。quality.py）
+    # s66（2026-12-08）: 終わりの無い行の区間は、Silero VAD で終わりを声の切れ目に合わせてから測る（voices.trim_span）
     quality.start(HOME, App.records, App.jobs, lambda: mothership.home(load_config()),
-                  lambda p, r: extra_model("speaker", 1).embed(load_audio(p.read_bytes()), r), log)
+                  lambda p, r: extra_model("speaker", 1).embed(load_audio(p.read_bytes()), r), log,
+                  vad=lambda p: extra_model("vad", 1).regions(load_audio(p.read_bytes())))
     try:  # 2026-12-03（s51）: Opus のまとめ読み（deepread.py。claude-config.json の "deep_read": false で止める）
         deepread.start(HOME, App.records, lambda: mothership.home(load_config()), log)
     except Exception as error:  # noqa: BLE001

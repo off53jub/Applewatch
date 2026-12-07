@@ -3265,6 +3265,8 @@ final class Pipeline {
             return []
         }
         var entries: [(offset: TimeInterval?, text: String, score: Double?)] = local.map { ($0.offset, $0.text, nil) }
+        // 行ごとの、文字起こしの区切りの終わり（entries と同じ並び。分からなければ nil。s66: 行の end を必ず書くため）
+        var entryEnds: [TimeInterval?] = local.map { $0.end > $0.offset ? $0.end : nil }
         lastEngine = "端末内"
         // 同じ機器の直前の区切りから続いているなら、その終わりの文を文脈として渡す
         let previous = lastTranscript[fromWatch].flatMap { start.timeIntervalSince($0.end) < 90 ? $0.text : nil }
@@ -3374,6 +3376,7 @@ final class Pipeline {
                 }
                 pcLines = ensemble ? lines : nil
                 entries = lines.map { ($0.offset, $0.text, nil) }
+                entryEnds = lines.map { $0.end }
                 second = lines.map(\.cloudLine)
                 usedHaas = true
                 if ensemble { NightlyRecheck.markEnsembleDone(url.lastPathComponent) }
@@ -3384,6 +3387,7 @@ final class Pipeline {
             do {
                 let lines = try await SpanClock.time("haas.transcribe") { try await haas.transcribe(url, segments: haasSegments) }
                 entries = lines.map { ($0.offset, $0.text, nil) }
+                entryEnds = Array(repeating: nil, count: lines.count)
                 second = lines
                 lastEngine = "Haas-ja（iPhone 内）"
                 usedHaas = true
@@ -3424,6 +3428,7 @@ final class Pipeline {
                         }
                     }
                     entries = checked.map { ($0.offset, $0.text, $0.score) }
+                    entryEnds = Array(repeating: nil, count: checked.count)
                     second = checked
                 }
             } catch CloudTranscriber.Failure.limited {
@@ -3461,6 +3466,7 @@ final class Pipeline {
             if !extra.isEmpty {
                 let merged = (primary + extra).sorted { ($0.offset ?? 0) < ($1.offset ?? 0) }
                 second = merged
+                entryEnds = S66LineEnds.carry(oldOffsets: entries.map(\.offset), oldEnds: entryEnds, to: merged.map(\.offset))
                 entries = merged.map { ($0.offset, $0.text, nil) }
                 supplemented = extra.count
                 // 補った行は PC の多数決を通っていないので、行ごとの確からしさは端末内との見比べに戻す
@@ -3571,6 +3577,10 @@ final class Pipeline {
             guard let pcLines, pcLines.count == entries.count else { return nil }
             return pcLines[i].end > offsets[i] ? pcLines[i].end : nil
         }
+        // s66: 記録に書く行の終わり。PC の多数決の終わりが無い行も、区切りの終わり・声の区間・文字数から必ず入れる
+        // （家の PC が行の声の特徴を取れるように。話し手の当て方には今までどおり knownEnds だけを渡す）
+        let writtenEnds = S66LineEnds.ends(offsets: offsets, known: entryEnds, texts: entries.map(\.text),
+                                           voice: voice, duration: duration)
         var names = await speakerNames(for: offsets, in: url, context: places.context(at: start),
                                        selfLevel: officeFilter.selfLevel(watch: fromWatch),
                                        expected: expectedSpeakers(at: start, fromWatch: fromWatch),
@@ -3637,7 +3647,11 @@ final class Pipeline {
             }
             line.sound = SoundScene.label(from: offsets[i], to: end, in: scene)
             if noisy { line.noisy = true }
-            if i < knownEnds.count, let known = knownEnds[i] { line.end = (known * 100).rounded() / 100 }
+            if i < knownEnds.count, let known = knownEnds[i] {
+                line.end = (known * 100).rounded() / 100
+            } else if i < writtenEnds.count {
+                line.end = writtenEnds[i]
+            }
             // 時計のこすれ・風の音が強かった行は、確からしさを下げる（確かめたほうがよい行に入りやすくなる）
             if let soundCheck, soundCheck.rubbed(from: offsets[i], to: end) {
                 line.rubbed = true
@@ -3770,6 +3784,9 @@ final class Pipeline {
             return pc[i].end > offsets[i] ? pc[i].end : nil
         }
         let ends = entries.indices.map { i in i + 1 < offsets.count ? offsets[i + 1] : max(duration, offsets[i]) }
+        // s66: PC が 1 モデルのとき（多数決でない）も、PC の行の終わりを記録に書く
+        let writtenEnds = S66LineEnds.ends(offsets: offsets, known: pc.map { $0.end }, texts: entries.map(\.text),
+                                           voice: nil, duration: duration)
         let heard = entries.indices.map { i -> Merger.Heard in
             // 金額・株数・日付などの漢数字は算用数字にそろえる
             let text = NumberStyle.normalize(entries[i].text)
@@ -3784,7 +3801,11 @@ final class Pipeline {
             if let first = line.original, !by.isEmpty {
                 line.history = [.init(at: .now, by: by.joined(separator: "・"), from: first)]
             }
-            if let known = knownEnds[i] { line.end = (known * 100).rounded() / 100 }
+            if let known = knownEnds[i] {
+                line.end = (known * 100).rounded() / 100
+            } else if i < writtenEnds.count {
+                line.end = writtenEnds[i]
+            }
             if ensemble, sameCount, (pc[i].confidence ?? 1) < HomePC.cloudVoteBelow,
                pc[i].votes.values.filter({ !$0.isEmpty }).count >= 2 {
                 line.votes = pc[i].votes
