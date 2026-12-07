@@ -21,6 +21,9 @@
 - 2026-11-22（s21。s21pc.py・plaudmatch.py）: 省ける "plaud_match"（PLAUD と記録の行の文字の合い方 0〜1・null は測れない）・
   "plaud_match_lines"（比べた行の数）・"novoice_sampled"・"novoice_had_voice"（時計が「声が無い」と捨てるはずの区切りの印つきの数と、
   そのうち本当は声があった数。add_today で足す）。新しい区切りが待っているあいだは夜の流れを 1 分おく（jobfirst.py）。
+- 2026-12-08（s65 第 2 段。s65night.py）: 夜の流れの最後に「声 → 人の影」（HOME/s65voice/<昨日>.json と登録 enroll.npz）。
+  記録・アプリの口は変えない。省ける "s65voice"（会話・単位・固まり・行・決めた・分からない・候補つき・アプリの札との食い違いの数）。
+  config.json の "voice_s65_shadow": false で止まる。
 """
 
 from __future__ import annotations
@@ -209,7 +212,8 @@ def judge_stats(home: Path, day: str, base: Path | None) -> dict:
     return values
 
 
-def run_night(today: datetime.date | None = None, steps: tuple = ("judge", "voices", "sameperson", "night")) -> dict:
+def run_night(today: datetime.date | None = None,
+              steps: tuple = ("judge", "voices", "sameperson", "night", "s65voice")) -> dict:
     """昨日の分の夜の流れ（済んだ段は飛ばす）。数だけを返す"""
     home = State.home
     if home is None:
@@ -263,6 +267,18 @@ def run_night(today: datetime.date | None = None, steps: tuple = ("judge", "voic
             _mark_done(home, day, "night")
         except Exception as error:  # noqa: BLE001
             log(f"夜の読み直しをできませんでした: {type(error).__name__}")
+    if "s65voice" in steps and "s65voice" not in done:
+        # s65 第 2 段（2026-12-08）: 声 → 人の新しい決め方を影で回す（HOME/s65voice/ にだけ書く。記録・アプリの口は変えない。
+        # 声の特徴は置いてある分だけ・新しく測らない。config.json の "voice_s65_shadow": false で止まる）。最後の段に置く
+        try:
+            import s65night
+
+            got = s65night.nightly(home, State.store, today, log, update_day=update_day)
+            if got is not None:
+                out["s65voice"] = got.get("decided", 0)
+            _mark_done(home, day, "s65voice")
+        except Exception as error:  # noqa: BLE001 — 影が失敗しても、ほかの夜の段は済んでいる
+            log(f"s65 声の影を作れませんでした: {type(error).__name__}")
     return out
 
 
