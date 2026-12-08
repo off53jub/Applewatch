@@ -197,6 +197,7 @@ extension Pipeline {
         // 2026-11-16: 家の PC が置き場所の声の特徴で見比べていれば、その答えを使う（音声を送らない・測り直さない）
         if homePC.features.contains(SpeakerCheck.feature) {
             await applyPCSpeakerCheck()
+            await applyPCVoiceCands()  // s68: 夜の声の影の候補（同じ所・同じ間隔で。S68VoiceCands.swift。札は変えない）
             return
         }
         let refs = await pcReferences()

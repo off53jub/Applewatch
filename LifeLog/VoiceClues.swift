@@ -61,9 +61,12 @@ extension Pipeline {
 
     /// 声ごとの手がかり。記録を新しい日から1回だけ読む。
     /// talkLimit は集める会話の数（0 なら集めない）。予定と声の近さは、それぞれ withCalendar・withVoice のときだけ調べる。
+    /// withPCCands: 家の PC の夜の声の候補（s68。名前の無い声の行に付いたもの）を「声が近い（0.63）」として混ぜる。
+    /// 人物N のページ（PersonView・UnnamedVoicesView）だけが true で呼ぶ
     func voiceClues(for ids: Set<String>, talkLimit: Int = 5, withCalendar: Bool = true,
-                    withVoice: Bool = true) async -> [String: VoiceClues] {
+                    withVoice: Bool = true, withPCCands: Bool = false) async -> [String: VoiceClues] {
         guard !ids.isEmpty else { return [:] }
+        let pcGuesses: [String: [S68VoiceGuess]] = withPCCands ? pcVoiceGuesses(for: ids) : [:]
         var talks: [String: [VoiceTalk]] = [:]
         var called: [String: [String: Int]] = [:]
         /// 自分で名乗った名前（「田中と申します」「田中です、よろしく」）
@@ -161,6 +164,10 @@ extension Pipeline {
             if withVoice, let voice = await voiceSuggestion(for: id), voice.distance <= Self.voiceShowLimit {
                 let close = voice.distance <= Self.voiceCloseLimit
                 add(voice.name, reason: close ? "声がよく似ている" : "声が少し似ている", score: close ? 4 : 2, target: voice.id)
+            }
+            // s68: 家の PC の夜の声の候補（名前のある人だけ・点は下限 0.35 以上・自分は出さない。S68VoiceCands.swift）
+            for guess in pcGuesses[id] ?? [] where guess.target != id {
+                add(guess.name, reason: guess.reason, score: S68VoiceCands.rank(guess), target: guess.target)
             }
             list.sort { $0.score > $1.score }
             let lines = (talks[id] ?? []).flatMap(\.lines).map(\.line.text)

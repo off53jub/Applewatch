@@ -223,6 +223,7 @@ import tcstyle  # K-TC（2026-11-28）: トータルコーデのアプリとの�
 import s36pwork  # s36（2026-11-28。担当 p）: GET /s36・POST /s36/stop（K36-1・K36-3。K36-2 は s35pwork.py・K36-4 は askmother.py）
 import s34pwork  # s34（2026-11-27。担当 p）: GET /s34・s34p_status.json・自6〜自9（声の見本を確かな場面から・影を機械の物差しで本番に・仮の数。s34pwork.py・s34pvoice.py・s34pswitch.py）
 import s32pwork  # s32（2026-11-27。担当 p）: 知7・知8・知9（仕事の言葉のヒント・番号の候補・会議の出席者。s32pwork.py・s32pnumbers.py）
+import s68cands  # s68（2026-12-08）: GET /voice-cands（夜の声の影の候補をアプリへ。読むだけ。s68cands.py）
 import s29pc  # s29（2026-11-27。担当 P）: 声を分ける・当てる（声2・3・5・6・7・9・12・13・17・19・22・25・26。中身は s29p*.py）
 
 VERSION = 10
@@ -2367,6 +2368,7 @@ def features(engines: list | None = None) -> list[str]:
     found.extend(tcstyle.features(mothership.home(load_config())))  # K-TC: "style"（トータルコーデの窓口。tcstyle.py）
     # s29: s29groups・s29answers・s29gates・s29canonical（声を分ける・当てる。s29pc.py）
     found.extend(s29pc.features())
+    found.extend(s68cands.features())  # s68: "voicecands"（GET /voice-cands）
     # 版 10: 時計の外の道（GET /watch-route）。別の受け口が動いているときだけ
     if watchroute.running():
         found.append("watchroute")
@@ -3261,6 +3263,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in s27pwork.GETS:  # s27 K5: GET /work・/work/confirm・/work/ask・/work-board（s27pwork.py）
             if self.authorized():
                 s27pwork.http_get(self, path, url.query, mothership.home(load_config()))
+            return
+        if path in s68cands.GETS:  # s68: GET /voice-cands?day=（夜の声の影の候補。置き場所を読むだけ。s68cands.py）
+            if self.authorized():
+                s68cands.http_get(self, url.query, HOME, App.records)
             return
         if path in s23pc.GETS:  # s23 試4: GET /s23/checks（s22 の 7 つを新しい版で 1 回ずつ呼んだ結果）
             if self.authorized():
