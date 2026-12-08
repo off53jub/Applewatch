@@ -242,6 +242,8 @@ struct ConversationsView: View {
         let id = UUID()
         let line: ConversationLog.Line
         let next: ConversationLog.Line?
+        /// s68: 「◯◯さんかも」から開いたときの、家の PC の声の候補
+        var suggested: S68Hint? = nil
     }
 
     private static let timeFormatter: DateFormatter = {
@@ -349,7 +351,8 @@ struct ConversationsView: View {
             EditLineView(line: target.line) { conversations = load() }
         }
         .sheet(item: $fixing) { fix in
-            SpeakerFixView(line: fix.line, next: fix.next, context: pipeline.places.context(at: fix.line.time)) {
+            SpeakerFixView(line: fix.line, next: fix.next, context: pipeline.places.context(at: fix.line.time),
+                           suggested: fix.suggested) {
                 conversations = load()
             }
         }
@@ -378,11 +381,14 @@ struct ConversationsView: View {
         }
     }
 
-    /// 1 行（押すとその場面から再生・長押しで直す・左に払うと話者と文字）
+    /// 1 行（押すとその場面から再生・長押しで直す・左に払うと話者と文字）。
+    /// s68: 家の PC の声の候補の 1 位が今の札と違う行は、下に小さく「◯◯さんかも」（押すと話者を直す画面を、その人を上に出して開く）
+    @ViewBuilder
     private func lineRow(_ conversation: ConversationLog.Conversation, l: Int, key: String) -> some View {
         let line = conversation.lines[l]
         let next = conversation.lines[(l + 1)...].first { $0.audio == line.audio }
-        return row(line, key: key)
+        let hint: S68Hint? = voiceHint(line)
+        row(line, key: key)
             .listRowSeparator(.hidden)  // 吹き出しなので、行の線は引かない（s22 の 見9）
             .contextMenu {
                 Button("話者を直す", systemImage: "person.crop.circle.badge.questionmark") {
@@ -418,6 +424,18 @@ struct ConversationsView: View {
                 }
                 .tint(LL.warn)
             }
+        if let hint {
+            S68HintRow(hint: hint) { fixing = Fix(line: line, next: next, suggested: hint) }
+                .listRowSeparator(.hidden)
+        }
+    }
+
+    /// s68: その行の「◯◯さんかも」（候補が無い・1 位が今の札と同じ・点が低い・自分・名前の無い人なら nil。S68VoiceCands.swift）
+    private func voiceHint(_ line: ConversationLog.Line) -> S68Hint? {
+        let cands = S68CandStore.cands(for: line, on: day)
+        guard !cands.isEmpty else { return nil }
+        return S68VoiceCands.hint(current: line.speakerID, media: line.media != nil, cands: cands,
+                                  named: S68VoiceCands.namedLookup(pipeline.people))
     }
 
     private func load() -> [ConversationLog.Conversation] {

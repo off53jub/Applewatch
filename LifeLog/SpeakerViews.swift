@@ -680,7 +680,7 @@ struct PersonView: View {
         .task(id: person?.name) {
             guard person?.isSelf == false else { return }
             let named = person?.isNamed == true
-            clues = await pipeline.voiceClues(for: [id], withCalendar: !named, withVoice: !named)[id] ?? .init()
+            clues = await pipeline.voiceClues(for: [id], withCalendar: !named, withVoice: !named, withPCCands: !named)[id] ?? .init()
         }
         .confirmationDialog("この人のこれまでの行を消しますか？", isPresented: $confirmRemove,
                             titleVisibility: .visible) {
@@ -793,6 +793,10 @@ struct PersonView: View {
 
     /// 名前の候補を選ぶ。ほかの人にまとめたら、この人はいなくなるので画面を閉じる。
     private func pick(_ candidate: Pipeline.NameCandidate) {
+        if S68VoiceCands.isVoiceCand(candidate.reasons) {  // s68: 家の PC の声の候補を押した（押すとそのまま直る）
+            Tally.add("s68.cand.tap")
+            Tally.add("s68.cand.fix")
+        }
         naming = true
         Task {
             await pipeline.applyName(candidate, to: id)
@@ -988,6 +992,8 @@ struct SpeakerFixView: View {
     let next: ConversationLog.Line?
     /// その時いた場（候補の並び順に使う）
     let context: SpeakerLabeler.Context?
+    /// s68: 家の PC の声の候補（会話の行の「◯◯さんかも」から開いたとき）。その人を上に出すだけで、押すまで直さない
+    var suggested: S68Hint? = nil
     var onDone: () -> Void
 
     @State private var scope: Pipeline.SpeakerFix = .sameVoice
@@ -1015,6 +1021,18 @@ struct SpeakerFixView: View {
                 }
                 .pickerStyle(.segmented)
                 Text(scopeHint).font(.caption).foregroundStyle(LL.dim)
+                if let suggested {
+                    Button {
+                        apply(suggested.id)
+                    } label: {
+                        Label("「\(suggested.name)」にする（声の候補 \(String(format: "%.2f", suggested.score))）",
+                              systemImage: "waveform.badge.magnifyingglass")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(working)
+                    Text("家の PC が夜に、声の近さから選んだ候補です（仮）。違えば下から選んでください。")
+                        .font(.caption).foregroundStyle(LL.dim)
+                }
             }
             .padding(.horizontal)
             PersonPicker(exclude: line.speakerID, context: context) { id in apply(id) }
@@ -1042,7 +1060,8 @@ struct SpeakerFixView: View {
                 }
             }
         }
-        .onAppear { if oldIsUnnamed { scope = .everywhere } }
+        // s68: 声の候補から開いたときは「この行だけ」から（人物N のまま全部をまとめない。範囲は変えられる）
+        .onAppear { if suggested != nil { scope = .line } else if oldIsUnnamed { scope = .everywhere } }
     }
 
     private var scopeHint: String {
@@ -1054,6 +1073,7 @@ struct SpeakerFixView: View {
     }
 
     private func apply(_ id: String) {
+        if let suggested, suggested.id == id { Tally.add("s68.cand.fix") }  // s68: 声の候補の人に直した
         working = true
         Task {
             await pipeline.fixSpeaker(of: line, next: next, to: id, scope: scope)
@@ -1208,6 +1228,10 @@ struct UnnamedVoicesView: View {
                     } else {
                         ForEach(clues[item.person.id]?.candidates ?? []) { candidate in
                             NameCandidateRow(candidate: candidate) {
+                                if S68VoiceCands.isVoiceCand(candidate.reasons) {  // s68: 家の PC の声の候補（押すとそのまま直る）
+                                    Tally.add("s68.cand.tap")
+                                    Tally.add("s68.cand.fix")
+                                }
                                 apply(item.person.id) { await pipeline.applyName(candidate, to: item.person.id) }
                             }
                         }
@@ -1231,7 +1255,7 @@ struct UnnamedVoicesView: View {
         .navigationTitle("人物Nを整理")
         .countsOpen("unnamedVoices")
         .task(id: list.map(\.id)) {
-            clues = await pipeline.voiceClues(for: Set(list.map(\.id)), talkLimit: 0)
+            clues = await pipeline.voiceClues(for: Set(list.map(\.id)), talkLimit: 0, withPCCands: true)
         }
         .onDisappear { player.stop() }
         .sheet(item: $picking) { pick in
