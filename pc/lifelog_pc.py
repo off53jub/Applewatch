@@ -3184,6 +3184,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         url = urlparse(self.path)
         path = url.path
+        if path == "/":
+            # s67: 自動の入れ替えの「起動の確かめ」（updater.health_command）が聞く所。合言葉なしで、名前と番号だけ返す。
+            # 前は 404 だったので、新しい版が動いていても「答えなかった」として前の版に戻していた（2026-12-08 に 3 回）
+            self.send_json(200, {"app": "LifeLogPC", "build": BUILD})
+            return
         if path == "/dash":
             self.dash(url, "GET")
             return

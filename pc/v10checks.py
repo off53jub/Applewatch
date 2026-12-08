@@ -317,6 +317,12 @@ def check_routes(main) -> int:
         hello = home_client.call("GET", "/hello")
         ok = hello[0] == 200 and "watchroute" in (hello[1].get("features") or []) and hello[1].get("version") == main.VERSION
         failed += say(ok, f"/hello: 版 {hello[1].get('version')}・features に watchroute")
+        # s67: 起動の確かめ（updater.health_command）と同じ聞き方 = 合言葉なしの GET /。名前と番号だけが返る
+        import urllib.request
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=5) as r:
+            root = (r.status, json.loads(r.read().decode("utf-8")))
+        ok = root == (200, {"app": "LifeLogPC", "build": main.BUILD})
+        failed += say(ok, f"合言葉なしの GET / は名前と番号だけ（起動の確かめが聞く所）: {root}")
 
         # 13. 見守りの画面（時計の合言葉は出さない）
         info = watchroute.dash_info()
