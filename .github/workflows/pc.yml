@@ -344,7 +344,7 @@ jobs:
             --hidden-import httpx2 --hidden-import httpcore2._sync.http2 --collect-submodules h2 \
             --hidden-import hpack --hidden-import hyperframe \
             --hidden-import claude --hidden-import v11checks \
-            --hidden-import quality --hidden-import judgecheck --hidden-import sameperson --hidden-import nightreview \
+            --hidden-import quality --hidden-import judgecheck --hidden-import sameperson --hidden-import nightreview --hidden-import s68cands \
             --collect-all anthropic --collect-submodules httpx2 --collect-submodules httpcore2 \
             --collect-submodules opentelemetry --copy-metadata opentelemetry-api \
             --hidden-import cryptography.hazmat.primitives.asymmetric.ec \
