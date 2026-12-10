@@ -7,6 +7,9 @@
   あとから同じ会話に行が増えたら、増えた会話をもう一度見る（前に知らせたものとは重ねない）。
 - Claude には、その会話の行（番号・時刻・話し手・文）だけを渡す。答えは JSON の形（SCHEMA）で、行の番号と
   その行の言葉そのまま（quote）を必ず付けさせる。quote がその行（と前後1行）に無いものは捨てる（接地）。
+- s69（2026-12-10）: 何をするのか分からないものは残さない。Claude に対象の名前（target）を書かせ、空・指す言葉だけ
+  （「これ」「このあたり」「1個だけ」）・会話に無い名前・成り行き待ち（「連絡をもらったら」で期限なし）は捨てる。
+  直す前に拾ったものも、GET /promises-now には出さない（台帳には残す）。
 - 重ねない: 前に拾ったもの（7 日）・アプリの頼まれごと帳（ドライブの「同期/頼まれごと帳.json」。同じ日のもの）・
   その日の 1 日のまとめの「やること」（記録の summary.todos）とよく似たもの（TaskBook.similar と同じ比べ方）は足さない。
 - アプリの設定（POST /promises/settings）を守る: 「会話のあとに約束を知らせる」（on）・「Claude を使う」（claude）・
@@ -81,6 +84,13 @@ SYSTEM = (
     "- who は相手（頼んだ人・頼まれた人・約束した相手）の呼び名で、行の話し手か文にある名前だけ。"
     "分からなければ空にします。「人物」と数字の名前は書きません。\n"
     "- what は、することを短く（30 文字まで）。due は、言われた期限を言われたとおりに（無ければ空）。\n"
+    "- what だけを読んで、何をするのかが分かるものだけを拾います。「これやるわ」「このあたり確認しておきます」"
+    "「1個だけ確認させてください」「聞いてみます」「やってみて」のように、何を・何についてなのかが会話の中で"
+    "名前で言われていないものは拾いません。前後の行で名前が言われていれば、what にその名前を入れます。\n"
+    "- target は、することの対象（資料・画面・物・用件などの名前）を、会話に出てきた言葉のまま（20 文字まで）。"
+    "「これ」「それ」「このあたり」「全部」「例の件」のような指すだけの言葉しか無ければ、空にします。\n"
+    "- 「連絡が来たら」「決まったら」「進展があれば」のように、相手や成り行きを待つだけで、いつ動くかが"
+    "決まっていないものは拾いません。\n"
     "- 答えは JSON だけです。"
 )
 SCHEMA = {
@@ -89,11 +99,12 @@ SCHEMA = {
         "type": "object",
         "properties": {"line": {"type": "integer"}, "quote": {"type": "string"},
                        "kind": {"type": "string", "enum": list(KINDS)}, "who": {"type": "string"},
-                       "what": {"type": "string"}, "due": {"type": "string"}},
-        "required": ["line", "quote", "kind", "who", "what", "due"], "additionalProperties": False}}},
+                       "what": {"type": "string"}, "target": {"type": "string"},
+                       "due": {"type": "string"}},
+        "required": ["line", "quote", "kind", "who", "what", "target", "due"], "additionalProperties": False}}},
     "required": ["items"], "additionalProperties": False,
 }
-TOKENS = 1500
+TOKENS = 3000  # s69: 1500 では長い会話（59 行・139 行）で答えが途中で切れた（2026-12-10 に実物で）
 TIMEOUT = 60.0
 
 _quality_lock = threading.Lock()
@@ -208,10 +219,41 @@ def _clip(value, limit: int) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
 
 
+# s69（2026-12-10）: 「これを自分がやる」「このあたりができるか確認する」「1個だけ確認する」のように、
+# 何をするのかが読んでも分からないものは、タスクとして成り立たないので残さない（本人の指摘）。
+_POINT = "これ|それ|あれ|こっち|そっち|あっち|こちら|そちら|あちら"
+_POINT_ADJ = "この|その|あの|例の|さっきの|先ほどの"
+_EMPTY_NOUN = ("やつ|もの|こと|件|話|あたり|辺|へん|点|部分|感じ|全部|全て|すべて|いろいろ|色々|あれこれ|対応|作業|確認|"
+               "連絡|質問|内容|状況|[1１一]?[個つ点件]|ひとつ|自分|私|俺|僕")
+_POINTING = re.compile(rf"(?:{_POINT})(?:の(?:{_EMPTY_NOUN}))?(?:を|は|が|も|って|、|$)|(?:{_POINT_ADJ})(?:{_EMPTY_NOUN})")
+_COUNT_ONLY = re.compile(r"(?:^|[、\s])(?:[1１一]|ひと)[個つ点件]だけ")
+_EMPTY_TARGET = re.compile(rf"(?:{_POINT}|{_POINT_ADJ})?の?(?:{_EMPTY_NOUN})?")
+_WAITING = re.compile(r"(?:もらっ|いただい|頂い|貰っ|来|き|決まっ|あっ|出|分かっ|わかっ)たら|ましたら|次第")
+
+
+def pointing(what: str) -> bool:
+    """「これをやる」「このあたりを確認する」「1個だけ確認する」のように、指す言葉だけで対象の名前が無いか"""
+    text = unicodedata.normalize("NFKC", what or "")
+    return bool(_POINTING.search(text) or _COUNT_ONLY.search(text))
+
+
+def empty_target(target: str) -> bool:
+    """対象が空か、「これ」「このあたり」「全部」「件」のような、名前になっていない言葉だけか"""
+    text = _DROP.sub("", unicodedata.normalize("NFKC", target or ""))
+    return len(text) < 2 or bool(_EMPTY_TARGET.fullmatch(text))
+
+
+def waiting(what: str, due: str) -> bool:
+    """「連絡をもらったら伺う」「決まったら連絡する」のように、成り行きを待つだけで、期限も無いか"""
+    return not (due or "").strip() and bool(_WAITING.search(unicodedata.normalize("NFKC", what or "")))
+
+
 def ground(data, lines: list[dict]) -> list[dict]:
-    """Claude の答えから、その行（と前後1行）に quote がそのままあるものだけを残す。おかしなものは捨てる"""
+    """Claude の答えから、その行（と前後1行）に quote がそのままあるものだけを残す。おかしなものは捨てる。
+    s69: 何をするのか分からないもの（指す言葉だけ・対象の名前が無い・会話に無い対象・成り行き待ち）も捨てる"""
     items = data.get("items") if isinstance(data, dict) else None
     kept: list[dict] = []
+    whole: str | None = None
     if not isinstance(items, list):
         return kept
     for item in items[:20]:
@@ -227,10 +269,22 @@ def ground(data, lines: list[dict]) -> list[dict]:
         near = "".join(norm(str(lines[i].get("text") or "")) for i in range(max(0, n - 1), min(len(lines), n + 2)))
         if wanted not in near:
             continue
+        due = _clip(item.get("due"), 20)
+        if pointing(what) or waiting(what, due):
+            continue
+        if "target" in item:  # 今の頼み方（SCHEMA）では必ず付く。対象は、会話のどこかに出てきた名前だけ
+            target = _clip(item.get("target"), 40)
+            if empty_target(target):
+                continue
+            if whole is None:
+                whole = "".join(norm(str(line.get("text") or "")) for line in lines)
+            parts = [part for part in (norm(piece) for piece in target.split("の")) if len(part) >= 2] or [norm(target)]
+            if any(part not in whole for part in parts):  # 「端末の管理番号」は「端末」と「管理番号」が会話にあればよい
+                continue
         who = _clip(item.get("who"), 20)
         if re.fullmatch(r"人物\s*\d+", who) or who == SELF_NAME:
             who = ""
-        kept.append({"line": n, "quote": quote, "kind": kind, "who": who, "what": what, "due": _clip(item.get("due"), 20)})
+        kept.append({"line": n, "quote": quote, "kind": kind, "who": who, "what": what, "due": due})
     return kept
 
 
@@ -595,6 +649,8 @@ class Watcher:
             items = [i for i in items if i.get("id") not in drop]
         except Exception:  # noqa: BLE001 — 点検が読めなくても今までどおり出す
             pass
+        # s69: 直す前に拾った、何をするのか分からないものも出さない（台帳には残す）
+        items = [i for i in items if not (pointing(i.get("what") or "") or waiting(i.get("what") or "", i.get("due") or ""))]
         items.sort(key=lambda i: -float(i.get("created") or 0))
         out = []
         for i in items[:NOW_LIMIT]:

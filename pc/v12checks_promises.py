@@ -45,6 +45,7 @@ def run(main) -> int:
     try:
         failed += check_compare()
         failed += check_ground()
+        failed += check_vague()
         failed += check_select()
         failed += check_text_and_quality()
         failed += check_apns()
@@ -172,6 +173,52 @@ def check_ground() -> int:
                                          "who": "", "what": "見積もり", "due": ""}]}, lines)
     failed += say(len(spaced) == 1 and promises.ground("x", lines) == [] and promises.ground({"items": 3}, lines) == [],
                   "接地: 空白・句読点の違いは同じとみなす・形の違う答えは空")
+    return failed
+
+
+def check_vague() -> int:
+    """s69（2026-12-10）: 何をするのか分からない約束は残さない（本人の画面に出た 4 件と、残したいもの）"""
+    failed = 0
+    bad = ["これを自分がやる（引き受け）", "メインサイトのこのあたりができるか確認する", "1個だけ確認する", "こっちのやつをやる",
+           "その件を確認する", "例の話を進める", "それをやっておく", "一つだけ聞く"]
+    good = ["見積もりを送る", "送られてきたメールをここにドロップする", "その他に調整できるか確認する", "この後の会議の結果を確認する",
+            "こちらのお客で確認してもらう", "1個目の画面を直す"]
+    wrong = [w for w in bad if not promises.pointing(w)] + [w for w in good if promises.pointing(w)]
+    failed += say(not wrong, f"あいまい: 指す言葉だけのものを見分け、名前のあるものは残す（{wrong}）")
+    failed += say(promises.waiting("連絡をもらったらすぐ会社に伺う", "") and promises.waiting("タイミングが決まったら連絡する", "")
+                  and promises.waiting("進展がありましたら報告する", "") and not promises.waiting("資料が届いたら返事する", "金曜まで")
+                  and not promises.waiting("見積もりを送る", ""),
+                  "あいまい: 成り行きを待つだけで期限の無いものを見分ける（期限があれば残す）")
+    failed += say(all(promises.empty_target(t) for t in ["", "これ", "このあたり", "全部", "その件", "1個", "例のやつ", "確認"])
+                  and not any(promises.empty_target(t) for t in ["見積もり", "完成版の画面", "質問の件", "端末"]),
+                  "あいまい: 対象が空・指す言葉だけ・中身の無い言葉なら、対象なし")
+    lines = talk(1_700_000_000_000)
+
+    def one(what: str, **more) -> dict:
+        return {"line": 1, "quote": "金曜までに見積もりを送ります", "kind": "promised", "who": "", "what": what, "due": "", **more}
+
+    kept = promises.ground({"items": [one("見積もりを送る", target="見積もり"), one("会議の資料の見積もりを送る", target="資料の見積もり"),
+                                      one("対象が空", target=""), one("対象が指す言葉", target="これ"),
+                                      one("会話に無い対象", target="請求書"), one("これを送る", target="見積もり"),
+                                      one("古い形（対象の欄なし）")]}, lines)
+    whats = [k["what"] for k in kept]
+    failed += say(whats == ["見積もりを送る", "会議の資料の見積もりを送る", "古い形（対象の欄なし）"] and "target" not in kept[0],
+                  f"あいまい: 対象が空・指す言葉・会話に無い名前・指す言葉の what は捨てる。対象の欄の無い答えは前のまま（{whats}）")
+    failed += say("target" in promises.SCHEMA["properties"]["items"]["items"]["required"] and "target は" in promises.SYSTEM
+                  and promises.TOKENS >= 3000, "あいまい: 頼み方に対象の欄があり、答えの長さは 3000 まで")
+    with tempfile.TemporaryDirectory() as folder:
+        watcher = promises.Watcher(Path(folder), lambda: None, lambda: None, lambda _m: None, lambda: {})
+        now = watcher.clock()
+        watcher.state["items"] = [
+            {"id": "v1", "day": "2026-12-10", "kind": "asked", "who": "", "what": "これを自分がやる（引き受け）", "due": "",
+             "quote": "これ俺やるわ。", "created": now},
+            {"id": "v2", "day": "2026-12-10", "kind": "promised", "who": "", "what": "連絡をもらったらすぐ会社に伺う", "due": "",
+             "quote": "すぐ会社に伺いますので", "created": now},
+            {"id": "v3", "day": "2026-12-10", "kind": "promised", "who": "", "what": "見積もりを送る", "due": "金曜まで",
+             "quote": "見積もりを送ります", "created": now}]
+        shown = [i["id"] for i in watcher.now_items()["items"]]
+        failed += say(shown == ["v3"] and len(watcher.state["items"]) == 3,
+                      f"あいまい: 前に拾ったあいまいなものはアプリへ出さない（台帳には残す）（{shown}）")
     return failed
 
 
