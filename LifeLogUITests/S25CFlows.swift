@@ -122,6 +122,55 @@ final class S25CFlows: XCTestCase {
         snap(app, "今日の上の 3 枚")
     }
 
+    // MARK: 2b. 「今日の 1 問」を押すと画面が開く（s70。2026-12-10）
+
+    /// 「今日の 1 問」のすぐ下の行を押して、画面が開いたか（「今日」から離れたか）を返す。押す行が無ければ nil
+    private func tapTodayAsk(_ app: XCUIApplication) -> Bool? {
+        openTab(app, "今日")
+        let header = app.staticTexts["今日の 1 問"]
+        guard header.waitForExistence(timeout: 15) || find(app, "今日の 1 問", pages: 2) != nil else { return nil }
+        // 「30 日開かなかった画面を畳みますか？」が出ていたら、先に「今はしない」
+        let later = app.buttons["今はしない"]
+        if later.waitForExistence(timeout: 2) {
+            later.tap()
+            sleep(1)
+        }
+        // 答えそびれた質問はシートで開く形なので、ここでは比べない
+        if app.staticTexts["答えそびれた質問があります"].exists { return nil }
+        let top = header.frame.maxY - 2
+        var row: XCUIElement?
+        for b in app.buttons.allElementsBoundByIndex where b.exists && b.isHittable && b.frame.minY >= top {
+            if row == nil || b.frame.minY < row!.frame.minY { row = b }
+        }
+        guard let row else { return nil }
+        row.tap()
+        // 開いていれば、戻るボタン（前の画面の名前「今日」）が出て、見出しは押せなくなる
+        if app.navigationBars.buttons["今日"].waitForExistence(timeout: 5) { return true }
+        return !(header.exists && header.isHittable)
+    }
+
+    func testTodayAskOpensAScreen() {
+        let app = launch()
+        let opened = tapTodayAsk(app)
+        snap(app, "今日の 1 問を押したあと")
+        guard let opened else { return XCTFail("「今日の 1 問」の下に、押せる行が無い") }
+        XCTAssertTrue(opened, "「今日の 1 問」を押しても、画面が開かない")
+    }
+
+    /// 比べるだけ（落とさない）: 前の数え方（行にタップの数え方を重ねる。-s70OldCardTap）でも開くか。
+    /// 結果は実行の記録に「s70 old-card-tap opened=…」と出す（開かなければ、原因の見立てがシミュレーターで再現したことになる）
+    func testTodayAskWithOldCardTapIsRecorded() {
+        let app = launch(["-s70OldCardTap"])
+        let opened = tapTodayAsk(app)
+        snap(app, "今日の 1 問を押したあと（前の数え方）")
+        let text = "s70 old-card-tap opened=" + (opened.map { String($0) } ?? "no-row")
+        print(text)
+        let note = XCTAttachment(string: text)
+        note.name = text
+        note.lifetime = .keepAlways
+        add(note)
+    }
+
     // MARK: 3. 知らせを押した先
 
     /// (S25CUIHooks の名前, 開くはずの画面の題, ほかに見えるはずの文字)

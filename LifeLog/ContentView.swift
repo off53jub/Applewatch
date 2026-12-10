@@ -300,9 +300,16 @@ private struct TodayView: View {
     }
 
     /// 「今日」のカード 1 枚。押した数を数える（今日の並びに使う。2026-11-27。s33 の 強16。S33ABook.cardTapped）
+    /// 2026-12-10（s70）: 押すと画面が開く行のあるカード（S33AOrder.linkCards）には、行に数え方を重ねない
+    /// （重ねていたら、押しても開かないことが続いた）。その 6 枚は、開いた先の画面で数える（s33aCardOpened）
+    @ViewBuilder
     private func card(_ kind: S24Today.Card, talks: [ConversationLog.Conversation]) -> some View {
-        cardBody(kind, talks: talks)
-            .simultaneousGesture(TapGesture().onEnded { S33ABook.cardTapped(kind) })
+        if S33AOrder.linkCards.contains(kind) && !S33ABook.oldCardTap {
+            cardBody(kind, talks: talks)
+        } else {
+            cardBody(kind, talks: talks)
+                .simultaneousGesture(TapGesture().onEnded { S33ABook.cardTapped(kind) })
+        }
     }
 
     /// 「今日」のカード 1 枚の中身（中身が無いカードは何も出さない。並びは S24Today.layout。2026-11-24。s24 の 形1）

@@ -1332,7 +1332,7 @@ struct TodayAnswerCard: View {
                 Text(note).font(.caption).foregroundStyle(LL.dim)
             }
             if !open.isEmpty {
-                NavigationLink("提案をすべて見る（\(open.count)）") { ProposalsView() }
+                NavigationLink("提案をすべて見る（\(open.count)）") { ProposalsView().s33aCardOpened(.answer) }
             }
             TodayTaskLink()
         } header: {

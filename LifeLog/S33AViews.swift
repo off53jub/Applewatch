@@ -749,3 +749,13 @@ struct S33AScaleHint: View {
         Text("体重計を使うと、乗るだけでここに入ります").font(LL.TypeScale.note).foregroundStyle(LL.dim)
     }
 }
+
+// MARK: - s70 今日のカードから開いた画面で数える
+
+extension View {
+    /// 「今日」のカードの行から開いた画面に付ける。画面が出たときに、そのカードを押した数として数える
+    /// （行にタップの数え方を重ねない。2026-12-10。s70。S33AOrder.linkCards）
+    func s33aCardOpened(_ card: S24Today.Card) -> some View {
+        onAppear { S33ABook.cardTapped(card) }
+    }
+}

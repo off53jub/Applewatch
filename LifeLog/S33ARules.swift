@@ -911,6 +911,12 @@ enum S33AOrder {
     static let unusedDays = 30
     /// いつも上にあり、動かさない・畳まないカード（録れているか・今日の三つ・今日の 1 問・気をつけること）
     static let fixed: Set<S24Today.Card> = [.hero, .answer, .ask, .alerts]
+    /// 押すと画面が開く行（NavigationLink）を持つカード（2026-12-10。s70）。
+    /// カードの行にタップの数え方（simultaneousGesture）を重ねていたら、押しても画面が開かないことが続いた
+    /// （本人の端末の数: 答え合わせのカードは 28 回押して 1 回・今日の 1 問は 29 回押して 2 回しか開いていない。
+    /// 数え方を入れた 11/27 より前は開いていた。原因がこの重ね方だというのは仮説）。
+    /// この 6 枚は行に何も重ねず、開いた先の画面が出たときに数える（View.s33aCardOpened）
+    static let linkCards: Set<S24Today.Card> = [.hero, .answer, .ask, .knowMe, .checkups, .prep]
 
     static func tallyName(_ card: S24Today.Card) -> String { tallyPrefix + card.rawValue }
 

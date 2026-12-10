@@ -626,7 +626,7 @@ struct CheckupsSection: View {
         if !list.isEmpty {
             Section {
                 NavigationLink {
-                    CheckupsView()
+                    CheckupsView().s33aCardOpened(.checkups)
                 } label: {
                     LabeledContent {
                         Text("\(list.count) 問")

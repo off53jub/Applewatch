@@ -237,13 +237,13 @@ struct S24TodayAskSection: View {
                 }
             case .review(_, let question):
                 NavigationLink {
-                    ReviewDeckView()
+                    ReviewDeckView().s33aCardOpened(.ask)
                 } label: {
                     S24RoleLabel(text: question, role: .ask).font(.callout)
                 }
             case .know(_, let text):
                 NavigationLink {
-                    KnowMeView()
+                    KnowMeView().s33aCardOpened(.ask)
                 } label: {
                     S24RoleLabel(text: text, role: .ask).font(.callout)
                 }

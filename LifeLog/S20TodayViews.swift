@@ -54,7 +54,7 @@ struct TodayHeroSection: View {
                 }
                 // 今日の帯（文字が届くと、その所が光る。2026-11-22。s22 の 見15）。確かめ待ちの数は下の帯へ移した（見21）
                 NavigationLink {
-                    DayBandView(day: now)
+                    DayBandView(day: now).s33aCardOpened(.hero)
                 } label: {
                     LLDayStrip(talks: talks.map { BandSpan(start: $0.start, end: $0.end) },
                                recorded: pipeline.ledger.map(for: dayStart).spans.filter { $0.kind == .recorded }

@@ -66,7 +66,7 @@ struct PrepWhereRows: View {
                     .font(.callout)
                 if let page = PagesBook.shared.places.first(where: { $0.id == info.placeID }), let day = info.lastDay {
                     NavigationLink {
-                        PlacePageView(place: page)
+                        PlacePageView(place: page).s33aCardOpened(.prep)
                     } label: {
                         Text("前にここへ行った日: " + AppFeeds.monthDay(day) + "（\(info.visits) 回）").font(.callout)
                     }

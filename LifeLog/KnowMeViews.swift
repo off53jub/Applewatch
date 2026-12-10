@@ -366,7 +366,7 @@ struct KnowMeTodaySection: View {
                 }
                 if open > 0 {
                     NavigationLink {
-                        KnowMeView()
+                        KnowMeView().s33aCardOpened(.knowMe)
                     } label: {
                         LabeledContent("今日の問い", value: "あと \(open) 問")
                     }
