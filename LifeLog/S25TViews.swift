@@ -320,6 +320,7 @@ struct S25TVoiceAskRow: View {
                             .onAppear {
                                 S24Gate.noteAnswered(key: "voice:" + id)
                                 Tally.add("s25t.voiceAsk.open")
+                                S33ABook.cardTapped(.ask)  // 行には数え方を重ねない（s70）
                             }
                     } label: {
                         S24RoleLabel(text: "この声は誰？（\(max(1, person.minutes)) 分ほど話した、名前の無い声）", role: .ask).font(.callout)
@@ -335,12 +336,19 @@ struct S25TVoiceAskRow: View {
                 }
                 .onAppear { Tally.add("s25t.voiceAsk.shown") }
             } else {
-                Label {
-                    Text(S24Today.noneText).foregroundStyle(LL.dim)
-                } icon: {
-                    Image(systemName: "checkmark.circle").foregroundStyle(LL.dim)
+                // 2026-12-10（s70）: 聞くことが無い日も、押せば「答える」の山が開く（前は押しても何も起きない字だった。
+                // 本人「開こうとするけど開けない」。山の中では、今日の分が済んでいても「続けて答える」で先を答えられる）
+                NavigationLink {
+                    S26UPileView().s33aCardOpened(.ask)
+                } label: {
+                    Label {
+                        Text(S24Today.noneText).foregroundStyle(LL.dim)
+                    } icon: {
+                        Image(systemName: "checkmark.circle").foregroundStyle(LL.dim)
+                    }
                 }
                 .accessibilityLabel(S24Today.noneText)
+                .accessibilityHint("押すと、答える山が開きます")
             }
         }
         .id(version)

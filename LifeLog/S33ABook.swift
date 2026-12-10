@@ -216,6 +216,13 @@ final class S33ABook {
         Tally.add(S33AOrder.tallyName(card))
     }
 
+    /// 前の数え方（どのカードの行にもタップの数え方を重ねる）に戻す。見本の記録で、起動の引数 -s70OldCardTap があるときだけ
+    /// （CI のシミュレーターで、前の形だと開かないのかを比べるため。実機・配る版では決して true にならない。s70）
+    nonisolated static let oldCardTap: Bool = {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.contains("-screenshotDemo") && arguments.contains("-s70OldCardTap")
+    }()
+
     /// 数え始めてからの日数
     var cardCountedDays: Int? {
         guard let since = UserDefaults.standard.string(forKey: Self.cardsSinceKey) else { return nil }
