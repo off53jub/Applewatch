@@ -281,7 +281,9 @@ final class WatchRecorder: NSObject {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default)
+            // 試し（2026-12-11。s72。docs/s72-watch-record-only.md）: 「録って鳴らす」から「録るだけ」へ。
+            // 鳴らす側の道を開けない分、電池の減りが小さくなるかを比べる。効かなければこの 1 行を戻す
+            try session.setCategory(.record, mode: .default)
             try await session.activate()
             NotificationCenter.default.addObserver(
                 self, selector: #selector(interrupted(_:)),
