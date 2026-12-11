@@ -464,6 +464,27 @@ def check_gpu_plan(folder: Path) -> int:
     ok = short == ["haas", "reazon"] and tried == [] and fell == ["haas", "reazon"] and recovered \
         and any("空きが" in m for m in messages) and any("GPU に載らなかった" in m for m in messages)
     failed += say(ok, f"空きが足りなければ戻さない {short}・CPU に落ちたものは使わない {fell}・あとで戻す {recovered}")
+    # s73: 起動のとき空きが足りず CPU で始めた whisper は、空きができたら GPU のものに入れ替える（前の CPU のものは捨てる）
+    clock73 = Clock(local(2026, 12, 11, 12, 0))
+    cpu_whisper = Fake("whisper", "cpu")
+    ens73 = FakeEnsemble([Fake("haas"), cpu_whisper])
+    mem73 = {"free": 3261}
+    msg73: list[str] = []
+    plan73 = gpu.GpuPlan(lambda: ens73, lambda name: Fake(name, "cuda"), msg73.append, clock73,
+                         free_mb=lambda: mem73["free"], need_mb=lambda name: 3924)
+    plan73.night = gpu.night_config({})
+    plan73.want("whisper")
+    plan73.tick(True)
+    time.sleep(0.5)
+    waiting = [(e.name, e.provider) for e in ens73.engines]
+    mem73["free"] = 5600
+    clock73.advance(gpu.RETRY + 1)
+    plan73.tick(True)
+    swapped = wait_for(lambda: [(e.name, e.provider) for e in ens73.engines] == [("haas", "cpu"), ("whisper", "cuda")], 10)
+    ok = waiting == [("haas", "cpu"), ("whisper", "cpu")] and swapped and cpu_whisper.model is None \
+        and not plan73.status()["down"] and any("まだ戻しません" in m for m in msg73)
+    failed += say(ok, f"s73 起動のとき CPU で始めた whisper: 空きが足りない間は CPU のまま {waiting}・空いたら GPU に入れ替え {swapped}"
+                      f"・前の CPU のものは捨てる {cpu_whisper.model is None}")
     config = gpu.night_config({"gpu_night": {"start": "02:30", "end": "05:00", "idle_minutes": 10}})
     off = gpu.night_config({"gpu_night": False})
     windows = [gpu.in_window(local(2026, 11, 8, 23, 30), (23, 0), (6, 0)), gpu.in_window(local(2026, 11, 8, 6, 0), (1, 0), (6, 0)),
