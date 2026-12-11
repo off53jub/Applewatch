@@ -84,6 +84,8 @@ struct LifeLogApp: App {
         }
         // ロック画面・コントロールセンター・アクションボタンからの操作を受け取る
         LifeLogActions.handler = { action in await pipeline.handle(action) }
+        // ショートカットが「始められたか」を見る（s71）
+        LifeLogActions.recording = { pipeline.isRecording }
         // 自分を知る（2026-11-19。s18。KnowMe.swift）: 通知のボタンから答えを送る・録音を始める。職場と自宅の見張り
         KnowMeBook.shared.pc = pipeline.homePC
         KnowMeBook.shared.feeds = pipeline.mothershipFeeds

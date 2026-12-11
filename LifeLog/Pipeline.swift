@@ -219,6 +219,8 @@ final class Pipeline {
     @ObservationIgnored private var liveStartedRecording = false
     /// アクションボタンなどから（Live Activity を出して）始めた録音の、始めた時刻
     @ObservationIgnored private var buttonRecordingStarted: Date?
+    /// ショートカットから裏で始められなかったわけ（s71。表に出して始め直すまで持っておく）
+    @ObservationIgnored private var s71QuietReason: String?
     @ObservationIgnored private var liveAutoOff: Task<Void, Never>?
     private let docs: GoogleDocs
     private let conversations: ConversationLog
@@ -1537,7 +1539,8 @@ final class Pipeline {
 
     /// fromButton: アクションボタン・コントロールセンター・ショートカットなど、アプリを開かずに押されたとき。
     /// そのときは iOS の決まりで、録音を始める前に Live Activity を出す（出さないと録音が止められる）。
-    func toggleRecording(fromButton: Bool = false) async {
+    /// quietFail: 始められなくても知らせない（s71。ショートカットから。呼んだ側が表に出して始め直す）
+    func toggleRecording(fromButton: Bool = false, quietFail: Bool = false) async {
         defer { updateWidgets() }  // 録音を始めた・止めたら、ウィジェットにも出す（2026-11-07。WidgetBridge.swift）
         // iPad の「読むだけ」では録音を始めない（2026-11-22。s22 の 楽22。くわしい設定で切れる）
         if !isRecording && S22Device.isReader {
@@ -1578,12 +1581,28 @@ final class Pipeline {
             }
             message = "録音を始められませんでした: " + why
             Tally.add("s23.start.fail." + S23StartFail.code(error))
-            if fromButton, stopAlertsOn {
+            if fromButton, quietFail {
+                // ショートカットからのとき（s71）: ここでは知らせない。このあと LifeLog を表に出して始め直す。
+                // それもだめだったときに .startRecordingGiveUp が知らせる
+                s71QuietReason = why
+                Tally.add("s71.start.bg.fail")
+            } else if fromButton, stopAlertsOn {
                 // 開いたら自動で始める印（30 分）。知らせを押すか「録音を始める」でも始める
                 S23StartFail.markPending()
                 S23StartFail.notify(reason: why)
             }
         }
+    }
+
+    /// ショートカットの「この端末の録音をオンにする」の、あきらめるとき（s71。裏からも、表に出してもだめだった）。
+    /// 前からある知らせと、開いたら始める印（30 分）を出す
+    private func s71GiveUp() {
+        let why = s71QuietReason ?? "LifeLog が裏にいるあいだに始められませんでした。"
+        s71QuietReason = nil
+        Tally.add("s71.start.giveup")
+        guard stopAlertsOn else { return }
+        S23StartFail.markPending()
+        S23StartFail.notify(reason: why)
     }
 
     /// ロック画面・コントロールセンター・アクションボタンからの操作
@@ -1592,7 +1611,20 @@ final class Pipeline {
         case .toggleRecording: await toggleRecording(fromButton: true)
         case .startRecording: if !isRecording { await toggleRecording(fromButton: true) }
         case .stopRecording: if isRecording { await toggleRecording(fromButton: true) }
-        case .startRecordingInApp: if !isRecording { await toggleRecording() }
+        case .startRecordingInApp:
+            if !isRecording { await toggleRecording() }
+            // ショートカットから裏で始められず、表に出して始められた数（s71）
+            if isRecording, s71QuietReason != nil {
+                s71QuietReason = nil
+                Tally.add("s71.start.fg.ok")
+            }
+        case .startRecordingQuiet:
+            s71QuietReason = nil
+            if !isRecording {
+                await toggleRecording(fromButton: true, quietFail: true)
+                if isRecording { Tally.add("s71.start.bg.ok") }
+            }
+        case .startRecordingGiveUp: if !isRecording { s71GiveUp() }
         case .mark: addMark()
         }
     }
