@@ -718,7 +718,12 @@ class WhisperEngine:
                         # 追加の票は CPU では録音に追いつかない（2026-11-06。5分の区切りに816秒）ので、CPU にはしない
                         gpu.skipped(self.name)
                         raise RuntimeError(short + "（GPU には載せません。空きができたら GPU の時間割が載せ直します）")
-                    log(short + "。CPU で動かします")
+                    if gpu_only:
+                        raise RuntimeError(short + "（CPU には読み込みません。あとでやり直します）")
+                    # s73（2026-12-11）: 起動のときだけ空きが足りないことがある（アプリの入れ替えの直後など）。CPU で始めておき、
+                    # 空きができたら GPU の時間割が GPU に載せ直す（前は印を付けず、次に起動し直すまで 1 日じゅう CPU のままだった）
+                    gpu.skipped(self.name)
+                    log(short + "。CPU で動かします（空きができたら GPU の時間割が GPU に載せ直します）")
                     use_gpu = False
         if self.name == "kotoba":
             model = KOTOBA_REPO

@@ -658,10 +658,17 @@ class GpuPlan:
                     back.append(name)
                     with self.lock:
                         ensemble = self.get_ensemble()
+                        old = [e for e in ensemble.engines if e.name == name]
                         current = [e for e in ensemble.engines if e.name != name]
                         self._set_engines(current + [engine])
                         if name in self.down:
                             self.down.remove(name)
+                    # s73: 同じ名前の前のモデル（起動のとき CPU で始めた whisper）は、入れ替えたあとに捨てる（メモリーを返す）
+                    for stale in old:
+                        try:
+                            free_engine(stale)
+                        except Exception:  # noqa: BLE001 — 捨てられなくても、新しいほうで受ける
+                            pass
         finally:
             with self.lock:
                 self.restoring = False
