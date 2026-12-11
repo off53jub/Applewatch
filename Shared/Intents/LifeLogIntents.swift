@@ -14,6 +14,10 @@ enum LifeLogAction: Sendable {
     case stopRecording
     /// アプリを開いて、録音していなければ始める（Live Activity が出せない iPad 用）
     case startRecordingInApp
+    /// 開かずに始めてみる。だめでも知らせない（s71。ショートカットの「オンにする」用。このあと表に出して始め直す）
+    case startRecordingQuiet
+    /// 裏からも表に出してもだめだったときに、前からある知らせを出す（s71）
+    case startRecordingGiveUp
     case mark
 }
 
@@ -23,6 +27,8 @@ enum LifeLogActions {
     static var handler: ((LifeLogAction) async -> Void)?
     /// アプリの準備ができる前に届いた操作
     static var pending: LifeLogAction?
+    /// 今、録音しているか（LifeLogApp が起動時に入れる。s71: ショートカットが「始められたか」を見る）
+    static var recording: (() -> Bool)?
 
     static func run(_ action: LifeLogAction) async {
         if let handler {
@@ -81,11 +87,38 @@ struct StartRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let description: IntentDescription? = IntentDescription("LifeLog を開かずに録音を始めます。すでに録音中なら何もしません。ショートカットの自動化に使います。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
+    /// s71（2026-12-11）: まず開かずに始め、iOS に断られたら LifeLog を表に出して始める（本人の頼み: iPad を家の据え置きマイクに。
+    /// ゲームを閉じたら自動で録音を始めたい）。表に出すのは断られたときだけ。docs/s71-shortcut-start.md
+    static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
+
     @MainActor
     func perform() async throws -> some IntentResult {
-        await LifeLogActions.run(.startRecording)
+        await LifeLogActions.run(.startRecordingQuiet)
+        guard S71ShortcutStart.needsForeground(recording: LifeLogActions.recording?()) else { return .result() }
+        // 表に出せないとき（ロック中など）は iOS が断る（notAllowed）。そのときは下であきらめて知らせる
+        do {
+            try await continueInForeground(nil, alwaysConfirm: false)
+            for attempt in 0..<S71ShortcutStart.foregroundTries {
+                // 表に出た直後はまだ「裏」のことがあるので、少し待ってもう 1 回だけ試す
+                if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+                await LifeLogActions.run(.startRecordingInApp)
+                if LifeLogActions.recording?() == true { break }
+            }
+        } catch {}
+        if S71ShortcutStart.needsForeground(recording: LifeLogActions.recording?()) {
+            await LifeLogActions.run(.startRecordingGiveUp)
+        }
         return .result()
     }
+}
+
+/// ショートカットの「この端末の録音をオンにする」の決めごと（s71）
+enum S71ShortcutStart {
+    /// 表に出して始め直すのは、アプリが「録音していない」とはっきり答えたときだけ。
+    /// 答えが無い（アプリの準備がまだ）ときは、届いた操作をアプリが起動後に実行するので、ここでは何もしない
+    static func needsForeground(recording: Bool?) -> Bool { recording == false }
+    /// 表に出してから始めてみる回数
+    static let foregroundTries = 2
 }
 
 /// 録音を止める。録音中でなければ何もしない。
