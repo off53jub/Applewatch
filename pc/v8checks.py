@@ -1115,6 +1115,7 @@ def check_whisper_load(main, fake_gpu: FakeGpu, logged: list[str], config_path: 
 
     # 3. 空きが少ないとき（ほかのソフトが GPU を使っている）: whisper は CPU（large-v3-turbo）、kotoba は載せない。
     #    GPU の時間割が戻すとき（gpu_only）は、CPU にも読み込まない（戻せなかったものとして、あとでやり直す）
+    #    s73（2026-12-11）: CPU で始めた whisper にも「あとで GPU に載せ直す」印が付く（前は kotoba だけ）
     fresh(free=1500)
     small = main.WhisperEngine("auto", "cuda", 2)
     why = refused(lambda: main.KotobaEngine("auto", "cuda", 2))
@@ -1123,7 +1124,7 @@ def check_whisper_load(main, fake_gpu: FakeGpu, logged: list[str], config_path: 
     FakeWhisperModel.made.clear()
     only = refused(lambda: main.WhisperEngine("auto", "cuda", 2, gpu_only=True))
     ok = small.provider == "cpu" and small.compute == "int8" and made == [("large-v3-turbo", "cpu", "int8")] \
-        and why is not None and "GPU には載せません" in why and skipped == ["kotoba"] and not gpu.asr_on_gpu() \
+        and why is not None and "GPU には載せません" in why and skipped == ["whisper", "kotoba"] and not gpu.asr_on_gpu() \
         and fake_gpu.free == 1500 and any("CPU で動かします" in m for m in logged) \
         and only is not None and "CPU には読み込みません" in only and FakeWhisperModel.made == []
     failed += say(ok, f"空きが 1500 MB のとき: whisper は {made}・kotoba は載せない・GPU は使わない・"

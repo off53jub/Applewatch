@@ -645,7 +645,8 @@ class Watcher:
         try:  # s53（2026-12-04）: 夜の Opus が「本人の約束ではない」とした候補は出さない（台帳には残す）
             import s53opus
 
-            drop = s53opus.dropped(self.home, self.config())
+            # 「今日」は見張りの時計から（前は PC の今の日付で、確かめの作り物の日が 7 日より古くなると落ちた。2026-12-12）
+            drop = s53opus.dropped(self.home, self.config(), datetime.datetime.fromtimestamp(now, s53opus.JST).date())
             items = [i for i in items if i.get("id") not in drop]
         except Exception:  # noqa: BLE001 — 点検が読めなくても今までどおり出す
             pass
