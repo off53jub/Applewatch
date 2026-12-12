@@ -439,10 +439,12 @@ def wait_until(test, timeout: float = 10.0) -> bool:
 
 
 class Worker:
-    """作り物の係。hold を立てると、次に始めた区切りの途中で go を待つ（＝文字にしている最中のまま止まっている）"""
+    """作り物の係。hold を立てると、次に始めた区切りの途中で go を待つ（＝文字にしている最中のまま止まっている）。
+    hold_at を渡すと、その番目に始めた区切りの途中でも go を待つ（何個目で止まるかを決めておく）"""
 
-    def __init__(self, seconds: float = 0.03) -> None:
+    def __init__(self, seconds: float = 0.03, hold_at: int = 0) -> None:
         self.seconds = seconds
+        self.hold_at = hold_at
         self.hold = threading.Event()
         self.inside = threading.Event()
         self.go = threading.Event()
@@ -450,7 +452,7 @@ class Worker:
 
     def __call__(self, audio, params, name):
         self.started.append(name)
-        if self.hold.is_set():
+        if self.hold.is_set() or len(self.started) == self.hold_at:
             self.inside.set()
             self.go.wait(30)
         else:
@@ -491,7 +493,7 @@ def check_swap_with_queue() -> int:
     updater.launch = lambda script, cwd: launched.append(Path(script))
     updater.DRAIN_POLL = 0.02
     rel = {"tag": "pc-v10-31", "build": 31}
-    worker = Worker()
+    worker = Worker(hold_at=4)   # 3 個を文字にし終え、4 個目の途中で止まる（後ろに 36 個が待っている）
     queue = jobqueue.JobQueue(TMP / "swapq" / "jobs", worker, lambda line: None)
     try:
         fill(queue, 40)
@@ -508,10 +510,9 @@ def check_swap_with_queue() -> int:
         up.exit = lambda: snap.update(working=queue.working, paused=queue.paused, counts=queue.counts(),
                                       disk=disk_metas(queue.folder), launched=len(launched))
         queue.start()
-        moving = wait_until(lambda: queue.counts()["done"] >= 3)
-        # 係を、次の区切りの途中で止めておく（＝入れ替えの時に、文字にしている最中の区切りがあり、後ろに待ちが並んでいる）
-        worker.hold.set()
+        # 係が 4 個目の途中で止まるのを待つ（＝入れ替えの時に、文字にしている最中の区切りがあり、後ろに待ちが並んでいる）
         inside = worker.inside.wait(10)
+        moving = queue.counts()["done"] == 3
         current = queue.working
         box: dict = {}
         thread = threading.Thread(target=lambda: box.update(result=up.apply(staging, rel)), daemon=True)
@@ -521,7 +522,7 @@ def check_swap_with_queue() -> int:
         waiting = queue.counts()["queued"]
         # 今の区切りが終わるまでは、入れ替えに進まない（.cmd を動かさない・終わらない）
         held = thread.is_alive() and not launched and not snap and current is not None and queue.working == current
-        failed += say(moving and inside and paused and held and waiting >= 30,
+        failed += say(moving and inside and paused and held and waiting == 36,
                       f"待ちが {waiting} 個残っていても pause する。今の区切りが終わるまでは入れ替えない"
                       f"（係が動いていた {moving}・途中の区切りあり {inside}・pause {paused}・待っている {held}）")
         worker.go.set()
@@ -718,7 +719,8 @@ def check_pause_for_clients() -> int:
         queue.leave_wait(late, False)
         worker.go.set()
         idle = queue.wait_idle(10.0)                   # 今の区切りの終わりを待つ
-        time.sleep(0.2)
+        wait_until(lambda: notified == [current], 5)
+        time.sleep(0.2)                                # 預かっただけの区切りが、このあいだに始まらないこと
         counts = queue.counts()
         ok = before == "waiting" and state == "closing" and quick < 1.0 and state_late == "closing" and idle \
             and counts == {"queued": 2, "working": 0, "done": 1, "failed": 0} and notified == [current]
