@@ -1,7 +1,7 @@
 import XCTest
 @testable import LifeLog
 
-/// s74（2026-12-12）録音していない時の電池の点。Shared/Audio/S74WatchBattery.swift
+/// s74（2026-12-12）録音していない時の電池の点と、朝に戻す道の試しの記録。Shared/Audio/S74WatchBattery.swift
 final class S74Tests: XCTestCase {
     private let h = 3600.0
 
@@ -51,12 +51,50 @@ final class S74Tests: XCTestCase {
 
     func testPhoneDetail() {
         let events: [[Double]] = [[1_000_000, 0.8, 2, 0, 0]]
-        let detail = S74WatchBattery.phoneDetail([S74WatchBattery.eventsKey: events])
+        let trial = ["1000000|woke|background"]
+        let detail = S74WatchBattery.phoneDetail([S74WatchBattery.eventsKey: events, S74Wake.trialKey: trial])
         XCTAssertEqual(detail[S74WatchBattery.detailKey] as? [[Double]], events)
+        XCTAssertEqual(detail[S74Wake.trialDetailKey] as? [String], trial)
         // WatchConnectivity が NSNumber で渡してきても読める
         let numbers: [[NSNumber]] = [[1_000_000, 0.8, 2, 0, 0]]
         XCTAssertEqual(S74WatchBattery.phoneDetail([S74WatchBattery.eventsKey: numbers])[S74WatchBattery.detailKey] as? [[Double]], events)
         XCTAssertTrue(S74WatchBattery.phoneDetail([:]).isEmpty)
         XCTAssertTrue(S74WatchBattery.phoneDetail([S74WatchBattery.eventsKey: [[Double]]()]).isEmpty)
+    }
+
+    func testTrialLogParseAndLimit() {
+        let entry = S74Wake.entry("bg", "ng:a|b", now: at(1_000_000))
+        XCTAssertEqual(entry, "1000000|bg|ng:a|b")
+        let parsed = S74Wake.parse(entry)
+        XCTAssertEqual(parsed?.at, 1_000_000)
+        XCTAssertEqual(parsed?.code, "bg")
+        XCTAssertEqual(parsed?.detail, "ng:a|b")
+        XCTAssertNil(S74Wake.parse("こわれた行"))
+        var log: [String] = []
+        for i in 0..<40 { log = S74Wake.adding(log, S74Wake.entry("woke", "background", now: at(Double(i)))) }
+        XCTAssertEqual(log.count, S74Wake.logLimit)
+        XCTAssertEqual(S74Wake.lastTrialAt(log), 39)
+    }
+
+    func testTrialOutcomeAndSummary() {
+        XCTAssertNil(S74Wake.outcome([]))
+        XCTAssertNil(S74Wake.summary([]))
+        // 道 1: その場で始められた
+        let direct = ["100|woke|background", "100|auth|ok", "101|bridge|ok", "102|bg|ok", "102|end|2"]
+        XCTAssertEqual(S74Wake.outcome(direct), "bg")
+        XCTAssertEqual(S74Wake.summary(direct), "起きた（裏） → 橋 ○ → その場で録音 ○ → 橋は 2 秒")
+        // 道 2: 手首を上げて始まった（前の試しの行は見ない）
+        let wrist = direct + ["200|woke|background", "200|auth|ok", "201|bridge|ok", "202|bg|ng:だめ", "230|fg|ok:28", "230|end|30"]
+        XCTAssertEqual(S74Wake.outcome(wrist), "fg")
+        XCTAssertEqual(S74Wake.summary(wrist), "起きた（裏） → 橋 ○ → その場で録音 × → 手首を上げて録音 ○（28 秒後） → 橋は 30 秒")
+        XCTAssertEqual(S74Wake.lastTrialAt(wrist), 200)
+        // 道 3: どちらもだめ
+        let none = ["300|woke|background", "300|auth|none", "301|bg|ng:だめ", "301|giveup|nobridge"]
+        XCTAssertEqual(S74Wake.outcome(none), "none")
+        XCTAssertEqual(S74Wake.summary(none), "起きた（裏） → ヘルスケアの許可がない → その場で録音 × → 橋が無いので知らせを出した")
+        // 途中・何もしなかった
+        XCTAssertEqual(S74Wake.outcome(["400|woke|active", "400|auth|ok", "401|bridge|ok", "402|bg|ng:だめ"]), "running")
+        XCTAssertEqual(S74Wake.outcome(["500|woke|active", "500|skip|recording"]), "skip")
+        XCTAssertEqual(S74Wake.summary(["500|woke|active", "500|skip|recording"]), "起きた（前に出ていた） → もう録音中だったので何もしない")
     }
 }

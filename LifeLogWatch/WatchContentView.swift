@@ -53,6 +53,8 @@ struct WatchContentView: View {
                 recorder.refreshStatus()
                 // 止めるボタンを押さずに止まっていた録音を始め直す（アラームのあとなど。2026-11-20）
                 Task { await recorder.resumeIfWanted() }
+                // 朝に戻す道の試しの用意がオンのときだけ、ヘルスケアの許可を 1 回聞く（2026-12-12。s74。S74WatchSide.swift）
+                Task { await S74WakeBridge.shared.prepareIfArmed() }
             }
         }
         .onAppear {
@@ -589,6 +591,8 @@ private struct StatusPage: View {
                 }
                 // あと何個・約何分・いま送り直す・電池の先回り・確かめ待ちの ○×（2026-11-22。s22 の 楽6・楽13・楽19）
                 S22WatchStatusExtras()
+                // 朝に戻す道の試し（試しの用意がオンのときだけ出る。2026-12-12。s74。S74WatchSide.swift）
+                S74TrialRow()
             }
         }
     }
