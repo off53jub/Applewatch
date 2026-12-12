@@ -146,6 +146,10 @@ Haas-ja と ReazonSpeech にも「ホットワード」として効かせます�
   「更新を確かめる」はすぐ）。入れ替えて起動したあと、新しい番号が答えるかを最大 900 秒（"update_health_seconds"・仮）見て、
   答えなければ前の版に自動で戻し、その番号は update\hold-<番号>.txt に残して、もっと新しい番号が出るまで取りません。
   結果は log.txt と quality-daily.json（update_ok・update_rollback ほか）に残ります（知らせは出しません）。
+  s76（2026-12-13）から: 文字起こしの列に待ちが残っていても入れ替えます。先に次の区切りを始めないようにして、
+  今の区切りと今の /transcribe が終わるのを最大 900 秒（"update_drain_seconds"・仮）待ち、終わったら入れ替えます
+  （待ちは jobs に残り、起動し直したあと続きから文字にします）。終わらなければ列を動かし直して、次の見回りでもう一度。
+  待ちが多い日に夜の窓の外でも入れ替える形は "update_backlog_jobs"（既定 0＝オフ）と "update_backlog_hours"（既定 6・仮）。
   ※ 版 5 から版 6 へは自動では替わりません。一度だけ、GitHub の Actions の成果物か、リリースの LifeLogPC.zip を手で展開して
     入れ替えてください。
 ・意味で探す: iPhone から送られた文字起こしの行を、この PC の Ollama の埋め込みのモデル bge-m3（約1.2GB、MIT License）で

@@ -24,6 +24,18 @@ s59（2026-12-05）で足したもの（本人の頼み「運用で俺に手間�
   "update_health": false で確かめない（前と同じ）。
 - 結果は <home>/update/outcome-<番号>.txt（ok・rolledback・stuck・unknown）に置き、次に確かめるときに log.txt と
   quality-daily.json（update_ok・update_rollback・update_stuck・update_unchecked）に 1 行・1 つ足して消す。知らせは出さない。
+
+s76（2026-12-13。docs/s76-swap-with-queue.md）で変えたもの: 待ちが残っていても入れ替えられるようにした。
+- 前は「手が空いた瞬間」を 30 秒おきに見ていたので、文字起こしの列に待ちが何百個もあると、係が区切りを終えてすぐ次に
+  入るため、空いた瞬間をまず捕まえられなかった（12/12・12/13 の 2 晩、夜の窓の中で一度も入れ替えられなかった）。
+- 今は、入れ替えてよい時になったら先に pause（次の区切りを始めない・新しい /transcribe を断る）をして、今の区切りと
+  今の /transcribe が終わるのを "update_drain_seconds"（既定 900 秒・仮）まで待ち、終わったら入れ替える。
+  待ちの列は jobs/ に残り、起動し直したあと続きから文字にする。区切りの途中で止めないので interrupted は増えない。
+- 上限までに終わらなければ、resume（列を動かし直す）して、次の見回り（1 時間ごと）でもう一度。途中で切らない。
+  待つあいだに夜の窓が過ぎたら、resume して次の夜に。
+- 学び直し（long_busy）は pause では終わらないので、列を止めずに終わるのを待つ（今までどおり 30 秒おき）。
+- 遅れている時の形（既定はオフ）: "update_backlog_jobs" が 1 以上で、待ちがその数以上あり、新しい版を用意してから
+  "update_backlog_hours"（既定 6 時間・仮）たっていたら、夜の窓の外でも入れ替える。0（既定）なら今までどおり。
 """
 
 from __future__ import annotations
@@ -51,7 +63,7 @@ SHA_NAME = "LifeLogPC.zip.sha256"
 EXE_NAME = "LifeLogPC.exe"
 FIRST_CHECK = 600.0          # 起動してから 10 分後に1回目
 CHECK_EVERY = 3600.0         # そのあとは 1 時間ごと（s21 使12。前は 6 時間。GitHub の数の枠は 1 時間 60 回）
-IDLE_RETRY = 30.0            # 文字にしている最中なら、この間をおいて待つ
+IDLE_RETRY = 30.0            # 学び直しの最中なら、この間をおいて待つ（s76 まで: 文字にしている最中も、これで待っていた）
 DOWNLOAD_MAX = 3_000_000_000
 TAG = re.compile(r"pc-v(\d+)-(\d+)")
 SHA = re.compile(r"\b([0-9a-fA-F]{64})\b")
@@ -69,6 +81,13 @@ OUTCOMES = {"ok": ("update_ok", "新しい版が答えました"),
             "stuck": ("update_stuck", "新しい版が答えませんでしたが、フォルダを動かせず新しい版のままです"),
             "unknown": ("update_unchecked", "新しい版が答えるかを確かめられませんでした（新しい版のままです）")}
 HEALTH_FAIL = 7              # 起動の確かめの PowerShell が「答えなかった」ときの終わりの番号（ほかの番号は「確かめられなかった」）
+# s76: 待ちが残っていても入れ替える（先に pause して、今の区切りの終わりを待つ）
+DRAIN_SECONDS = 900          # 仮: pause してから、今の区切りと /transcribe が終わるのを待つ上限（秒）。
+                             #     実測（2026-12-13 の jobs の 2,879 個）で 1 区切りは中央 3 秒・95% が 266 秒・99% が 747 秒
+DRAIN_LIMITS = (30, 3600)
+DRAIN_POLL = 2.0             # pause のあと、終わったかを見る間（秒）
+BACKLOG_JOBS = 0             # 既定はオフ: 待ちがこの数以上なら夜の窓の外でも入れ替える（"update_backlog_jobs"）
+BACKLOG_HOURS = 6.0          # 仮: そのとき、新しい版を用意してからこれだけたっていること（"update_backlog_hours"）
 
 
 # MARK: - 決まり（テストできるよう、外に触れない関数にしてある）
@@ -230,8 +249,22 @@ def read_settings(config: dict | None) -> dict:
         days = 0.0
     elif isinstance(days, bool) or not isinstance(days, (int, float)) or days < 0:
         days, bad = WINDOW_MAX_DAYS, bad + ["update_window_max_days"]
+    # s76: 今の区切りの終わりを待つ上限・遅れている時の形（既定はオフ）
+    drain = config.get("update_drain_seconds", DRAIN_SECONDS)
+    if isinstance(drain, bool) or not isinstance(drain, (int, float)) \
+            or not DRAIN_LIMITS[0] <= drain <= DRAIN_LIMITS[1]:
+        drain, bad = DRAIN_SECONDS, bad + (["update_drain_seconds"] if "update_drain_seconds" in config else [])
+    jobs = config.get("update_backlog_jobs", BACKLOG_JOBS)
+    if jobs is False or jobs is None:
+        jobs = 0
+    elif isinstance(jobs, bool) or not isinstance(jobs, (int, float)) or jobs < 0:
+        jobs, bad = BACKLOG_JOBS, bad + ["update_backlog_jobs"]
+    hours = config.get("update_backlog_hours", BACKLOG_HOURS)
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or hours < 0:
+        hours, bad = BACKLOG_HOURS, bad + (["update_backlog_hours"] if "update_backlog_hours" in config else [])
     return {"window": window, "health": config.get("update_health") is not False, "health_seconds": int(seconds),
-            "max_days": float(days), "bad": bad}
+            "max_days": float(days), "drain_seconds": int(drain), "backlog_jobs": int(jobs),
+            "backlog_hours": float(hours), "bad": bad}
 
 
 def _cmd_quote(text: str) -> str:
@@ -490,7 +523,8 @@ class Updater:
                  log: Callable[[str], None], task: str | None = TASK, api: str = API,
                  exit: Callable[[], None] | None = None, config: Callable[[], dict] | None = None,
                  port: int = DEFAULT_PORT, record: Callable[[dict], object] | None = None,
-                 now: Callable[[], float] | None = None, sleep: Callable[[float], None] | None = None) -> None:
+                 now: Callable[[], float] | None = None, sleep: Callable[[float], None] | None = None,
+                 long_busy: Callable[[], bool] | None = None, backlog: Callable[[], int] | None = None) -> None:
         self.home = Path(home)
         self.folder = self.home / "update"
         self.build = build
@@ -517,6 +551,10 @@ class Updater:
         self.record = record or (lambda values: None)
         self.now = now or time.time
         self.sleep = sleep or time.sleep
+        # s76: pause しても終わらない長い仕事（学び直し）をしている最中か・文字起こしの列で待っている数
+        # （どちらも渡されなければ「していない」「0 個」＝前と同じ見方）
+        self.long_busy = long_busy or (lambda: False)
+        self.backlog = backlog or (lambda: 0)
         self.warned: set[str] = set()
         self.import_urllib()
 
@@ -572,7 +610,40 @@ class Updater:
         days = settings["max_days"]
         if days > 0 and self.waited_days() >= days:
             return True, f"{days:g} 日待っても夜に入れ替えられなかった"
+        # s76: 遅れている時の形（既定はオフ）。待ちが多く、新しい版を用意してから時間がたっていれば、窓の外でも
+        jobs = settings.get("backlog_jobs", 0)
+        if jobs > 0:
+            waiting = self.backlog_count()
+            hours = self.ready_hours(release)
+            if waiting >= jobs and hours >= settings.get("backlog_hours", BACKLOG_HOURS):
+                return True, f"待ちが {waiting} 個あり、新しい版を用意してから {hours:.1f} 時間たった"
         return False, f"夜の窓（{window_text(window)}）の外"
+
+    def backlog_count(self) -> int:
+        """文字起こしの列で待っている数（数えられなければ 0＝遅れている時の形は働かない）"""
+        try:
+            return max(0, int(self.backlog()))
+        except Exception:  # noqa: BLE001
+            return 0
+
+    def ready_hours(self, release: dict) -> float:
+        """その番号の新しい版を用意してから（初めて apply に来てから）の時間。<home>/update/ready.json に、
+        初めて用意できた時刻を置く（新しい番号が出たら数え直す）。読めない・書けないときは 0 時間。"""
+        path = self.folder / "ready.json"
+        now = self.now()
+        build = int(release.get("build") or 0)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("build") == build and isinstance(data.get("since"), (int, float)):
+                return max(0.0, (now - float(data["since"])) / 3600.0)
+        except (OSError, ValueError):
+            pass
+        try:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"build": build, "since": now}), encoding="utf-8")
+        except OSError:
+            pass
+        return 0.0
 
     def report_outcomes(self) -> list[tuple[int, str]]:
         """入れ替えの .cmd が残した結果（outcome-<番号>.txt）を log.txt と quality-daily.json に書いて消す。
@@ -750,11 +821,72 @@ class Updater:
         self.log(f"更新: 展開しました（{staging}）")
         return staging
 
+    def make_idle(self, release: dict, settings: dict, manual: bool = False) -> bool:
+        """s76: 入れ替えの前に手を空ける。空いたら True（pause したまま返る＝次の区切りは始まらない）。
+        空かなければ resume して False（途中で切らない。次の見回りか次の夜にもう一度）。
+        前は「空いた瞬間」を 30 秒おきに見ていたので、待ちの列が長いと捕まえられなかった。今は先に pause して、
+        今の区切りと今の /transcribe の終わりだけを "update_drain_seconds" まで待つ（列が空くのは待たない）。
+        学び直し（long_busy）は pause では終わらず何時間もかかるので、そのあいだは列を止めずに待つ（今までどおり）。"""
+        tag = release["tag"]
+        limit = float(settings.get("drain_seconds", DRAIN_SECONDS))
+
+        def too_late() -> bool:  # 自動のとき、待つあいだに入れ替えてよい時（夜の窓など）が過ぎたか
+            return not manual and not self.may_swap(release, settings)[0]
+
+        def next_night() -> bool:
+            self.state = (f"新しい版 {tag} を用意しました（手が空かないうちに時間が過ぎたので、"
+                          f"次の {window_text(settings['window'])} に入れ替えます）")
+            self.log(f"更新: 手が空かないうちに入れ替えの時間が過ぎたので、{tag} は次の夜にします")
+            return False
+
+        while True:
+            while self.long_busy():
+                if too_late():
+                    return next_night()
+                self.sleep(IDLE_RETRY)
+            outcome = "idle"
+            try:
+                self.pause()
+                began = self.now()
+                while self.busy():
+                    if self.long_busy():
+                        outcome = "long"
+                    elif too_late():
+                        outcome = "late"
+                    elif self.now() - began >= limit:
+                        outcome = "slow"
+                    else:
+                        self.sleep(DRAIN_POLL)
+                        continue
+                    break
+            except BaseException:
+                self.resume()
+                raise
+            if outcome == "idle":
+                return True
+            self.resume()
+            if outcome == "long":
+                self.log(f"更新: 学び直しが始まったので、列を動かし直して終わるのを待ちます（{tag}）")
+                continue
+            if outcome == "late":
+                return next_night()
+            if manual:
+                self.state = (f"新しい版 {tag} を用意しました（今の仕事が {limit:.0f} 秒たっても終わらないので、"
+                              "入れ替えませんでした。少したってから、もう一度「更新を確かめる」を押してください）")
+            else:
+                self.state = (f"新しい版 {tag} を用意しました（今の仕事が {limit:.0f} 秒たっても終わらないので、"
+                              "次の見回りでもう一度試します）")
+            self.log(f"更新: 今の仕事が {limit:.0f} 秒たっても終わらないので、列を動かし直しました"
+                     f"（途中では止めません）。{tag} への入れ替えは次の見回りでもう一度試します")
+            return False
+
     def apply(self, staging: Path, release: dict, manual: bool = False) -> bool:
-        """文字にしている最中のものが無くなるのを待ってから、.cmd に入れ替えを任せて終わる。
+        """今の仕事（文字にしている最中の区切り・/transcribe）が終わるのを待ってから、.cmd に入れ替えを任せて終わる。
         s59: 自動のとき（manual でないとき）は夜の窓の中だけ。窓の外なら展開したまま待つ（False を返す）。
-        手が空くのを待つあいだに窓が過ぎたら、次の夜にする。"""
+        待つあいだに窓が過ぎたら、次の夜にする。
+        s76: 待ちの列が空くのは待たない。先に pause して今の仕事の終わりだけを待つ（make_idle）。"""
         settings = self.settings()
+        self.ready_hours(release)  # s76: この番号を初めて用意できた時刻を置いておく（遅れている時の形が見る）
         if not manual:
             allowed, why = self.may_swap(release, settings)
             if not allowed:
@@ -763,29 +895,21 @@ class Updater:
                 self.log(f"更新: {release['tag']} は用意できました。{why}なので、入れ替えは日本時間の "
                          f"{window_text(settings['window'])} に行います")
                 return False
-            self.log(f"更新: {why}なので、手が空いたら {release['tag']} に入れ替えます")
+            self.log(f"更新: {why}なので、今の仕事が終わったら {release['tag']} に入れ替えます"
+                     "（待ちの列は残したまま。起動し直したあと続きから文字にします）")
         self.state = f"新しい版 {release['tag']} に入れ替える時を待っています"
-        while True:
-            while self.busy():
-                if not manual and not self.may_swap(release, settings)[0]:
-                    self.state = (f"新しい版 {release['tag']} を用意しました（手が空かないうちに時間が過ぎたので、"
-                                  f"次の {window_text(settings['window'])} に入れ替えます）")
-                    self.log(f"更新: 手が空かないうちに入れ替えの時間が過ぎたので、{release['tag']} は次の夜にします")
-                    return False
-                self.sleep(IDLE_RETRY)
-            self.pause()
-            if not self.busy():
-                break
-            self.resume()
-        task = self.task if self.frozen and task_exists(self.task) else None
-        log_file = self.home / "log.txt"
-        script = self.install.parent / "LifeLogPC-update.cmd"
-        health = None
-        if settings["health"]:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            health = {"port": self.port, "build": int(release["build"]), "seconds": settings["health_seconds"],
-                      "state": self.folder, "failed": failed_dir(self.install), "image": EXE_NAME}
+        if not self.make_idle(release, settings, manual):
+            return False
+        # ここからは pause したまま（次の区切りを始めない・新しい /transcribe を断る）。うまくいかなければ resume する
         try:
+            task = self.task if self.frozen and task_exists(self.task) else None
+            log_file = self.home / "log.txt"
+            script = self.install.parent / "LifeLogPC-update.cmd"
+            health = None
+            if settings["health"]:
+                self.folder.mkdir(parents=True, exist_ok=True)
+                health = {"port": self.port, "build": int(release["build"]), "seconds": settings["health_seconds"],
+                          "state": self.folder, "failed": failed_dir(self.install), "image": EXE_NAME}
             text = update_script(os.getpid(), self.install, staging, backup_dir(self.install), task,
                                  self_command(), self.cwd if self.cwd.exists() else self.install, log_file,
                                  health=health)

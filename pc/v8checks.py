@@ -408,6 +408,25 @@ def check_wait(main, folder: Path) -> int:
         ok = (box2.get("answer") or {}).get("status") == "pending" and drained < 2.5 and not queue.waiters \
             and ("close.m4a", False) in notified
         failed += say(ok, f"起動し直す・閉じるときは、すぐ pending を返す（{drained:.1f} 秒で待っている人がいなくなる）")
+        # 6b. s76（待ちが残っていても入れ替える）: 入れ替えの準備（pause_work）のあいだ、/transcribe（直の頼み）は 503 で断る。
+        #     夜の「新しい区切りを先に通す」待ち（jobfirst.wait_at_night。30 秒まで）のあいだに準備が始まったときも、
+        #     数（App.transcribing）に入れずに断る（数に入れる前に入れ替えが進み、文字にしている途中で止まるのを防ぐ）
+        main.pause_work()
+        refused = raw_post(port, "/transcribe", b"audio")
+        main.resume_work()
+        saved_night = main.jobfirst.wait_at_night
+        main.jobfirst.wait_at_night = lambda *args, **kwargs: (main.pause_work(), 0.0)[1]
+        try:
+            raced = raw_post(port, "/transcribe", b"audio")
+        finally:
+            main.jobfirst.wait_at_night = saved_night
+            closing_seen = main.App.closing
+            main.resume_work()
+        ok = refused["status"] == 503 and raced["status"] == 503 and closing_seen and main.App.transcribing == 0 \
+            and "起動し直す" in ((raced["answer"] or {}).get("error") or "") and main.App.closing is False \
+            and queue.paused is False
+        failed += say(ok, f"入れ替えの準備のあいだの /transcribe は断る（準備中 {refused['status']}・"
+                          f"夜の待ちのあいだに準備が始まった {raced['status']}・数に入れない {main.App.transcribing}）")
         # 7. 預けてすぐ終わる仕事でも、待ち合わせなら通知しない
         fast = raw_post(port, "/jobs?name=fast.m4a&wait=1", b"audio")
         time.sleep(0.3)

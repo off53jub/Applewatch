@@ -49,6 +49,8 @@ iPhone のアプリは、声のある区間（端末内の文字起こしで決�
 - 自分で新しい版に入れ替える（GitHub の pc-v6-番号 のリリース。config.json の "auto_update": false か --no-auto-update でやめる）
   s59（2026-12-05）: 自動の入れ替えは日本時間の 03:00〜05:00 だけ（"update_window"）。入れ替えて起動したあと答えなければ
   前の版に自動で戻し、その番号は飛ばす（"update_health_seconds"・"update_health"。中身は updater.py の先頭）
+  s76（2026-12-13）: 待ちが残っていても入れ替える（先に pause して、今の区切りと /transcribe の終わりだけを
+  "update_drain_seconds" まで待つ。docs/s76-swap-with-queue.md）
 - POST /index・POST /search・POST /forget・GET /index/status  意味で探す（この PC の Ollama の bge-m3。features に "semantic"）
 
     LifeLogPC.exe                 普通に起動する（受け付けを始める）
@@ -2463,8 +2465,16 @@ def busy() -> bool:
     return App.transcribing > 0 or (App.jobs is not None and App.jobs.busy()) or ops.busy()
 
 
+def queued_jobs() -> int:
+    """s76: 後で受け取る文字起こしの列で、文字にされるのを待っている数（自分で入れ替える仕組みの「遅れている時の形」が見る）"""
+    return int(App.jobs.counts().get("queued", 0)) if App.jobs is not None else 0
+
+
 def pause_work() -> None:
-    App.closing = True
+    # s76: 鍵を持って印を付ける。transcribe() も同じ鍵の中で「印を見る → 数に入れる」をするので、ここから戻ったあとは、
+    #      新しい /transcribe は必ず断られ、もう始まっているものは必ず App.transcribing に数えられている（busy() が見落とさない）
+    with App.lock:
+        App.closing = True
     if App.jobs is not None:
         App.jobs.pause()
         # 版 8: 待ち合わせで待っている iPhone に pending を返し終わるまで、少しだけ待つ
@@ -2898,7 +2908,9 @@ def start_v6(threads: int) -> None:
                                       api=os.environ.get("LIFELOG_UPDATE_API") or updater.API,
                                       # s59: 夜の窓・起動の確かめの設定は config.json（毎回読む）。結果は quality-daily.json へ
                                       config=load_config, port=App.port,
-                                      record=lambda values: quality.add_today(values, HOME))
+                                      record=lambda values: quality.add_today(values, HOME),
+                                      # s76: 学び直しは pause では終わらないので別に見る・列で待っている数（遅れている時の形）
+                                      long_busy=ops.busy, backlog=queued_jobs)
         App.updater.start()
     except Exception as error:  # noqa: BLE001
         App.updater = None
@@ -3660,7 +3672,14 @@ class Handler(BaseHTTPRequestHandler):
         jobfirst.wait_at_night()
         started = time.time()
         with App.lock:
-            App.transcribing += 1
+            # s76: 上で待っているあいだ（夜は 30 秒まで）に入れ替えの準備が始まっていたら、ここで断る。
+            #      数に入れる前に入れ替えが進むと、文字にしている途中で止められてしまうため
+            closing = App.closing
+            if not closing:
+                App.transcribing += 1
+        if closing:
+            self.send_json(503, {"error": "PC を起動し直すところです。少し待ってから送ってください"})
+            return
         try:
             try:
                 audio = load_audio(data)
