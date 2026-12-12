@@ -144,6 +144,9 @@ GET /canonical?day=（母艦の 1 日の正本）
 MCP も同じ）。/llm で Ollama を待つのは 175 秒まで（"llm_timeout_seconds"。iPhone は 180 秒でやめる）。時間切れのあとも
 Ollama を使えないにしない
     python v19checks_llm.py  これを、作り物の Ollama と一時フォルダで確かめる
+2026-12-12（s75。docs/s75-whisper-gpu-wait.md）: GPU のある PC で whisper が GPU に載らない間は、CPU の whisper を動かさず、
+軽いモデルだけで答える（列を遅らせない）。答えと GET /hello に "whisper_pending": true。待っていた時間と数は見守りの画面・
+summary.md・quality-daily.json に（"whisper_wait_gpu": false で前と同じ）。確かめは --check-gpu・--check-v7-ops に入っている
 """
 
 from __future__ import annotations
@@ -673,17 +676,38 @@ def gpu_free_line(memory: dict | None) -> str:
     return f"空き {memory['free']} MB／全体 {memory['total']} MB" if memory else ""
 
 
+class WaitingForGpu(RuntimeError):
+    """s75: GPU に今は載せられないので、CPU では読み込まずに GPU の空きを待つ（gpu.skipped の印は付けてある）"""
+
+
+# s75（2026-12-12。docs/s75-whisper-gpu-wait.md）: 受け付けを始めるときだけ True にする（main()）。--test・--download・確かめは
+# False のまま（今までどおり、GPU に載らなければ CPU で読み込む）
+WAIT_GPU = False
+
+
+def whisper_wait_gpu(config: dict | None = None) -> bool:
+    """s75: GPU のある PC で whisper が GPU に載らない間、CPU の whisper を動かさずに GPU の空きを待つか
+    （config.json の "whisper_wait_gpu"。既定は true。false で前と同じ＝CPU で動かす）"""
+    value = (load_config() if config is None else config).get("whisper_wait_gpu", True)
+    return not (value is False or (isinstance(value, str) and value.strip().lower() in ("false", "off", "no", "cpu")))
+
+
 class WhisperEngine:
-    """faster-whisper で Whisper を動かす。登録した言葉をヒントとして渡せる（ほかの2つにはできない）。
+    """faster-whisper で Whisper を動かす。登録した言葉をヒント（initial_prompt）として渡せる
+    （Haas-ja・ReazonSpeech にも、登録した言葉はホットワードとして渡している。USE_HOTWORDS・--no-hotwords）。
     2026-11-07: GPU に載せる形（compute_type）は gpu.compute_for で決める（合計 10GB 未満の GPU では int8_float16。
     config.json の "whisper_compute" で変えられる）。載せる前と後の GPU の空きを記録に書き、空きが足りなければ GPU に載せない
-    （whisper は CPU で、kotoba・mine は使わずに、空きができたら GPU の時間割が載せ直す）。"""
+    （kotoba・mine は使わずに、空きができたら GPU の時間割が載せ直す。whisper は s75 から、受け付けのときは同じ扱い）。"""
 
     name = "whisper"
 
-    def __init__(self, model: str, device: str, threads: int, gpu_only: bool = False) -> None:
+    def __init__(self, model: str, device: str, threads: int, gpu_only: bool = False, wait_gpu: bool = False) -> None:
         """gpu_only（GPU の時間割が戻すとき）なら、GPU に載せられないときに CPU で読み込まずに RuntimeError
-        （CPU に落ちたものは時間割が使わずに捨てるので、読み込むだけむだになる）"""
+        （CPU に落ちたものは時間割が使わずに捨てるので、読み込むだけむだになる）。
+        wait_gpu（s75。受け付けを始めるときの whisper）なら、GPU に今は載せられないとき、CPU では読み込まずに WaitingForGpu
+        （印を付けておき、空いたら GPU の時間割が載せる。その間は軽いモデルだけで答える）。CPU の whisper は声 1 分に
+        1,100〜1,830 秒かかり（2026-12 の実測）、列が遅れるため。GPU が小さくて空いても載らない PC・GPU の部品を
+        用意できない PC・GPU の無い PC は、今までどおり CPU で読み込む"""
         from faster_whisper import WhisperModel
 
         use_gpu = device == "cuda" or (device == "auto" and has_nvidia_gpu())
@@ -723,6 +747,11 @@ class WhisperEngine:
                     # s73（2026-12-11）: 起動のときだけ空きが足りないことがある（アプリの入れ替えの直後など）。CPU で始めておき、
                     # 空きができたら GPU の時間割が GPU に載せ直す（前は印を付けず、次に起動し直すまで 1 日じゅう CPU のままだった）
                     gpu.skipped(self.name)
+                    if wait_gpu and before["total"] >= need + spare:
+                        # s75（2026-12-12）: ほかの道具が GPU を使っている間、CPU の whisper で列を遅らせない
+                        # （kotoba と同じ扱い）。GPU の合計が足りる PC だけ（空いても載らない GPU では、待っても来ない）
+                        raise WaitingForGpu(short + "（CPU には読み込まず、軽いモデルだけで答えます。"
+                                                    "空きができたら GPU の時間割が載せます）")
                     log(short + "。CPU で動かします（空きができたら GPU の時間割が GPU に載せ直します）")
                     use_gpu = False
         if self.name == "kotoba":
@@ -747,6 +776,11 @@ class WhisperEngine:
                 if self.name in ("kotoba", "mine"):
                     # 追加の票は GPU のときだけ。CPU で動かすと録音に追いつかなくなる（2026-11-06。5分の区切りに816秒かかっていた）
                     raise RuntimeError(f"GPU で読み込めないので使いません: {error!r}") from error
+                if wait_gpu:
+                    # s75: 読み込みの途中で GPU が足りなくなったときなど。CPU には落とさず、GPU の時間割にやり直してもらう
+                    gpu.skipped(self.name)
+                    raise WaitingForGpu(f"GPU で読み込めませんでした。CPU には読み込まず、軽いモデルだけで答えます"
+                                        f"（あとで GPU の時間割がやり直します）: {error!r}") from error
                 log(f"GPU で読み込めませんでした。CPU で動かします: {error!r}")
                 if model == "large-v3":
                     model = "large-v3-turbo"
@@ -1297,17 +1331,20 @@ def pair_stats_line(stats: dict) -> str:
 
 # 版 8: 下書きに使う速いモデル（後で受け取る文字起こしで、先にこれだけで文字にして「仮」として見せる）
 DRAFT_ENGINES = ("haas", "reazon")
+# s75: Ensemble.transcribe が stats に入れる「本当に票を入れたモデル」の入れ物の名前（答えには入れない）
+VOTERS_KEY = "_voters"
 
 
 class Ensemble:
     """読み込めたモデルを全部動かし、区間ごとに多数決する。"""
 
-    def __init__(self, engines: list) -> None:
+    def __init__(self, engines: list, room: int = 0) -> None:
+        """room は、あとから GPU の時間割が載せるモデルも入れた数（s75。起動のとき whisper を待たせたら、並べる数が足りなくなるため）"""
         if not engines:
             raise RuntimeError("動かせるモデルがありません")
         self.engines = engines
         # 雑音を除いた音でもう一度聞く分（haas_e・reazon_e）も並べられるよう、多めにしておく
-        self.pool = ThreadPoolExecutor(max_workers=len(engines) * 2)
+        self.pool = ThreadPoolExecutor(max_workers=max(len(engines), room) * 2)
         gpu = any(getattr(e, "provider", "") == "cuda" for e in engines)
         self.provider = "cuda" if gpu else "cpu"
         self.label = "＋".join(e.label for e in engines)
@@ -1404,6 +1441,8 @@ class Ensemble:
                 stats.update(pair_stats(rows))
             except Exception as error:  # noqa: BLE001 — 見立てが作れなくても、文字にした行は返す
                 log(f"モデルの組の近さを測れませんでした: {error!r}")
+            # s75: 本当に票を入れたモデルの名前（transcribe_reply が取り出して「Whisper はまだ」の印を決める。答えには入れない）
+            stats[VOTERS_KEY] = sorted({name.removesuffix("_e") for name in results})
         return lines
 
     def _run_doubtful(self, engine, audio: np.ndarray, segments: list[tuple[float, float]], results: dict, hints, prompt,
@@ -1497,6 +1536,9 @@ def load_engines(names: list[str], threads: int, provider: str, whisper: str, de
 def _load_engines(names: list[str], threads: int, provider: str, whisper: str, device: str,
                   qwen: str | None) -> Ensemble:
     engines = []
+    # s75: 受け付けのとき（WAIT_GPU）、GPU に今は載らない whisper は CPU で読み込まずに待たせる（"whisper_wait_gpu": false で前と同じ）
+    wait_gpu = WAIT_GPU and whisper_wait_gpu()
+    waited: BaseException | None = None
     for name in names:
         if name == "qwen":
             if qwen:
@@ -1513,20 +1555,32 @@ def _load_engines(names: list[str], threads: int, provider: str, whisper: str, d
             elif name == "reazon":
                 engines.append(ReazonEngine(max(1, threads // 2), provider))
             elif name == "whisper" and whisper != "off":
-                engines.append(WhisperEngine(whisper, device, threads))
+                engines.append(WhisperEngine(whisper, device, threads, wait_gpu=wait_gpu))
             elif name == "kotoba" and whisper != "off":
                 engines.append(KotobaEngine(whisper, device, threads))
             elif name == "mine" and whisper != "off" and personal_model_ready():
                 # あなた向けのモデルは、train_personal.py で作ったあとだけ（無ければ何も言わずに飛ばす）
                 engines.append(MineEngine(whisper, device, threads))
+        except WaitingForGpu as error:
+            waited = error
+            log(f"{name} は GPU の空きを待ちます: {error}")
         except Exception as error:  # noqa: BLE001
             log(f"{name} を読み込めませんでした（このモデル抜きで続けます）: {error!r}")
+    if waited is not None and not any(e.name in DRAFT_ENGINES for e in engines):
+        # s75: 軽いモデル（haas・reazon）が 1 つも読み込めなかったときは、今までどおり whisper を CPU で読み込む
+        # （答えるモデルが無くなるより、遅くても答える。GPU に載せ直す印は付いたまま）
+        log("軽いモデルを読み込めなかったので、whisper は今までどおり CPU で読み込みます")
+        try:
+            engines.append(WhisperEngine(whisper, device, threads))
+            engines.sort(key=lambda e: names.index(e.name) if e.name in names else len(names))
+        except Exception as error:  # noqa: BLE001
+            log(f"whisper を読み込めませんでした（このモデル抜きで続けます）: {error!r}")
     # s22 確15: config.json の "asr_extra"（["parakeet"] など）で足すモデル。手元にあるときだけ（既定は足さない）
     try:
         engines.extend(s22models.make_asr_engines(Engine, HOME, load_config(), max(1, threads // 2), RATE, log))
     except Exception as error:  # noqa: BLE001
         log(f"足すモデルを読み込めませんでした（今のモデルだけで続けます）: {type(error).__name__}")
-    return Ensemble(engines)
+    return Ensemble(engines, room=len(names))
 
 
 # MARK: - 音声
@@ -2438,6 +2492,8 @@ def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[f
     draft_hook = give_draft if on_draft is not None else None
     extra: list[tuple[float, float]] = []
     stats: dict = {}
+    # s75: 始めるときに、whisper が GPU の空きを待っているか（文字にしている間に戻ってきても、この答えに whisper の票は無い）
+    whisper_down = ops.whisper_down()
     # vad=union: iPhone が聞き逃した声も PC で探して、一緒に文字にする
     if union:
         try:
@@ -2463,16 +2519,29 @@ def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[f
     timed = sum(1 for line in lines if line.get("words"))
     skip_gpu = cpu_only or gpu.safe_mode()
     used = [e.name for e in engine.engines if not (skip_gpu and getattr(e, "provider", "") == "cuda")]
+    # s75: whisper が GPU の空きを待っている間の答えには「Whisper はまだ」の印を付ける。本当に票を入れたモデルが分かるときは、
+    # "engines" もそれに合わせる（文字にしている間に whisper が GPU に戻ると、票が無いのに名前だけ入ってしまうため）
+    voters = stats.pop(VOTERS_KEY, None)
+    pending = (whisper_down or ops.whisper_down()) and "whisper" not in (voters if voters is not None else used)
+    if pending and voters is not None:
+        used = [name for name in used if name in voters]
     log(f"  多数決: {len(used)} モデル" + ("（雑音を除いた票も）" if enhance else "")
         + ("（GPU のモデルは使わず）" if skip_gpu else "")
+        + ("（Whisper は GPU の空きを待っているので、まだ）" if pending else "")
         + f"、食い違いの大きい行 {unsure}、言葉の時刻のある行 {timed}")
     reply: dict = {"lines": lines, "seconds": round(took, 2), "engines": used}
+    if pending:
+        reply["whisper_pending"] = True
+        ops.note_whisper_pending(kind)
     if stats:
         # モデルの組ごとの近さと、何も書かなかった区間の数（数だけ。文の中身は記録に書かない）
         log(pair_stats_line(stats))
         reply.update(stats)
     App.recent.record(kind, took, voiced, duration, stats)
-    return reply, {"audio_seconds": round(duration, 2), "voiced_seconds": round(voiced, 2), "lines": len(lines)}
+    numbers = {"audio_seconds": round(duration, 2), "voiced_seconds": round(voiced, 2), "lines": len(lines)}
+    if pending:
+        numbers["whisper_pending"] = True  # 後で受け取る文字起こしの状態にも残す（見守りの画面に出す）
+    return reply, numbers
 
 
 def place_hints_for(name: str, params: dict) -> tuple[list[str], int]:
@@ -3321,6 +3390,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"app": "LifeLogPC", "version": VERSION, "build": BUILD, "model": self.engine.label,
                              "provider": self.engine.provider,
                              "engines": [e.name for e in self.engine.engines],
+                             # s75: whisper が GPU の空きを待っている間だけ true（この間の答えは軽いモデルだけ）
+                             **({"whisper_pending": True} if ops.whisper_down() else {}),
                              # 話し手のモデルのファイルの名前。変わったら、iPhone は登録した声を測り直す
                              # s39: 直した型なら "+poolfix1" が付く（iPhone は登録した声を測り直す）
                              "speaker_model": speaker_model_tag(),
@@ -4632,6 +4703,9 @@ def main() -> None:
         # 受け付けを始めるときだけ、GPU に文字起こしのモデルが載っているかを <home>/gpu-state.json に書く（MCP サーバーが読む。
         # --test・--download・--fake-models は書かない。動いている LifeLog PC の様子を上書きしないため）
         gpu.STATE_PATH = HOME / gpu.STATE_FILE
+    # s75: 受け付けのときだけ、GPU に今は載らない whisper を CPU で読み込まずに待たせる（--test・--download は今までどおり）
+    global WAIT_GPU
+    WAIT_GPU = True
     try:
         serve(factory, args.port, args.threads, args.watch_port)
     except Exception as error:  # noqa: BLE001

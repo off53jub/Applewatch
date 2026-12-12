@@ -878,6 +878,10 @@ class FakeWhisperModel:
             FakeWhisperModel.gpu.free += self.used
         self.used = 0
 
+    def transcribe(self, audio, **kwargs):
+        """s75 の確かめ用: 区間ごとに決まった文を 1 つ返す（本物の WhisperEngine.run_timed が読む形）"""
+        return iter([FakeCT2.Piece("作り物の文です")]), None
+
 
 class FakeOllamaGpu(BaseHTTPRequestHandler):
     """/api/tags・/api/ps・/api/chat・/api/embed・/api/generate の作り物。頼まれた中身を覚え、載せ方を本物に似せる:
@@ -965,6 +969,7 @@ def run_gpu(main, summary: bool = True) -> int:
         FakeWhisperModel.gpu = fake_gpu
         for name, check in (("形と要る空き", check_compute_choice),
                             ("読み込み", lambda: check_whisper_load(main, fake_gpu, logged, config_path)),
+                            ("Whisper の GPU 待ち（s75）", lambda: check_whisper_wait(main, fake_gpu, logged, config_path)),
                             ("Ollama の num_gpu", lambda: check_ollama_num_gpu(main, semantic, logged, config_path))):
             try:
                 failed += check()
@@ -1193,6 +1198,240 @@ def check_whisper_load(main, fake_gpu: FakeGpu, logged: list[str], config_path: 
     ensemble.pool.shutdown(wait=False)
     for engine in ensemble.engines:
         gpu.free_engine(engine)
+    return failed
+
+
+class FakeLight:
+    """s75 の確かめ用: 軽いモデル（haas）の作り物（lifelog_pc.Engine の代わり。読み込まない）。
+    on_run を入れると、文字にしている最中に 1 回だけ呼ぶ（その間に whisper が GPU に戻ったことにするため）"""
+
+    name = "haas"
+    label = "作り物の Haas-ja"
+    provider = "cpu"
+    on_run = None
+
+    def __init__(self, threads: int = 1, provider: str = "cpu") -> None:
+        self.lock = threading.Lock()
+
+    def run(self, audio, segments, hints, prompt):
+        hook, FakeLight.on_run = FakeLight.on_run, None
+        if hook is not None:
+            hook()
+        return ["作り物の文です" for _ in segments]
+
+
+def check_whisper_wait(main, fake_gpu: FakeGpu, logged: list[str], config_path: Path) -> int:
+    """s75（docs/s75-whisper-gpu-wait.md）: GPU のある PC で whisper が GPU に載らない間は、CPU の whisper を読み込まず、
+    軽いモデルだけで答える。答えに "whisper_pending" の印・空いたら GPU の時間割が載せる・待っていた時間と数を数える。
+    本物の WhisperEngine・load_engines・transcribe_reply・ops.start・GpuPlan を、作り物の faster-whisper・GPU・軽いモデルで動かす"""
+    import datetime
+
+    import quality
+
+    failed = 0
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    saved = {"engine_class": main.Engine, "wait": main.WAIT_GPU, "engine": getattr(main.Handler, "engine", None),
+             "jobs": main.App.jobs}
+    audio = np.zeros(4 * main.RATE, dtype=np.float32)
+    segments = [(0.0, 2.0), (2.0, 4.0)]
+
+    def setting(body: dict | None) -> None:
+        if body is None:
+            config_path.unlink(missing_ok=True)
+        else:
+            config_path.write_text(json.dumps(body), encoding="utf-8")
+
+    def fresh(total: int = 8192, free: int = 6000) -> None:
+        fake_gpu.total, fake_gpu.free, fake_gpu.visible = total, free, True
+        FakeWhisperModel.made.clear()
+        FakeWhisperModel.extra = 0
+        logged.clear()
+        gpu.take_skipped()
+
+    def refused(make) -> BaseException | None:
+        try:
+            make()
+        except RuntimeError as error:
+            return error
+        return None
+
+    def answer(kind: str = "transcribe") -> tuple[dict, dict]:
+        return main.transcribe_reply(main.Handler.engine, audio, segments, [], None, {}, False, False, "確かめ ", kind,
+                                     time.time())
+
+    def drop(ensemble) -> None:
+        ensemble.pool.shutdown(wait=False)
+        for engine in ensemble.engines:
+            if getattr(engine, "provider", "") == "cuda":
+                gpu.free_engine(engine)
+
+    setting(None)
+    try:
+        main.Engine = FakeLight
+        # 1. 本物の WhisperEngine: 待たせる（wait_gpu）と、空きが足りないとき CPU には読み込まない。印は付く
+        fresh(free=1500)
+        why = refused(lambda: main.WhisperEngine("auto", "cuda", 2, wait_gpu=True))
+        ok = isinstance(why, main.WaitingForGpu) and "CPU には読み込まず" in str(why) and FakeWhisperModel.made == [] \
+            and gpu.take_skipped() == ["whisper"] and fake_gpu.free == 1500
+        failed += say(ok, f"s75 空きが 1500 MB で待たせると: CPU には読み込まない（{FakeWhisperModel.made}）・あとで載せ直す印が付く")
+        # GPU が小さくて、空いても載らない PC（合計 3000 MB）は、待たせても今までどおり CPU で読み込む
+        fresh(total=3000, free=2500)
+        small = main.WhisperEngine("auto", "cuda", 2, wait_gpu=True)
+        ok = small.provider == "cpu" and FakeWhisperModel.made == [("large-v3-turbo", "cpu", "int8")]
+        failed += say(ok, f"s75 合計 3000 MB の GPU（空いても載らない）は、今までどおり CPU: {FakeWhisperModel.made}")
+        # 読み込みの途中で GPU が足りなくなったとき（読み込みで失敗）も、待たせていれば CPU に落とさない
+        fresh()
+
+        def boom() -> None:
+            raise RuntimeError("CUDA out of memory（作り物）")
+
+        FakeWhisperModel.on_load = boom
+        try:
+            why = refused(lambda: main.WhisperEngine("auto", "cuda", 2, wait_gpu=True))
+        finally:
+            FakeWhisperModel.on_load = None
+        ok = isinstance(why, main.WaitingForGpu) and "GPU で読み込めませんでした" in str(why) \
+            and gpu.take_skipped() == ["whisper"] and not gpu.asr_on_gpu()
+        failed += say(ok, "s75 GPU での読み込みに失敗したときも、待たせていれば CPU には落とさず、あとでやり直す印が付く")
+
+        # 2. load_engines: 受け付けのとき（WAIT_GPU）だけ待たせる。--test・--download・確かめ（False）は今までどおり CPU
+        fresh(free=1500)
+        main.WAIT_GPU = False
+        before = main.load_engines(["haas", "whisper"], 2, "cpu", "auto", "cuda")
+        old = [(e.name, e.provider) for e in before.engines]
+        drop(before)
+        fresh(free=1500)
+        main.WAIT_GPU = True
+        setting({"whisper_wait_gpu": False})
+        off = main.load_engines(["haas", "whisper"], 2, "cpu", "auto", "cuda")
+        off_names = [(e.name, e.provider) for e in off.engines]
+        drop(off)
+        setting(None)
+        fresh(free=1500)
+        alone = main.load_engines(["whisper"], 2, "cpu", "auto", "cuda")   # 軽いモデルが無い
+        alone_names = [(e.name, e.provider) for e in alone.engines]
+        drop(alone)
+        both_cpu = [("haas", "cpu"), ("whisper", "cpu")]
+        ok = old == both_cpu and off_names == both_cpu and alone_names == [("whisper", "cpu")] \
+            and any("軽いモデルを読み込めなかった" in m for m in logged)
+        failed += say(ok, f"s75 今までどおりの時: 受け付けでない {old}・whisper_wait_gpu が false {off_names}・"
+                          f"軽いモデルが無い {alone_names}")
+
+        # 3. 受け付けのとき・空きが 1500 MB: haas だけで始まり、whisper は GPU の時間割が待つ。答えに印が付く
+        fresh(free=1500)
+        ensemble = main.load_engines(["haas", "whisper"], 2, "cpu", "auto", "cuda")
+        main.Handler.engine = ensemble
+        main.App.jobs = None
+        first = [(e.name, e.provider) for e in ensemble.engines]
+        made_start = list(FakeWhisperModel.made)
+        ops.configure(names=["haas", "whisper"], whisper="auto", device="cuda", threads=2, fake=False)
+        clock = [time.time()]
+        home = Path(main.HOME) / "ops-s75-check"
+        home.mkdir(parents=True, exist_ok=True)
+        try:
+            ops.start(main, home=home, background=False, ollama_url="http://127.0.0.1:9", has_gpu=lambda: False,
+                      count_samples=lambda: 0, clock=lambda: clock[0])
+            plan = ops.O.gpu
+            plan.night = None                      # 時刻によらず、昼として確かめる
+            down = list(plan.down)
+            reply, numbers = answer("job")
+            early = plan.restore()                 # 空きが 1500 MB のままでは戻さない（CPU にも読み込まない）
+            made_early = list(FakeWhisperModel.made)
+            plan.retry_at = float("inf")           # 見回りが裏で戻そうとしないように（戻すのは、下で確かめの中から呼ぶ）
+            # 待っている時間: 15 秒ごとの見回りで数える（初めの 1 回は始まりの印だけ）。PC が眠っていた 1 時間は数えない
+            for step in (0, 15, 15, 15, 3600):
+                clock[0] += step
+                plan.tick(False)
+            waited = plan.status()["whisper_wait"]
+            ops.save_whisper_wait()
+            day = quality.read_daily(home)["days"].get(datetime.datetime.fromtimestamp(clock[0]).date().isoformat()) or {}
+            info = ops.whisper_wait_info()
+            line = ops.whisper_wait_line(info)
+            page = dashboard.render({"version": "x", "engines": [], "ops": ops.dash_info()})
+            ops.write_summary(clock[0])
+            summary = (home / "diag" / "summary.md").read_text(encoding="utf-8")
+            hello_pending = ops.whisper_down()
+            ok = first == [("haas", "cpu")] and made_start == [] and down == ["whisper"] \
+                and reply.get("whisper_pending") is True and reply["engines"] == ["haas"] and len(reply["lines"]) == 2 \
+                and main.VOTERS_KEY not in reply and numbers.get("whisper_pending") is True \
+                and early == [] and made_early == [] \
+                and any("GPU の空きを待ちます" in m for m in logged)
+            failed += say(ok, f"s75 受け付けのとき・空き 1500 MB: {first} で始まる（whisper は読み込まない {made_start}）・"
+                              f"待つもの {down}・答えの印 {reply.get('whisper_pending')}・engines {reply['engines']}")
+            ok = waited["waiting"] is True and day.get("whisper_wait_seconds") == 45 + 60 \
+                and day.get("whisper_pending_jobs") == 1 and info["today"]["whisper_pending_jobs"] == 1 \
+                and "今、GPU の空きを待っています" in line and "Whisper 抜きで答えた区切り 1 個" in line \
+                and "Whisper の GPU 待ち" in page and "Whisper は GPU の空きを待っています" in page \
+                and "Whisper の GPU 待ち: 今、GPU の空きを待っています" in summary and hello_pending
+            failed += say(ok, f"s75 待っていた時間と数: {day}・見守りの画面と summary.md に出る（{line}）")
+
+            # 4. 文字にしている最中に whisper が GPU に戻っても、その答えに whisper の票は無い（印を付け、engines に入れない）
+            fake_gpu.free += 4000                  # ほかの道具が GPU を空けた
+
+            def back() -> None:
+                FakeLight.restored = plan.restore()
+
+            FakeLight.on_run = back
+            racing, _ = answer()
+            after = [(e.name, e.provider) for e in ensemble.engines]
+            ok = getattr(FakeLight, "restored", None) == ["whisper"] and after == [("haas", "cpu"), ("whisper", "cuda")] \
+                and racing.get("whisper_pending") is True and racing["engines"] == ["haas"] \
+                and FakeWhisperModel.made == [("large-v3", "cuda", "int8_float16")]
+            failed += say(ok, f"s75 文字にしている最中に GPU に戻った {after}: その答えは印つき・engines {racing['engines']}")
+            # 5. 戻ったあとの答えは、印なし・2 つのモデルの多数決。待っている時間も数えない
+            done, numbers = answer("job")
+            clock[0] += 15
+            plan.tick(False)
+            ops.save_whisper_wait()
+            day = quality.read_daily(home)["days"].get(datetime.datetime.fromtimestamp(clock[0]).date().isoformat()) or {}
+            ok = "whisper_pending" not in done and done["engines"] == ["haas", "whisper"] \
+                and "whisper_pending" not in numbers and not ops.whisper_down() \
+                and plan.status()["whisper_wait"]["waiting"] is False and day.get("whisper_wait_seconds") == 45 + 60 \
+                and day.get("whisper_pending_direct") == 1 and day.get("whisper_pending_jobs") == 1 \
+                and all("votes" in row and set(row["votes"]) == {"haas", "whisper"} for row in done["lines"])
+            failed += say(ok, f"s75 戻ったあと: 印なし・engines {done['engines']}・待っていた時間は増えない（{day}）")
+            # 6. 夜の割り当てで仕事が無いあいだ・学び直しのあいだは、わざと下ろしているので「待っている時間」に数えない
+            #    （その間の答えには印が付く）
+            plan.hold("train")
+            clock[0] += 15
+            plan.tick(False)
+            clock[0] += 15
+            plan.tick(False)
+            held, _ = answer()
+            idle = plan.take_wait_seconds()
+            plan.release("train")
+            ok = held.get("whisper_pending") is True and held["engines"] == ["haas"] and idle == 0 \
+                and [(e.name, e.provider) for e in ensemble.engines] == [("haas", "cpu"), ("whisper", "cuda")]
+            failed += say(ok, f"s75 学び直しのあいだ: 答えは印つき・待っている時間には数えない（{idle} 秒）・終わったら戻る")
+        finally:
+            ops.stop()
+            FakeLight.on_run = None
+            drop(ensemble)
+
+        # 7. 後で受け取る文字起こしの状態にも印が残る（見守りの画面の行に出る）。順番の作りは変えていない
+        with tempfile.TemporaryDirectory() as folder:
+            queue = jobqueue.JobQueue(Path(folder), lambda path, params, name: (
+                {"lines": [], "engines": ["haas"], "whisper_pending": True}, {"lines": 0, "whisper_pending": True}),
+                lambda message: None)
+            queue.part_path("20261212-100000-w.m4a").write_bytes(b"x")
+            queue.begin("20261212-100000-w.m4a")
+            queue.commit("20261212-100000-w.m4a", {}, 1)
+            queue.step()
+            meta = queue.recent(1)[0]
+            got = queue.get("20261212-100000-w.m4a") or {}
+            row = dashboard.render({"version": "x", "engines": [], "jobs": [meta]})
+            ok = meta.get("whisper_pending") is True and (got.get("result") or {}).get("whisper_pending") is True \
+                and "Whisper 抜きで答えた（GPU 待ち）" in row
+            failed += say(ok, "s75 後で受け取る文字起こし: 状態と答えに印が残り、見守りの画面の行に出る")
+    finally:
+        main.Engine = saved["engine_class"]
+        main.WAIT_GPU = saved["wait"]
+        main.App.jobs = saved["jobs"]
+        if saved["engine"] is not None:
+            main.Handler.engine = saved["engine"]
+        FakeLight.on_run = None
+        setting(None)
+        gpu.take_skipped()
     return failed
 
 

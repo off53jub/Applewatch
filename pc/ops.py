@@ -238,6 +238,7 @@ def step(now: float | None = None) -> None:
     gpu.note_change()  # 捨てられて GPU から下りたモデルがあれば、gpu-state.json（MCP サーバーが読む）を書き直す
     if now >= O.next_minute:
         O.next_minute = now + 60
+        save_whisper_wait(now)  # s75: whisper が GPU の空きを待っていた秒を、日ごとの数に足す
         O.trainer.configure(settings)
         O.trainer.tick()
         nightly(now, settings)
@@ -261,6 +262,97 @@ def improved() -> None:
 def busy() -> bool:
     """学び直している最中か（このあいだは、自分で入れ替えるのを待つ）"""
     return O.started and O.trainer.running
+
+
+# MARK: - s75: whisper が GPU の空きを待っている間（docs/s75-whisper-gpu-wait.md）
+# 待っている間の答えは軽いモデルだけ（CPU の whisper は動かさない）。その答えの数と、待っていた秒を、日ごとの数
+# （quality-daily.json の省ける "whisper_pending_jobs"・"whisper_pending_direct"・"whisper_wait_seconds"）に足す。
+# 新しい知らせは作らない（見守りの画面と summary.md に出すだけ）。
+
+WHISPER_KEYS = ("whisper_pending_jobs", "whisper_pending_direct", "whisper_wait_seconds")
+
+
+def whisper_down() -> bool:
+    """whisper を GPU に載せたいのに、今は載っていないか（見守りが動いていなければ False＝印を付けない）"""
+    if not O.started:
+        return False
+    try:
+        return O.gpu.whisper_down()
+    except Exception:  # noqa: BLE001 — 分からなければ、印を付けない（今までどおりの答え）
+        return False
+
+
+def _add_today(values: dict, now: float | None = None) -> None:
+    """日ごとの数に足す（足せなくても、文字にするのは続ける）"""
+    try:
+        import datetime
+
+        import quality
+
+        quality.add_today(values, O.home, datetime.datetime.fromtimestamp(O.clock() if now is None else now))
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def note_whisper_pending(kind: str) -> None:
+    """「Whisper はまだ」の印を付けた答えを 1 つ数える（kind は job＝後で受け取る文字起こし・transcribe＝その場）"""
+    if O.started:
+        _add_today({"whisper_pending_jobs" if kind == "job" else "whisper_pending_direct": 1})
+
+
+def save_whisper_wait(now: float | None = None) -> None:
+    """whisper が GPU の空きを待っていた秒（GpuPlan が数えた分）を、日ごとの数に足す"""
+    seconds = O.gpu.take_wait_seconds()
+    if seconds >= 1:
+        _add_today({"whisper_wait_seconds": int(round(seconds))}, now)
+
+
+def whisper_wait_info(now: float | None = None) -> dict:
+    """見守りの画面と summary.md に出す数: 今待っているか・いつから・理由・今日と昨日の「待っていた秒」と「Whisper 抜きで答えた数」"""
+    import datetime
+
+    now = O.clock() if now is None else now
+    status = O.gpu.status().get("whisper_wait") or {}
+    info = {"waiting": bool(status.get("waiting")), "since": status.get("since"), "why": status.get("why"),
+            "down": O.gpu.whisper_down()}
+    try:
+        import quality
+
+        days = quality.read_daily(O.home).get("days") or {}
+    except Exception:  # noqa: BLE001
+        days = {}
+    def number(value) -> int:
+        return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+    today = datetime.datetime.fromtimestamp(now).date()
+    for label, day in (("today", today), ("yesterday", today - datetime.timedelta(days=1))):
+        entry = days.get(day.isoformat())
+        entry = entry if isinstance(entry, dict) else {}
+        info[label] = {key: number(entry.get(key)) for key in WHISPER_KEYS}
+    return info
+
+
+def whisper_wait_line(info: dict) -> str:
+    """summary.md と見守りの画面に出す 1 行（数だけ）"""
+    def minutes(seconds: int) -> str:
+        return f"{seconds // 3600} 時間 {seconds % 3600 // 60} 分" if seconds >= 3600 else f"{seconds // 60} 分"
+
+    if info.get("waiting"):
+        head = f"今、GPU の空きを待っています（{diag.clock(info.get('since'))} から。その間は軽いモデルだけで答えます）"
+        if info.get("why"):
+            head += f"・理由: {info['why']}"
+    elif info.get("down"):
+        head = "今は GPU から下ろしています（夜の割り当て・学び直し・戻している途中）"
+    else:
+        head = "今は待っていません"
+    parts = [head]
+    for label, name in (("today", "今日"), ("yesterday", "昨日")):
+        day = info.get(label) or {}
+        if any(day.get(key) for key in WHISPER_KEYS):
+            parts.append(f"{name}: 待っていた時間 {minutes(int(day.get('whisper_wait_seconds') or 0))}・"
+                         f"Whisper 抜きで答えた区切り {int(day.get('whisper_pending_jobs') or 0)} 個"
+                         f"（その場の聞き取り {int(day.get('whisper_pending_direct') or 0)} 回）")
+    return "／".join(parts)
 
 
 # MARK: - iPhone からの受け付け
@@ -550,6 +642,10 @@ def write_summary(now: float | None = None) -> Path | None:
         lines.append(f"- 前回: {diag.clock(diag.parse_time(last.get('at')))} {trainer.AutoTrainer.result_line(last)}")
     plan = O.gpu.status()
     lines.append(f"- GPU: {plan['text']}" + (f"（下ろしているもの {'・'.join(plan['down'])}）" if plan["down"] else ""))
+    try:  # s75: whisper が GPU の空きを待っている時間と、その間に Whisper 抜きで答えた区切りの数
+        lines.append(f"- Whisper の GPU 待ち: {whisper_wait_line(whisper_wait_info(now))}")
+    except Exception as error:  # noqa: BLE001 — 数えられなくても、ほかは書く
+        lines.append(f"- （Whisper の GPU 待ちの数を書けませんでした: {type(error).__name__}）")
     text = "\n".join(lines) + "\n"
     path = O.home / "diag" / "summary.md"
     with O.summary_lock:
@@ -600,8 +696,13 @@ def dash_info() -> dict:
                         "concerns": diag.concerns(record, now), "state": diag.state_lines(record),
                         "old": received is not None and now - received > diag.RETIRED})
     memory = gpu.gpu_memory() if not O.settings.get("fake") and O.trainer.has_gpu() else None
+    try:  # s75: whisper が GPU の空きを待っている時間と、その間の答えの数（1 行にしたもの）
+        waiting = whisper_wait_info(now)
+        waiting["line"] = whisper_wait_line(waiting)
+    except Exception:  # noqa: BLE001
+        waiting = None
     return {"now": now, "devices": devices, "push": O.pusher.status(), "feedback": O.feedback.status(),
-            "train": O.trainer.status(), "gpu": dict(O.gpu.status(), memory=memory),
+            "train": O.trainer.status(), "gpu": dict(O.gpu.status(), memory=memory, whisper=waiting),
             "summary": str(O.home / "diag" / "summary.md")}
 
 
