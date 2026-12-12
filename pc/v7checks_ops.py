@@ -485,6 +485,43 @@ def check_gpu_plan(folder: Path) -> int:
         and not plan73.status()["down"] and any("まだ戻しません" in m for m in msg73)
     failed += say(ok, f"s73 起動のとき CPU で始めた whisper: 空きが足りない間は CPU のまま {waiting}・空いたら GPU に入れ替え {swapped}"
                       f"・前の CPU のものは捨てる {cpu_whisper.model is None}")
+    # s75: 起動のとき空きが足りず、whisper を CPU で読み込まずに待たせた（軽いモデルだけで答える）。昼の「待っている時間」は数え、
+    # 夜の割り当てで仕事が無いあいだは、わざと下ろしているので数えない。空いたら GPU に載せて、待ちは終わる
+    clock75 = Clock(local(2026, 12, 12, 10, 0))
+    ens75 = FakeEnsemble([Fake("haas")])
+    mem75 = {"free": 3261}
+    plan75 = gpu.GpuPlan(lambda: ens75, lambda name: Fake(name, "cuda"), lambda message: None, clock75,
+                         free_mb=lambda: mem75["free"], need_mb=lambda name: 3924)
+    plan75.night = gpu.night_config({})
+    plan75.want("whisper")
+    plan75.retry_at = float("inf")     # ここでは戻すのを試さない（待っている時間だけを見る）
+    for _ in range(5):                 # 10:00 から 15 秒ごとに 5 回 = 60 秒
+        plan75.tick(False)
+        clock75.advance(15)
+    day_wait = plan75.take_wait_seconds()
+    day_state = plan75.status()["whisper_wait"]
+    clock75.set(local(2026, 12, 13, 2, 0))
+    plan75.last_work = clock75() - 3600
+    for _ in range(4):                 # 夜 2:00・1 時間仕事なし
+        plan75.tick(False)
+        clock75.advance(15)
+    night_wait = plan75.take_wait_seconds()
+    night_state = plan75.status()["whisper_wait"]["waiting"]
+    plan75.tick(True)                  # 夜でも仕事が来ていれば、載せたいのに載っていない＝待っている
+    clock75.advance(15)
+    plan75.tick(True)
+    busy_wait = plan75.take_wait_seconds()
+    mem75["free"] = 5600
+    plan75.retry_at = 0.0
+    plan75.tick(True)
+    back75 = wait_for(lambda: [(e.name, e.provider) for e in ens75.engines] == [("haas", "cpu"), ("whisper", "cuda")], 10)
+    clock75.advance(15)
+    plan75.tick(True)
+    ok = day_wait == 60 and day_state["waiting"] and day_state["since"] == local(2026, 12, 12, 10, 0) \
+        and plan75.whisper_down() is False and night_wait == 0 and night_state is False and busy_wait == 15 and back75 \
+        and plan75.status()["whisper_wait"]["waiting"] is False and plan75.take_wait_seconds() <= 15
+    failed += say(ok, f"s75 whisper の GPU 待ち: 昼は数える {day_wait} 秒・夜で仕事が無いあいだは数えない {night_wait} 秒・"
+                      f"夜でも仕事が来ていれば数える {busy_wait} 秒・空いたら載せて待ちは終わる {back75}")
     config = gpu.night_config({"gpu_night": {"start": "02:30", "end": "05:00", "idle_minutes": 10}})
     off = gpu.night_config({"gpu_night": False})
     windows = [gpu.in_window(local(2026, 11, 8, 23, 30), (23, 0), (6, 0)), gpu.in_window(local(2026, 11, 8, 6, 0), (1, 0), (6, 0)),

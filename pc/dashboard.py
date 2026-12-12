@@ -235,6 +235,10 @@ def render(info: dict) -> str:
                       if gpu.get("nvidia") else "NVIDIA の GPU はありません（CPU で動いています）"))
     cuda = f"<p class='sub'>GPU の最後の失敗: <span class='log'>{_e(gpu.get('last_error'))}</span></p>" \
         if gpu.get("last_error") else ""
+    # s75: whisper が GPU の空きを待っている間は、軽いモデルだけで答えている（CPU の whisper は動かさない）
+    if (((info.get("ops") or {}).get("gpu") or {}).get("whisper") or {}).get("waiting"):
+        gpu_line = ("<span class='warn'>Whisper は GPU の空きを待っています（ほかの道具が GPU を使っています）。"
+                    "その間は軽いモデルだけで答え、空いたら GPU に載せます</span>")
     parts.append(f"<section><h2>文字にするモデル</h2><div class='scroll'><table><tr><th>名前</th><th>モデル</th>"
                  f"<th>動く場所</th></tr>{body}</table></div><p>{gpu_line}</p>{cuda}</section>")
     # Ollama
@@ -265,6 +269,9 @@ def render(info: dict) -> str:
         draft = job.get("draft_at")
         drafted = _seconds(float(draft) - float(started)) if draft and started else "—"
         handed = "<br><span class='sub'>待ち合わせで渡した</span>" if job.get("handed") else ""
+        # s75: whisper が GPU の空きを待っている間に、軽いモデルだけで答えた区切り
+        if job.get("whisper_pending"):
+            handed += "<br><span class='sub'>Whisper 抜きで答えた（GPU 待ち）</span>"
         rows.append(f"<tr><td>{_e(job.get('id'))}<br><span class='sub'>{_clock(job.get('queued_at'))}</span></td>"
                     f"<td class='{css}'>{_e(state)}{error}{handed}</td><td class='num'>{_seconds(job.get('audio_seconds'))}</td>"
                     f"<td class='num'>{waited}</td><td class='num'>{drafted}</td>"
@@ -554,6 +561,9 @@ def _ops_train(ops: dict, personal: dict | None = None) -> str:
             ("前回", result),
             ("GPU の割り当て", _e(plan.get("text"))),
             ("下ろしているもの", _e("・".join(plan.get("down") or [])) or "—"),
+            # s75: whisper が GPU の空きを待っている時間と、その間に Whisper 抜きで答えた区切りの数（今日・昨日）
+            *([("Whisper の GPU 待ち", ("<span class='warn'>" if (plan.get("whisper") or {}).get("waiting") else "<span>")
+                + _e((plan.get("whisper") or {}).get("line")) + "</span>")] if (plan.get("whisper") or {}).get("line") else []),
             ("夜の割り当て", f"{_e(night.get('start'))}〜{_e(night.get('end'))} に {_e(night.get('idle_minutes'))} 分仕事が無いとき"
              if night else "使わない設定です"),
             ("GPU のメモリー", f"{memory['used']} / {memory['total']} MB" if memory.get("total") else "—"),

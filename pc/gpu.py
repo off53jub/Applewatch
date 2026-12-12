@@ -14,6 +14,10 @@ GPU のメモリーに余裕を作る（2026-11-07。8GB の GPU に large-v3 �
 - GPU に文字起こしのモデルが載っている（読み込み中も）あいだは、この PC の Ollama を CPU だけで動かす
   （ollama_options が {"num_gpu": 0} を返す。"ollama_gpu"）。夜の割り当てで下ろしているあいだは、今までどおり GPU を使ってよい
 - 載せる前に GPU の空きを確かめ、動かすのに要る分と残しておく分（"gpu_free_min_mb"。初めは 1024MB）が無ければ載せない
+
+s75（2026-12-12。docs/s75-whisper-gpu-wait.md）: whisper が GPU に載っていない間（ほかの道具が GPU を使っていて空きが無い）は、
+CPU の whisper を動かさず、軽いモデルだけで答える（列を遅らせない）。その「待っている時間」をここで数える
+（GpuPlan.tick。夜の割り当てで仕事が無いあいだ・学び直しのあいだは、わざと下ろしているので数えない）。
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from typing import Callable
 GPU_NAMES = ("whisper", "kotoba", "mine")
 ORDER = ["haas", "reazon", "whisper", "kotoba", "mine", "qwen"]
 RETRY = 300.0                # 戻せなかったときに、やり直すまでの秒
+WAIT_STEP_MAX = 60.0         # s75: 待っている時間に 1 回で足す秒の上限（PC が眠っていた間・時計の飛びを数えない）
 SMI_EVERY = 30.0
 OLLAMA_URL = "http://127.0.0.1:11434"
 # 2026-11-07 11:22 に ctranslate2.dll の中で落ちた（0xc0000005）ことへの直し: GPU の文字起こしのモデル
@@ -553,6 +558,10 @@ class GpuPlan:
         self.restoring = False
         self.failed: dict[str, str] = {}
         self.night: dict | None = {"start": (1, 0), "end": (6, 0), "idle": 1800.0}
+        # s75: whisper が GPU の空きを待っている時間（始まった時刻・最後に数えた時刻・まだ日ごとの数に足していない秒）
+        self.wait_since: float | None = None
+        self.wait_mark = 0.0
+        self.wait_unsaved = 0.0
 
     # MARK: 今の様子
 
@@ -590,6 +599,9 @@ class GpuPlan:
                 text = "GPU のモデルで落ち続けたので、この起動のあいだは CPU のモデルだけで文字にしています（" + text + "）"
             settings = dict(self.settings)
             return {"mode": mode, "text": text, "safe": safe_mode(), "down": list(self.down), "holds": sorted(self.holds),
+                    # s75: whisper が GPU の空きを待っているか（待ち始めた時刻と、戻せなかった理由）
+                    "whisper_wait": {"waiting": self.wait_since is not None, "since": self.wait_since,
+                                     "why": self.failed.get("whisper")},
                     "since": self.changed, "last_work": self.last_work, "failed": dict(self.failed),
                     "night": None if self.night is None else {
                         "start": "%02d:%02d" % self.night["start"], "end": "%02d:%02d" % self.night["end"],
@@ -733,6 +745,29 @@ class GpuPlan:
         if back:
             self.restore_later()
 
+    def whisper_down(self) -> bool:
+        """s75: whisper を GPU に載せたいのに、今は載っていないか（起動のとき空きが無かった・夜の割り当て・学び直し・戻している途中）。
+        この間の答えには「Whisper はまだ」の印（whisper_pending）が付く"""
+        with self.lock:
+            return "whisper" in self.down
+
+    def take_wait_seconds(self) -> float:
+        """s75: whisper が GPU の空きを待っていた秒のうち、まだ日ごとの数に足していない分を取り出す（ops が 1 分ごとに足す）"""
+        with self.lock:
+            seconds, self.wait_unsaved = self.wait_unsaved, 0.0
+        return seconds
+
+    def _count_wait(self, now: float, waiting: bool) -> None:
+        """s75: 待っている時間を数える（self.lock を持って呼ぶ）"""
+        if not waiting:
+            self.wait_since = None
+            return
+        if self.wait_since is None:
+            self.wait_since = now
+        else:
+            self.wait_unsaved += max(0.0, min(now - self.wait_mark, WAIT_STEP_MAX))
+        self.wait_mark = now
+
     def tick(self, busy: bool, config: dict | None = None) -> None:
         """15 秒ごとに呼ぶ。夜に30分仕事が無ければ下ろす・夜が明けたら戻す・戻せなかったものをやり直す。"""
         now = self.clock()
@@ -742,10 +777,12 @@ class GpuPlan:
         with self.lock:
             if busy:
                 self.last_work = now
-            if self.holds or self.restoring:
-                return
             night = self.night is not None and in_window(now, self.night["start"], self.night["end"])
             idle = now - self.last_work >= (self.night or {}).get("idle", 1800.0)
+            # s75: whisper を載せたいのに載っていない時間（夜で仕事が無いあいだ・学び直しのあいだは、わざと下ろしているので数えない）
+            self._count_wait(now, "whisper" in self.down and not self.holds and (not night or not idle))
+            if self.holds or self.restoring:
+                return
             down_now = night and idle and bool(self.gpu_engines())
             back = bool(self.down) and (not night or not idle) and now >= self.retry_at
         if down_now:

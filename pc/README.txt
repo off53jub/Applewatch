@@ -377,8 +377,15 @@ GPU のメモリーに余裕を作る（2026-11-07。8GB の GPU に large-v3 �
   記録には「話し手の見比べ: 日 6・見た行 1875・疑い 15」のように数だけを書きます。
   確かめるとき:  python pc/v18checks_spkcheck.py（一時のフォルダ・作り物の声の特徴で）
 ・GPU に載せる前と後の空きを、記録（log.txt）に「GPU のメモリー（whisper を載せる前）: 空き … MB」のように書きます。
-  動かすのに要る分と、残しておく分（既定 1024MB。config.json の "gpu_free_min_mb"）が無いときは、Whisper は CPU
-  （large-v3-turbo）で動かし、kotoba・あなた向けは使わずに、空きができたら GPU の時間割が載せ直します。
+  動かすのに要る分と、残しておく分（既定 1024MB。config.json の "gpu_free_min_mb"）が無いときは、Whisper も kotoba・
+  あなた向けも使わずに、空きができたら GPU の時間割が載せ直します。
+・Whisper の GPU 待ち（s75。2026-12-12。docs/s75-whisper-gpu-wait.md）: ほかの道具が GPU を使っていて Whisper が GPU に載らない間は、
+  CPU の Whisper を動かさず、軽いモデル（Haas-ja・ReazonSpeech）だけで答えます（CPU の Whisper は声 1 分に 18〜30 分かかり、
+  後で受け取る文字起こしの列が遅れるため）。その間の答えには "whisper_pending": true の印が付き、GET /hello にも付きます。
+  見守りの画面の「学び直しと GPU の時間割」と summary.md に、待っている時間と、Whisper 抜きで答えた区切りの数が出ます
+  （quality-daily.json の省ける "whisper_wait_seconds"・"whisper_pending_jobs"・"whisper_pending_direct"）。
+  GPU の無い PC・GPU が小さくて空いても載らない PC・軽いモデルを読み込めなかったときは、今までどおり CPU（large-v3-turbo）で動かします。
+  前と同じ（空きが無ければ CPU で動かす）に戻すときは config.json に  "whisper_wait_gpu": false
 ・確かめるとき:  LifeLogPC.exe --check-gpu（一時のフォルダと作り物のモデル・作り物の Ollama で。GPU も Ollama も使いません。
   --check-v8 にも入っています）
 

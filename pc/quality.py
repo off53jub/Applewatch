@@ -24,6 +24,9 @@
 - 2026-12-08（s65 第 2 段。s65night.py）: 夜の流れの最後に「声 → 人の影」（HOME/s65voice/<昨日>.json と登録 enroll.npz）。
   記録・アプリの口は変えない。省ける "s65voice"（会話・単位・固まり・行・決めた・分からない・候補つき・アプリの札との食い違いの数）。
   config.json の "voice_s65_shadow": false で止まる。
+- 2026-12-12（s75。ops.py・gpu.py。docs/s75-whisper-gpu-wait.md）: 省ける "whisper_wait_seconds"（whisper が GPU の空きを待っていた秒）・
+  "whisper_pending_jobs"（その間に Whisper 抜きで答えた、後で受け取る文字起こしの区切りの数）・"whisper_pending_direct"
+  （同じく、その場の聞き取り /transcribe の数）。add_today で足す。
 """
 
 from __future__ import annotations

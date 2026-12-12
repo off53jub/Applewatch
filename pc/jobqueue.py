@@ -748,7 +748,8 @@ class JobQueue:
                 return True
             current["done_at"] = round(time.time(), 3)
             current["processing_seconds"] = round(time.time() - started, 2)
-            for key in ("audio_seconds", "voiced_seconds", "lines"):
+            # s75: "whisper_pending" は、whisper が GPU の空きを待っている間に軽いモデルだけで答えた印（見守りの画面に出す）
+            for key in ("audio_seconds", "voiced_seconds", "lines", "whisper_pending"):
                 if key in info:
                     current[key] = info[key]
             if error is None and reply is not None:
