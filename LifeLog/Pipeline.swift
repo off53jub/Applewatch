@@ -2874,6 +2874,8 @@ final class Pipeline {
         var batchReserved = false
         /// 記録に書けなかったので、ここで止めた
         var stopped = false
+        /// s75: 家の PC の Whisper が GPU に戻るのを待った回数（この聞き直しで）
+        var whisperWaits = 0
         for (n, target) in targets.enumerated() {
             if Task.isCancelled { break }
             nightlyProgress = (n, targets.count)
@@ -2927,9 +2929,24 @@ final class Pipeline {
             // 端末内で何も聞き取れていなかった行は、もっと確かなとき（0.85 以上）だけ
             var ensembleDone = NightlyRecheck.isEnsembleDone(target.audio)
             let doneDuringDay = ensembleDone
-            if !ensembleDone, homePC.shouldTry,
-               let pc = try? await homePC.transcribe(url, local: local, hints: words,
-                                                     noisy: lines.contains { $0.noisy == true }), homePC.engineCount > 1 {
+            var pcAnswer: [HomePC.Line]?
+            if !ensembleDone, homePC.shouldTry {
+                let noisyChunk = lines.contains { $0.noisy == true }
+                pcAnswer = try? await homePC.transcribe(url, local: local, hints: words, noisy: noisyChunk)
+                // s75: 家の PC が「Whisper はまだ」（GPU の空き待ち・夜の割り当てから戻している途中）と答えたら、少し待って
+                // もう一度だけ聞く（1 回の聞き直しで whisperRetryLimit 回まで）。戻っていれば、下の多数決の書き直しに進む。
+                // まだなら、今までどおり軽いモデルの答えのまま進める（docs/s75-whisper-gpu-wait.md）
+                if pcAnswer != nil,
+                   NightlyRecheck.shouldAskAgain(whisperPending: homePC.whisperPending, asked: whisperWaits) {
+                    whisperWaits += 1
+                    Tally.add("night.whisperWait")
+                    try? await Task.sleep(for: .seconds(NightlyRecheck.whisperRetryWait))
+                    if let again = try? await homePC.transcribe(url, local: local, hints: words, noisy: noisyChunk) {
+                        pcAnswer = again
+                    }
+                }
+            }
+            if let pc = pcAnswer, homePC.engineCount > 1 {
                 ensembleDone = true
                 NightlyRecheck.markEnsembleDone(target.audio)
                 // 同じ時間をもう1台（iPhone と時計）でも録っていれば、食い違った行はその音声の文も票にする（2026-11-06）
@@ -3376,6 +3393,10 @@ final class Pipeline {
             }
             if var lines = fromJob {
                 let ensemble = homePC.engineCount > 1
+                // s75: 家の PC の Whisper が GPU の空きを待っている間の答え（軽いモデルだけ）は、「多数決で書けた」と覚えない
+                // （夜の聞き直しでもう一度 PC に送り、Whisper が戻っていれば書き直す）
+                let votedFully = NightlyRecheck.countsAsEnsemble(engineCount: homePC.engineCount,
+                                                                 whisperPending: homePC.whisperPending)
                 // 話者が替わった所で行を分ける（PC が言葉ごとの時刻を返したときだけ。2026-11-06）
                 if speakerLabelsOn, lines.contains(where: { $0.words.count >= 2 }),
                    let segments = try? await SpanClock.time("speakers.label", {
@@ -3411,7 +3432,7 @@ final class Pipeline {
                 entryEnds = lines.map { $0.end }
                 second = lines.map(\.cloudLine)
                 usedHaas = true
-                if ensemble { NightlyRecheck.markEnsembleDone(url.lastPathComponent) }
+                if votedFully { NightlyRecheck.markEnsembleDone(url.lastPathComponent) }
             }
         }
         if !usedHaas, haas.isUsable, !saving {
@@ -3725,6 +3746,9 @@ final class Pipeline {
         let duration = max(1, end.timeIntervalSince(start))
         let context = vocabularyContext(at: start)
         let ensemble = homePC.engineCount > 1
+        // s75: Whisper 抜きの答え（家の PC の Whisper が GPU の空き待ち）は、「多数決で書けた」と覚えない
+        let votedFully = NightlyRecheck.countsAsEnsemble(engineCount: homePC.engineCount,
+                                                         whisperPending: homePC.whisperPending)
         var entries: [(offset: TimeInterval?, text: String)] = pc.map { ($0.offset, $0.text) }
         guard !entries.isEmpty else {
             ledger.transcribedFromPC(name, start: start, end: end, lines: 0)
@@ -3852,7 +3876,7 @@ final class Pipeline {
         lastWatchEnd = max(lastWatchEnd, end)
         // 家の PC で書けた区切りは、夜の聞き直しで文字起こしし直さない（transcribe と同じ）
         NightlyRecheck.markHaasDone(name)
-        if ensemble { NightlyRecheck.markEnsembleDone(name) }
+        if votedFully { NightlyRecheck.markEnsembleDone(name) }
         return heard.count
     }
 
