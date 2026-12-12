@@ -17,6 +17,27 @@ enum NightlyRecheck {
     static func markEnsembleDone(_ name: String) { add(name, to: ensembleKey) }
     static func isEnsembleDone(_ name: String) -> Bool { list(ensembleKey).contains(name) }
 
+    // MARK: - s75: 家の PC の Whisper が GPU の空きを待っているとき（docs/s75-whisper-gpu-wait.md）
+    // 家の PC は、ほかの道具が GPU を使っていて Whisper が GPU に載らない間、軽いモデルだけで答えて "whisper_pending" の印を付ける。
+    // その区切りは「多数決で書けた」と覚えず、夜の聞き直しでもう一度 PC に送る（Whisper が戻っていれば、そこで書き直す）。
+
+    /// 家の PC の答えを「多数決で書けた区切り」として覚えてよいか。Whisper 抜きの答えは、モデルが 2 つ以上でも覚えない
+    nonisolated static func countsAsEnsemble(engineCount: Int, whisperPending: Bool) -> Bool {
+        engineCount > 1 && !whisperPending
+    }
+
+    /// 夜の聞き直しで、PC が「Whisper はまだ」と答えたときに、少し待ってもう一度聞く回数の上限（1 回の聞き直しで）。
+    /// 夜の割り当てで下ろしていた Whisper は、仕事が来ると 1 分ほどで戻る。ほかの道具が GPU を使い続けているときは、
+    /// 何度待っても戻らないので、ここでやめて今までどおり進める
+    nonisolated static let whisperRetryLimit = 2
+    /// もう一度聞く前に待つ秒
+    nonisolated static let whisperRetryWait: TimeInterval = 45
+
+    /// もう一度聞くか（asked は、この聞き直しでもう待った回数）
+    nonisolated static func shouldAskAgain(whisperPending: Bool, asked: Int) -> Bool {
+        whisperPending && asked < whisperRetryLimit
+    }
+
     /// 夜の聞き直しを済ませた区切り
     static func markNightDone(_ name: String) { add(name, to: nightKey) }
     static func isNightDone(_ name: String) -> Bool { list(nightKey).contains(name) }

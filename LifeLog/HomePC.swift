@@ -66,6 +66,8 @@ final class HomePC {
     }
     /// 最後に返ってきた PC のモデルの数（画面と「直近の文字起こし」に出す）
     private(set) var engineCount = 0
+    /// s75: 最後に返ってきた答えが「Whisper はまだ」だったか（家の PC の Whisper が GPU の空きを待っていて、軽いモデルだけで書いた）
+    private(set) var whisperPending = false
     /// モバイル通信でも送る（外にいるとき）
     var useCellular = UserDefaults.standard.object(forKey: "homePCCellular") as? Bool ?? true {
         didSet { UserDefaults.standard.set(useCellular, forKey: "homePCCellular") }
@@ -604,13 +606,16 @@ final class HomePC {
         failedAt = nil
         downSince = nil
         engineCount = reply.engines?.count ?? 1
+        whisperPending = reply.whisper_pending == true
         // 声の区間の長さに対して、処理に何倍かかったか（直近をならす）
         if voiced >= 5 {
             let ratio = reply.seconds / voiced
             speed = speed.map { $0 * 0.7 + ratio * 0.3 } ?? ratio
         }
+        let waitingNote = whisperPending ? "・Whisper は GPU の空き待ち" : ""
         lastResult = "最後に使った時刻: \(Date().formatted(date: .omitted, time: .shortened))（\(String(format: "%.1f", reply.seconds)) 秒"
             + (engineCount > 1 ? "・\(engineCount) つのモデルの多数決" : "")
+            + waitingNote
             + (speed.map { "・実時間の \(String(format: "%.2f", $0)) 倍" + ($0 > Self.tooSlow ? "（追いつかないので登録語を減らしています）" : "") } ?? "")
             + "）"
         return reply.lines.map {
@@ -1080,6 +1085,8 @@ struct PCReply: Decodable {
     let lines: [Line]
     let seconds: Double
     let engines: [String]?
+    /// s75: 家の PC の Whisper が GPU の空きを待っている間の答え（軽いモデルだけで書いた）なら true。ふだんと古い PC は付けない
+    let whisper_pending: Bool?
     /// モデルの組ごとの読みの近さの平均と、何も書かなかった行の数（版 5 から。中身は入っていない）
     let pairs: [String: Double]?
     let pair_lines: [String: Int]?
