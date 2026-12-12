@@ -254,12 +254,12 @@ final class WatchSender: NSObject, WCSessionDelegate {
         // s41（2026-11-29。S41WatchGapSide.swift）: 止まりと戻り・捨てた区間・静かで書かなかった区間・届いていない区切りの区間。どれも省ける
         let unsentStarts = unsent.compactMap { WatchDelivery.startDate($0, zone: .current) }
         for (key, value) in S41WatchGapSide.extraState(unsentStarts: unsentStarts, now: now) { out[key] = value }
-        // s74（2026-12-12。S74WatchSide.swift）: 録音を始めた・止めた・録音していない間の電池の点。どれも省ける
+        // s74（2026-12-12。S74WatchSide.swift）: 録音を始めた・止めた・録音していない間の電池の点と、朝に戻す試しの記録。どれも省ける
         for (key, value) in S74WatchBatterySide.extraState() { out[key] = value }
         return out
     }
 
-    /// 録音していない間の電池の点を、いまの様子と一緒に iPhone に知らせる（2026-12-12。s74）
+    /// 録音していない間の電池の点・朝に戻す試しの記録を、いまの様子と一緒に iPhone に知らせる（2026-12-12。s74）
     func s74Publish() { publish() }
 
     /// 時計で確かめ待ちに答えた（楽13。iPhone が離れていても、つながったときに届く。2026-11-22。s22）
@@ -972,6 +972,8 @@ final class WatchSender: NSObject, WCSessionDelegate {
         S23WatchRec.received(userInfo)
         // iPhone のショートカットの「時計の録音をオン／オフ」（2026-12-01。s46）
         Self.s46Received(userInfo)
+        // 朝に戻す道の試しの用意（iPhone の設定のスイッチ。初めはオフ。2026-12-12。s74。S74WatchSide.swift）
+        S74WakeTrial.received(userInfo)
         onChange?()
     }
 

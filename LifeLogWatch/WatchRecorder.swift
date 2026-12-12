@@ -240,6 +240,25 @@ final class WatchRecorder: NSObject {
         }
     }
 
+    /// iPhone に起こされて、橋（短いワークアウト）のあいだに始める（2026-12-12。s74 の試し。S74WatchSide.swift）。
+    /// startFromPhone と同じく先に「録音中だった」を立てるので、ここで始められなくても、LifeLog が前に出れば始まる。
+    /// だめでもここでは知らせない（橋の係が、手首を上げるのを待ってから bridgeGaveUp で知らせる）。始められたら true
+    func startFromBridge() async -> Bool {
+        if isRecording { return true }
+        guard !starting else { return false }
+        UserDefaults.standard.set(true, forKey: Self.wasRecordingKey)
+        await start()
+        if isRecording { LLHaptic.started.play() }
+        return isRecording
+    }
+
+    /// 橋のあいだに始められなかった（今ある知らせを出す。押す・開くと始まる。s74 の試し）
+    func bridgeGaveUp() {
+        guard !isRecording else { return }
+        sender.isRecording = false
+        notifyNotRecording("LifeLog を開くと録音を始めます。")
+    }
+
     /// ショートカットから止める（録音中でなければ何もしない。止めるボタンと同じ扱いで、勝手に再開しない。s45）。
     /// 止めるときはアプリが裏で起こされることがあり、起動したての「途中で止まっていた録音の再開」と重なるので、
     /// 先に「録音中だった」を消し、始めている途中なら始め終わるのを待ってから止める（5 秒まで）。

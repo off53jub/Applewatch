@@ -1274,6 +1274,8 @@ struct DetailedSettingsView: View {
                 S22WatchSettingsSection()
                 // 録音が止まらない（音が止んだら戻す・電話・見回り・肩代わり・前の動きに戻す・中断の練習。2026-11-23。s23。S23Resume.swift）
                 S23RecSettingsSection()
+                // 時計の電池: 朝に戻す道の試し（初めはオフ。2026-12-12。s74。S74WakeWatch.swift）
+                S74TrialSection()
 
                 // 外付けマイク（2026-11-07。MicViews.swift）
                 MicSettingsSection()
