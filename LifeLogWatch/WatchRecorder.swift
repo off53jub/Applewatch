@@ -300,6 +300,8 @@ final class WatchRecorder: NSObject {
                 name: AVAudioSession.routeChangeNotification, object: session)
             try startEngine()
             isRecording = true
+            // 録音を始めた時の電池の残りを残す（iPhone への知らせの前に。2026-12-12。s74。S74WatchSide.swift）
+            S74WatchBatterySide.note(.started)
             sender.isRecording = true
             UserDefaults.standard.set(true, forKey: Self.wasRecordingKey)
             sender.noteAlive()
@@ -323,6 +325,12 @@ final class WatchRecorder: NSObject {
     }
 
     func stop() {
+        // 録音を止めた時の電池の残りを残し、止めているあいだは 1 時間ほどごとの裏の更新を頼む
+        // （録音していない間の減りを見るため。2026-12-12。s74。S74WatchSide.swift）
+        if isRecording {
+            S74WatchBatterySide.note(.stopped)
+            S74WatchBatterySide.scheduleIdle()
+        }
         isRecording = false
         stalled = false
         stallTask?.cancel()
@@ -467,6 +475,8 @@ final class WatchRecorder: NSObject {
     func refreshStatus() {
         // 外出中かを決め直す（2026-11-29。s39）
         sender.s39Refresh()
+        // 録音していない間に動いたら、電池の点を残す（1 時間に 1 回ほどまで。2026-12-12。s74）
+        if !isRecording, S74WatchBatterySide.idleIfDue() { sender.s74Publish() }
         unsent = sender.unsentCount()
         relayWaiting = sender.relayHeldCount()
         link = sender.linkText()

@@ -16,5 +16,9 @@ struct LifeLogWatchApp: App {
             WatchContentView()
                 .environment(recorder)
         }
+        // 録音していない間の電池の点（1 時間ほどごとの裏の更新。来るかどうかは watchOS が決める。2026-12-12。s74）
+        .backgroundTask(.appRefresh(S74WatchBattery.refreshID)) {
+            await S74WatchBatterySide.refreshFired()
+        }
     }
 }
