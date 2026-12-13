@@ -1131,6 +1131,9 @@ extension Pipeline {
         }
         // 「今週は聞かないで」のあいだは朝夕の便りも止める（期限の 1 時間前は続ける。2026-11-24。s24 の 減10）
         guard Self.taskRemindOn, !S24Book.quietNow(), !open.isEmpty || !candidates.isEmpty else { return }
+        // 開かれないので機械が便りへ下げた種類なら、朝夕の知らせは頼まない（期限の 1 時間前は上で頼んである。知らせの履歴から戻せる。
+        // 2026-12-13。s79 の 33-1。S79Book.swift）
+        guard !S79AutoQuietBook.swallow(kind: "tasks", title: "頼まれごと（朝夕の知らせ）") else { return }
         let cal = Calendar.current
         let now = Date.now
         let today = cal.startOfDay(for: now)

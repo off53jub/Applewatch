@@ -23,6 +23,8 @@ struct NoticeHistoryView: View {
             S23NoticeLinks()
             // 溜めない（問いの上限・今週は聞かないで・夜の 1 通・約束・同じ人か・時計・題の印。2026-11-24。s24。S24Views.swift）
             S24NoticeSettingsSection()
+            // 開かれない知らせを減らす（機械が下げた種類の戻し・朝の 1 通・問い・時計の知らせ。2026-12-13。s79。S79Views.swift）
+            S79NoticeSection()
             Section {
                 Toggle(isOn: $morningOne) {
                     VStack(alignment: .leading, spacing: 2) {

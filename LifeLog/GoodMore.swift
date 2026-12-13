@@ -137,6 +137,9 @@ enum GoodNightly {
               let at = fireDate(now: now) else { return }
         let rows = lines(data.tonight, day: dayKey(now), hidden: hidden)
         guard !rows.isEmpty else { return }
+        // 開かれないので機械が便りへ下げた種類なら、頼まない（知らせの履歴から戻せる。2026-12-13。s79 の 33-1）
+        guard !S79AutoQuietBook.swallow(kind: NoticeBundle.kind(identifier: noticeID, category: ""),
+                                        title: "今日のいいこと帳", now: now) else { return }
         let content = UNMutableNotificationContent()
         content.title = "今日のいいこと帳"
         content.body = rows.joined(separator: "\n")

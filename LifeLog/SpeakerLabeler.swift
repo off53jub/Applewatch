@@ -1394,6 +1394,13 @@ actor SpeakerLabeler {
         return S58PeerVoices.mergePlan(store.people, isOwn: { own.contains($0) }, keep: keep, apart: apart, limit: limit)
     }
 
+    /// s79: iPhone の夜の整理で、iPad の番号の人物N を iPhone の番号の人物N に寄せる組（iPhone のときだけ。S79PeerMerge.plan）
+    func s79PeerMergePlan(keep: Set<String>, apart: Set<[String]>, limit: Float) -> [(source: String, target: String)] {
+        guard idFloor < 100_000, S79Settings.isOn(S79Settings.peerMergePhoneKey) else { return [] }
+        let own = Set(store.people.compactMap { p in Int(p.id).flatMap { isOwnID($0) ? p.id : nil } })
+        return S79PeerMerge.plan(store.people, isOwn: { own.contains($0) }, keep: keep, apart: apart, limit: limit)
+    }
+
     // MARK: - 中身
 
     private func person(_ id: String) -> Person? { store.people.first { $0.id == id } }

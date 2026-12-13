@@ -190,9 +190,19 @@ final class Pipeline {
 
     /// 待機モードは、時計が録音しているあいだだけ動かす（何も届かないあいだに無音を流して電池を使わないように）。
     /// 届くのは後でいい（電池優先）のあいだは動かさない（保存されている待機モードの設定は変えない。2026-11-29。s40）
+    /// 電池優先のままでも、危ない時間（時計の版が iPhone と違う・時計が充電中・時計の電池が 30% 未満。仮）だけは待機させる
+    /// （時計が止まったとき、代わりの録音を裏から始められるように。設定で戻せる。2026-12-13。s79 の 33-15。S79Rules.swift）
     private func updateStandby() {
-        if S40BatteryFirst.standby(standbyOn, on: batteryFirst) && watchRecording { standby.start() } else { standby.stop() }
+        let risk = S79RiskBook.reasonNow()
+        let want = S79RiskStandby.wantsStandby(saved: standbyOn, batteryFirst: batteryFirst, watchRecording: watchRecording,
+                                               watchWanted: S79WatchSeen.wanted, risky: risk != nil,
+                                               on: S79Settings.isOn(S79Settings.riskStandbyKey))
+        if want { standby.start() } else { standby.stop() }
+        S79RiskBook.note(active: want && batteryFirst, reason: risk)
     }
+
+    /// 時計の様子が変わったとき・アプリを開いたときに、待機を見直す（s79。S79Book.swift）
+    func s79RefreshStandby() { updateStandby() }
 
     /// 届くのは後でいい（電池優先。初めはオフ。iPhone と時計のどちらからでも切り替えられる。2026-11-29。s40。S40BatteryFirst）
     private(set) var batteryFirst = S40BatteryFirst.isOn()
@@ -481,6 +491,8 @@ final class Pipeline {
         }
         receiver.onWatchState = { [weak self] state in
             self?.noteWatchState(state)
+            // 時計の最後の様子を覚える・時計を起こす・危ない時間の待機（2026-12-13。s79 の 33-6・33-12・33-15。S79Book.swift）
+            self?.s79WatchState(state)
             // 時計の便りが途切れたとき・返事待ちが多いとき（2026-11-22。s21 の 守4・速2。S21Book.swift）
             self?.s21WatchState(state)
             // 時計が戻れないあいだ iPhone で録る（初めはオフ。2026-11-23。s23 の 止9。S23Resume.swift）
@@ -612,11 +624,19 @@ final class Pipeline {
         let wait = date.timeIntervalSinceNow
         guard wait > 0 else { return }
         let content = UNMutableNotificationContent()
-        content.title = "時計の録音が届いていません"
-        content.body = S78WatchHold.body(wait: watchSilence)  // 溜めているあいだは「30分以上」（2026-12-13。s78）
+        // 「届いていません」を 3 つに分ける: 録るはずなのに録っていない（かもしれない）・溜めている／家の PC が預かっている・
+        // 版の入れ替え中。音を出して即時にするのは 1 つ目だけ（ほかは静かに届ける。待ちの長さは s78 のまま。
+        // 設定を切れば、前と同じ題・文・音。2026-12-13。s79 の 33-6。S79Rules.swift）
+        let kind = S79WatchGapBook.kindNow()
+        content.title = S79WatchGap.title(kind)
+        content.body = S79WatchGap.body(kind, wait: watchSilence)  // 溜めているあいだは「30分以上」（2026-12-13。s78）
         S23Notices.decorate(content, id: watchAlertID)  // 押すとどうなるかを文に（2026-11-23。s23 の 知8）
-        content.sound = .default
-        content.interruptionLevel = UrgentNotice.level(for: watchAlertID)  // 即時（集中モードでも出る。2026-11-07）
+        if S79WatchGap.rings(kind) {
+            content.sound = .default
+            content.interruptionLevel = UrgentNotice.level(for: watchAlertID)  // 即時（集中モードでも出る。2026-11-07）
+        } else {
+            content.interruptionLevel = .passive
+        }
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: watchAlertID, content: content,
             trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))
@@ -1700,6 +1720,8 @@ final class Pipeline {
             Task { await handle(.startRecordingInApp) }
         }
         updateHold()
+        // 開かれない知らせの見直し・時計を起こす・危ない時間の待機・3 分だけ iPhone も録る（2026-12-13。s79。S79Book.swift）
+        s79OnActive()
         if email != nil { Task { await sync.run() } }
         if UIDevice.current.userInterfaceIdiom != .pad { Task { await scheduleMeetingBriefs() } }
         // 今日の「聞いて直す」（まだ選んでいなければ選ぶ。2026-11-07。ReviewNudge.swift）。朝の読み上げに数を入れるので、その前に
@@ -1907,6 +1929,15 @@ final class Pipeline {
             if longSplits > 0 {
                 Tally.add("talk.autoSplit", longSplits)
                 recordsVersion += 1
+            }
+            // 遅れて届いて別の会話になった区切りを、音の時刻で隣の会話につなぐ（夜に 1 回。前の会話の番号を保つ。
+            // 見出しとまとめは下の作り直しで付く。2026-12-13。s79 の 33-40。S79Rules.swift）
+            if S79StitchBook.dueTonight() {
+                let stitched = await conversations.s79StitchLate()
+                if stitched > 0 {
+                    Tally.add("s79.stitch.joined", stitched)
+                    recordsVersion += 1
+                }
             }
             // 無料枠が足りずに見出しを作れなかった会話を、少しずつ埋める
             await conversations.fillMissingTitles()
@@ -2600,6 +2631,19 @@ final class Pipeline {
         }
         merged += peerMerged
         Tally.add("s58.peerMerged", peerMerged)
+        // s79: iPad の番号の人物N を、声がはっきり近い iPhone の番号の人物N に寄せる（iPhone のときだけ・戻せる）。
+        // s58 の寄せは iPad の側に置いたが、この夜の整理は iPhone でしか呼ばれないので動いていなかった
+        // （2026-12-13。s79 の 33-39。向きは s58 と同じ。線は s58 より厳しい。S79Rules.swift）
+        var s79Merged = 0
+        let s79Plan = await speakers.s79PeerMergePlan(keep: keep.union(into), apart: apart, limit: speakerStrictness.strictLimit)
+        for m in s79Plan {
+            if Task.isCancelled { break }
+            guard await speakers.mayTidy(m.source) else { continue }
+            await mergePerson(m.source, into: m.target, automatic: true)
+            s79Merged += 1
+        }
+        merged += s79Merged
+        Tally.add("s79.peerMergedPhone", s79Merged)
         people = await speakers.people()
         Tally.add("voice.tidyMerged", merged)
         Tally.add("voice.tidyForgot", forgot)

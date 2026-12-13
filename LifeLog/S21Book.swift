@@ -302,6 +302,8 @@ extension Pipeline {
             guard !Task.isCancelled, !S23WatchQuiet.watchSendsDirect() else { return }
             let action = S21Rules.SilenceAction(rawValue: UserDefaults.standard.string(forKey: S21Rules.silenceActionKey) ?? "") ?? .notify
             Tally.add("s21.watchQuiet")
+            // 時計のアプリが終わっているかもしれないので、iPhone から起こしてみる（設定は初めはオフ。2026-12-13。s79 の 33-12。S79Book.swift）
+            self.s79WakeWatchIfNeeded(reason: "quiet")
             guard S21Rules.shouldStartPhone(action: action, watchWanted: true, phoneRecording: self.isRecording,
                                             held: self.recordingHeld) else { return }
             await self.handle(.startRecording)
