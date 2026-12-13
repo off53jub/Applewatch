@@ -251,6 +251,8 @@ final class WatchSender: NSObject, WCSessionDelegate {
         for (key, value) in S24WatchRescue.extraState(now: now) { out[key] = value }
         // s39（2026-11-29。S39WatchPowerSide.swift）: 外出中か・マイクの束の長さ・変換しなかった数・省いた回数。どれも省ける
         for (key, value) in S39WatchPowerSide.extraState(quiet: S39WatchPowerSide.quiet?(), now: now) { out[key] = value }
+        // s77（2026-12-13。S77WatchStartSide.swift）: 「録音を始める」の試みの記録（道・結果・失敗の番号。直近 12 個）。省ける
+        for (key, value) in S77WatchStartSide.extraState() { out[key] = value }
         // s41（2026-11-29。S41WatchGapSide.swift）: 止まりと戻り・捨てた区間・静かで書かなかった区間・届いていない区切りの区間。どれも省ける
         let unsentStarts = unsent.compactMap { WatchDelivery.startDate($0, zone: .current) }
         for (key, value) in S41WatchGapSide.extraState(unsentStarts: unsentStarts, now: now) { out[key] = value }
