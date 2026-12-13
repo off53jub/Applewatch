@@ -133,6 +133,16 @@ def build_engine(name: str):
     return kinds[name](O.settings["whisper"], O.settings["device"], int(O.settings["threads"]), gpu_only=True)
 
 
+def build_small_engine():
+    """s79 33-17: 大きい whisper が GPU に載らない間に載せる、小さい型（large-v3-turbo）を作る。
+    この PC の中にもうあるファイルだけで読み込む（取ってこない。無ければ失敗＝今までどおり待つ）"""
+    if O.settings.get("fake"):
+        raise RuntimeError("作り物のモデルでは小さい型を使いません")
+    if O.settings.get("whisper") not in (None, "auto", "large-v3"):
+        raise RuntimeError("Whisper の大きさを自分で決めているので、小さい型には替えません")
+    return O.main.WhisperEngine(gpu.SMALL_MODEL, O.settings["device"], int(O.settings["threads"]), gpu_only=True, small=True)
+
+
 # MARK: - 始める
 
 
@@ -155,7 +165,8 @@ def start(main, home: Path | None = None, background: bool = True, clock=None, a
     # 戻す前に要る GPU の空き: config.json の whisper_compute と gpu_free_min_mb で決める（2026-11-07）
     O.gpu = gpu.GpuPlan(lambda: main.Handler.engine, build_engine, log, O.clock,
                         free_mb=free_mb or ((lambda: None) if fake else None),
-                        need_mb=lambda name: gpu.need_with_spare(name, config()))
+                        need_mb=lambda name: gpu.need_with_spare(name, config()),
+                        build_small=None if fake else build_small_engine)
     # 空きが足りないので起動のときに GPU に載せなかったもの（kotoba など）は、空きができたら GPU の時間割が載せる
     for name in gpu.take_skipped():
         O.gpu.want(name)
@@ -236,20 +247,87 @@ def step(now: float | None = None) -> None:
     settings = config()
     O.gpu.tick(working(), settings)
     gpu.note_change()  # 捨てられて GPU から下りたモデルがあれば、gpu-state.json（MCP サーバーが読む）を書き直す
+    leave_if_asked()  # s79 33-16: 入れ替え・起動し直しの手順から「区切りで終わって」と頼まれていたら、区切りを終えて終わる
     if now >= O.next_minute:
         O.next_minute = now + 60
         save_whisper_wait(now)  # s75: whisper が GPU の空きを待っていた秒を、日ごとの数に足す
+        s79_minute(now, settings)  # s79: 小さい Whisper で受けた秒・文字起こしの優先度・きのうの「部屋の声」の見立て
         O.trainer.configure(settings)
         O.trainer.tick()
         nightly(now, settings)
     if now >= O.next_patrol:
         O.next_patrol = now + PATROL
         patrol(now, settings)
+        s79_patrol(now, settings)  # s79 33-13・33-14: 時計の「生きている」の途切れ・昼に 45 分なにも来ない iPhone を起こす
         write_summary(now)
     if now >= O.next_feedback:
         O.next_feedback = now + ascfeedback.EVERY
         if settings.get("testflight") is not False and O.feedback.configured():
             threading.Thread(target=fetch_feedback, name="testflight", daemon=True).start()
+
+
+# MARK: - s79（2026-12-13。docs/s79-pc.md。中身は s79pc.py）
+
+
+def leave_if_asked() -> bool:
+    """s79 33-16: 手順（.cmd）が HOME に置いた頼み（updater.EXIT_REQUEST）を見る。中身は updater.Updater.leave_if_asked"""
+    try:
+        worker = getattr(getattr(O.main, "App", None), "updater", None)
+        return bool(worker is not None and worker.leave_if_asked())
+    except Exception:  # noqa: BLE001 — 裏の仕事は止めない
+        return False
+
+
+def s79_minute(now: float, settings: dict) -> None:
+    """1 分ごと。どれも軽い（数を足す・優先度を見る・1 日 1 回だけ、きのうの記録を 1 つ読む）"""
+    try:
+        import s79pc
+
+        seconds = O.gpu.take_small_seconds()
+        if seconds >= 1:
+            s79pc.add_today({"whisper_small_seconds": int(round(seconds))}, now)
+        jobs = getattr(O.main.App, "jobs", None)
+        queued = int(jobs.counts().get("queued", 0)) if jobs is not None else 0
+        s79pc.priority_step(settings, queued)
+        local = time.localtime(now)
+        day = time.strftime("%Y-%m-%d", local)
+        if local.tm_hour == 3 and getattr(O, "s79_day", None) != day:
+            O.s79_day = day
+            s79pc.nightly(now)
+    except Exception:  # noqa: BLE001 — 裏の仕事は止めない
+        pass
+
+
+def s79_patrol(now: float, settings: dict) -> list[tuple[str, str]]:
+    """10 分ごと。33-13: 録音中の時計の「生きている」が 2 回続けて無ければ、急ぎの口で 1 回だけ知らせる。
+    33-14: 昼に 45 分なにも来ない端末を、静かな知らせ（wake）で起こす（1 日 20 回まで・仮）。送ったもの（端末, 種類）を返す"""
+    sent: list[tuple[str, str]] = []
+    try:
+        import s24pc
+        import s79pc
+    except Exception:  # noqa: BLE001
+        return sent
+    if settings.get("push") is False or not O.pusher.ready():
+        return sent
+    try:
+        s79pc.alive_patrol(now, settings, lambda request: s24pc.send_urgent(request, O.pusher, now), O.home)
+    except Exception:  # noqa: BLE001
+        pass
+    for record in O.diag.devices():
+        device = record.get("deviceID")
+        received = diag.parse_time(record.get("receivedAt"))
+        if not device or received is None or now - received > diag.RETIRED or not O.pusher.usable(device):
+            continue
+        if not s79pc.wake_due(now, last_contact(record, received), s79pc.S.wake_at.get(device),
+                              s79pc.wake_count(now, O.home), settings):
+            continue
+        if not O.pusher.allowed(device, "wake", now):
+            continue
+        result = O.pusher.send("wake", [device])
+        if result and result[0].get("ok"):
+            s79pc.note_wake(device, now, O.home)
+            sent.append((device, "wake"))
+    return sent
 
 
 def improved() -> None:
@@ -392,6 +470,13 @@ def job_done(name: str, meta: dict) -> None:
     版 8: 待ち合わせ（wait=1）の答えで iPhone に渡した仕事（"handed"）には送らない（渡せなかったときの保険）
     版 10: 時計の外の道から預かった仕事（"origin": "watch"）は、送ってきた iPhone の宛先が無いので、通知を登録した端末の全部に
     送る（中身に仕事の名前。iPhone が同じ名前を wait=1 で送って受け取っていれば handed なので送らない）"""
+    if meta.get("status") == "done":
+        try:  # s79 33-20・33-27: 列の進み方（1 時間に何個終わったか）を数える
+            import s79pc
+
+            s79pc.note_done()
+        except Exception:  # noqa: BLE001
+            pass
     if not O.started or meta.get("status") != "done" or meta.get("handed") or not O.pusher.ready():
         return
     if config().get("push") is False:
@@ -578,6 +663,14 @@ def write_summary(now: float | None = None) -> Path | None:
     except Exception as error:  # noqa: BLE001 — 数えられなくても、ほかは書く
         s29_worries, s29_lines = [], [f"- （s29 の数を書けませんでした: {type(error).__name__}）"]
     worries = worries + s29_worries
+    # s79（2026-12-13）: Whisper 抜きの答えと夜の取り戻し・軽い道・あとで来て・時計の生きている（s79pc.py）
+    try:
+        import s79pc
+
+        s79_worries, s79_lines = s79pc.summary_lines(now, O.home)
+    except Exception as error:  # noqa: BLE001
+        s79_worries, s79_lines = [], [f"- （s79 の数を書けませんでした: {type(error).__name__}）"]
+    worries = worries + s79_worries
     lines = ["# LifeLog の実機の様子（家の PC の LifeLog PC が書き直します）", "",
              f"書いた時刻: {time.strftime('%Y-%m-%d %H:%M', time.localtime(now))}（この PC の時刻）。"
              "iPhone が POST /diag で送った様子・TestFlight の報告・通知・学び直しの様子をまとめたものです。",
@@ -613,6 +706,9 @@ def write_summary(now: float | None = None) -> Path | None:
     if s29_lines:
         lines += ["", "## s29 の数（声を分ける・当てる。pc/s29pc.py・docs/s29-pc.md）", ""]
         lines.extend(s29_lines)
+    if s79_lines:
+        lines += ["", "## s79 の数（追記 33 の PC の分。pc/s79pc.py・docs/s79-pc.md）", ""]
+        lines.extend(s79_lines)
     lines += ["", "## 端末ごと", ""]
     lines.extend(devices or ["（まだ様子が届いていません）", ""])
     lines += ["## TestFlight の報告（新しい 10 件）", ""]

@@ -34,8 +34,8 @@ s76（2026-12-13。docs/s76-swap-with-queue.md）で変えたもの: 待ちが�
 - 上限までに終わらなければ、resume（列を動かし直す）して、次の見回り（1 時間ごと）でもう一度。途中で切らない。
   待つあいだに夜の窓が過ぎたら、resume して次の夜に。
 - 学び直し（long_busy）は pause では終わらないので、列を止めずに終わるのを待つ（今までどおり 30 秒おき）。
-- 遅れている時の形（既定はオフ）: "update_backlog_jobs" が 1 以上で、待ちがその数以上あり、新しい版を用意してから
-  "update_backlog_hours"（既定 6 時間・仮）たっていたら、夜の窓の外でも入れ替える。0（既定）なら今までどおり。
+- 遅れている時の形（s79 33-23 から既定はオン＝ 300 個・仮。"update_backlog_jobs": 0 でオフ）: "update_backlog_jobs" が 1 以上で、待ちがその数以上あり、新しい版を用意してから
+  "update_backlog_hours"（既定 6 時間・仮）たっていたら、夜の窓の外でも入れ替える。0 なら夜の窓だけ（s79 33-23 から既定は 300 個・仮）。
 """
 
 from __future__ import annotations
@@ -86,7 +86,12 @@ DRAIN_SECONDS = 900          # 仮: pause してから、今の区切りと /tra
                              #     実測（2026-12-13 の jobs の 2,879 個）で 1 区切りは中央 3 秒・95% が 266 秒・99% が 747 秒
 DRAIN_LIMITS = (30, 3600)
 DRAIN_POLL = 2.0             # pause のあと、終わったかを見る間（秒）
-BACKLOG_JOBS = 0             # 既定はオフ: 待ちがこの数以上なら夜の窓の外でも入れ替える（"update_backlog_jobs"）
+# s79 33-23（2026-12-13）: 既定をオン（300 個・仮）にした。12/12 と 12/13 の 2 晩、手が空かず夜の窓を逃したため。
+# config.json の "update_backlog_jobs": 0 で前と同じ（夜の窓だけ）
+BACKLOG_JOBS = 300           # 仮: 待ちがこの数以上なら夜の窓の外でも入れ替える（"update_backlog_jobs"。0 でオフ）
+# s79 33-16: 入れ替え・起動し直しの手順が前の LifeLog PC を止めるときに置く印（gpu.PLANNED_FILE と同じ名前。
+# 次の起動で「GPU で落ちた」に数えない）
+PLANNED_FILE = "planned-exit.txt"
 BACKLOG_HOURS = 6.0          # 仮: そのとき、新しい版を用意してからこれだけたっていること（"update_backlog_hours"）
 
 
@@ -298,8 +303,45 @@ def start_lines(task: str | None, argv: list[str], cwd: Path, log: Path, prefix:
             f":{prefix}launched"]
 
 
-def _wait_lines(pid: int, log: Path) -> list[str]:
+def mark_planned(home: Path, why: str) -> None:
+    """s79 33-16: これから自分で終わる（入れ替え・起動し直し）ことを、次の起動に知らせる印を置く"""
+    try:
+        (Path(home) / PLANNED_FILE).write_text(f"{os.getpid()} {why}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+# s79 33-16（2026-12-13 夜の本人の決定。docs/s79-pc.md の「版の入れ方」）: 入れ替え・起動し直しの手順（.cmd）は、
+# 前の LifeLog PC がまだ動いていたら、いきなり止めない。まず HOME に EXIT_REQUEST を置いて「区切りで終わって」と頼み、
+# アプリが今の区切りを終えて自分で終わるのを待つ（Updater.leave_if_asked）。それでも終わらないときだけ、印を置いてから止める。
+# 12/13 は、外から動かした手順が 2 分で taskkill /F し、文字にしている最中の終了が「GPU で落ちた」に 2 回数えられて、
+# 約 11.5 時間 Whisper 抜きになった。ふだんの入れ替え（Updater.apply）はアプリが先に自分で終わるので、頼む所までは来ない。
+EXIT_REQUEST = "exit-request.txt"
+EXIT_ASK_AFTER = 10        # この回数（1 回が約 1 秒）待っても動いていたら頼む
+EXIT_FORCE_AFTER = 1000    # ここまで待っても終わらなければ止める（区切りを待つ上限 900 秒 ＋ 余り。仮）
+EXIT_KEEP = 1800.0         # これより古い頼みは使わない（秒）
+
+
+def take_exit_request(home: Path, now: float | None = None, pid: int | None = None) -> bool:
+    """手順からの「区切りで終わって」を読んで消す。自分あての新しい頼みなら True"""
+    path = Path(home) / EXIT_REQUEST
+    try:
+        age = (time.time() if now is None else now) - path.stat().st_mtime
+        head = path.read_text(encoding="utf-8", errors="replace").split()
+    except OSError:
+        return False
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    return bool(head) and head[0] == str(os.getpid() if pid is None else pid) and -60.0 <= age <= EXIT_KEEP
+
+
+def _wait_lines(pid: int, log: Path, force_after: int | None = None) -> list[str]:
     pid = int(pid)
+    force = max(EXIT_ASK_AFTER + 20, int(EXIT_FORCE_AFTER if force_after is None else force_after))
+    planned = Path(log).parent / PLANNED_FILE
+    request = Path(log).parent / EXIT_REQUEST
     return [
         "set /a n=0",
         ":waitloop",
@@ -307,12 +349,18 @@ def _wait_lines(pid: int, log: Path) -> list[str]:
         f'tasklist /FI "PID eq {pid}" /NH 2>nul | findstr /C:" {pid} " >nul',
         "if errorlevel 1 goto exited",
         "set /a n+=1",
-        f"if %n% GEQ 120 taskkill /PID {pid} /F >nul 2>&1",
-        "if %n% GEQ 120 " + _say(log, "手順: 前の LifeLog PC が終わらないので止めました"),
-        "if %n% GEQ 125 goto exited",
+        # s79 33-16: まず「区切りで終わって」と頼む（アプリが今の区切りを終えて自分で終わる）
+        f"if %n% EQU {EXIT_ASK_AFTER} >{_cmd_quote(request)} echo {pid} cmd",
+        f"if %n% EQU {EXIT_ASK_AFTER} " + _say(log, "手順: 前の LifeLog PC がまだ動いているので、今の区切りで終わるよう頼みました"),
+        # それでも終わらないときだけ止める。止める前に印を置く（次の起動が「GPU で落ちた」に数えないように。HOME に置く）
+        f"if %n% GEQ {force} >{_cmd_quote(planned)} echo {pid} cmd",
+        f"if %n% GEQ {force} taskkill /PID {pid} /F >nul 2>&1",
+        f"if %n% GEQ {force} " + _say(log, "手順: 前の LifeLog PC が終わらないので止めました"),
+        f"if %n% GEQ {force + 5} goto exited",
         "ping -n 2 127.0.0.1 >nul",
         "goto waitloop",
         ":exited",
+        f"if exist {_cmd_quote(request)} del {_cmd_quote(request)} >nul 2>&1",
     ]
 
 
@@ -381,6 +429,8 @@ def _health_lines(health: dict, install: Path, backup: Path, task: str | None, a
         f"if not exist {q(backup)} goto stuck",
         "set /a r=0",
         ":tryback",
+        # s79 33-16: 答えない新しい版を止めるのも手順なので、印を置く（番号は分からないので "any"）
+        f">{q(Path(log).parent / PLANNED_FILE)} echo any cmd",
         f"taskkill /IM {q(image)} /F >nul 2>&1",
         *(_stop_mcp_lines() if health.get("stop_mcp", True) else []),
         f"if exist {q(failed)} rmdir /s /q {q(failed)}",
@@ -880,6 +930,41 @@ class Updater:
                      f"（途中では止めません）。{tag} への入れ替えは次の見回りでもう一度試します")
             return False
 
+    def leave_if_asked(self) -> bool:
+        """s79 33-16: 手順（.cmd）から「区切りで終わって」と頼まれていたら、列を止めて今の区切りの終わりを待ち、印を置いて
+        自分で終わる（15 秒ごとの見回りから呼ぶ。待つのは別の糸で）。頼まれていなければ False。
+        止める: config.json の "exit_on_request": false（そのときは手順が上限まで待ってから止める。前と同じ）"""
+        if getattr(self, "leaving", False):
+            return True
+        try:
+            if (self.config() or {}).get("exit_on_request", True) is False:
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+        if not take_exit_request(self.home):   # ファイルの時刻と比べるので、本物の時計で見る
+            return False
+        self.leaving = True
+        threading.Thread(target=self.leave, name="leave", daemon=True).start()
+        return True
+
+    def leave(self) -> None:
+        limit = float(self.settings().get("drain_seconds", DRAIN_SECONDS))
+        self.log("手順から頼まれたので、今の区切りが終わったら終わります（待ちの列は残したまま。起動し直したあと続きから文字にします）")
+        self.state = "手順から頼まれたので、今の区切りが終わったら終わります"
+        try:
+            self.pause()
+            began = self.now()
+            while self.busy() and self.now() - began < limit:
+                self.sleep(DRAIN_POLL)
+            drained = not self.busy()
+        except Exception:  # noqa: BLE001 — 待てなくても、印を置いて終わる（手順が待っている）
+            drained = False
+        mark_planned(self.home, "asked")
+        self.log("手順から頼まれたので、いったん終わります" if drained else
+                 f"今の仕事が {limit:.0f} 秒たっても終わらないので、ここで終わります（手順から頼まれたため。印を置きました）")
+        self.sleep(0.5)
+        self.exit()
+
     def apply(self, staging: Path, release: dict, manual: bool = False) -> bool:
         """今の仕事（文字にしている最中の区切り・/transcribe）が終わるのを待ってから、.cmd に入れ替えを任せて終わる。
         s59: 自動のとき（manual でないとき）は夜の窓の中だけ。窓の外なら展開したまま待つ（False を返す）。
@@ -922,6 +1007,7 @@ class Updater:
         self.log(f"更新: {release['tag']} に入れ替えるため、いったん終わります（手順: {script}、"
                  + (f"タスク {task} で起動し直します）" if task else "同じ引数で起動し直します）")
                  + (f"。起動したあと {health['seconds']} 秒まで答えるかを見て、答えなければ前の版に戻します" if health else ""))
+        mark_planned(self.home, "update")  # s79 33-16
         self.sleep(0.5)
         self.exit()
         return True
@@ -945,6 +1031,7 @@ def restart(home: Path, task: str | None, log: Callable[[str], None], exit: Call
         script.write_text(restart_script(os.getpid(), task, self_command(), Path.cwd(), Path(home) / "log.txt"),
                           encoding="utf-8")
     launch(script, folder)
+    mark_planned(Path(home), "restart")  # s79 33-16
     how = f"タスク {task} で" if task else "同じ引数で"
     log(f"見守りの画面から再起動します（{how}起動し直します）")
     threading.Thread(target=lambda: (time.sleep(1.0), (exit or (lambda: os._exit(0)))()), daemon=True).start()

@@ -228,6 +228,7 @@ import tcstyle  # K-TC（2026-11-28）: トータルコーデのアプリとの�
 import s36pwork  # s36（2026-11-28。担当 p）: GET /s36・POST /s36/stop（K36-1・K36-3。K36-2 は s35pwork.py・K36-4 は askmother.py）
 import s34pwork  # s34（2026-11-27。担当 p）: GET /s34・s34p_status.json・自6〜自9（声の見本を確かな場面から・影を機械の物差しで本番に・仮の数。s34pwork.py・s34pvoice.py・s34pswitch.py）
 import s32pwork  # s32（2026-11-27。担当 p）: 知7・知8・知9（仕事の言葉のヒント・番号の候補・会議の出席者。s32pwork.py・s32pnumbers.py）
+import s79pc  # s79（2026-12-13）: 追記 33 の PC の分（列の見込み・あとで来て・時計の生きている など。s79pc.py・docs/s79-pc.md）
 import s68cands  # s68（2026-12-08）: GET /voice-cands（夜の声の影の候補をアプリへ。読むだけ。s68cands.py）
 import s29pc  # s29（2026-11-27。担当 P）: 声を分ける・当てる（声2・3・5・6・7・9・12・13・17・19・22・25・26。中身は s29p*.py）
 
@@ -703,8 +704,11 @@ class WhisperEngine:
 
     name = "whisper"
 
-    def __init__(self, model: str, device: str, threads: int, gpu_only: bool = False, wait_gpu: bool = False) -> None:
-        """gpu_only（GPU の時間割が戻すとき）なら、GPU に載せられないときに CPU で読み込まずに RuntimeError
+    def __init__(self, model: str, device: str, threads: int, gpu_only: bool = False, wait_gpu: bool = False,
+                 small: bool = False) -> None:
+        """small（s79 33-17。GPU の時間割が、大きい型が載らないときに小さい型を載せるとき）なら、要る空きを小さい型の見込み
+        （gpu.small_need_mb）で見て、この PC の中にもうあるファイルだけで読み込む（取ってこない。無ければ RuntimeError）。
+        gpu_only（GPU の時間割が戻すとき）なら、GPU に載せられないときに CPU で読み込まずに RuntimeError
         （CPU に落ちたものは時間割が使わずに捨てるので、読み込むだけむだになる）。
         wait_gpu（s75。受け付けを始めるときの whisper）なら、GPU に今は載せられないとき、CPU では読み込まずに WaitingForGpu
         （印を付けておき、空いたら GPU の時間割が載せる。その間は軽いモデルだけで答える）。CPU の whisper は声 1 分に
@@ -735,7 +739,7 @@ class WhisperEngine:
             log(f"{self.name} を GPU に載せる形: {compute}（{why}）")
             if before is not None:
                 log(f"GPU のメモリー（{self.name} を載せる前）: {gpu_free_line(before)}")
-                need = gpu.need_mb(self.name, compute)
+                need = gpu.small_need_mb(config, compute) if small else gpu.need_mb(self.name, compute)
                 spare = gpu.free_min_mb(config)
                 if before["free"] - need < spare:
                     short = (f"GPU の空きが {before['free']} MB で、{self.name} を {compute} で動かすのに要る約 {need} MB と、"
@@ -762,7 +766,8 @@ class WhisperEngine:
             model = str(PERSONAL_MODEL)
         elif model == "auto":
             model = "large-v3" if use_gpu else "large-v3-turbo"
-        log(f"Whisper（{model}）を読み込んでいます…（初回は 1.5〜3GB を取ってきます）")
+        log(f"Whisper（{model}）を読み込んでいます…" + ("（この PC にあるファイルだけを使います）" if small
+                                                  else "（初回は 1.5〜3GB を取ってきます）"))
         started = time.time()
         WHISPER_DIR.mkdir(parents=True, exist_ok=True)
         self.model = None
@@ -772,7 +777,8 @@ class WhisperEngine:
                 # 読み込んでいる間も「GPU に載っている」とみなす（この PC の Ollama は CPU だけで動かす）
                 with gpu.GPU_LOCK, gpu.loading(self.name):
                     self.model = WhisperModel(model, device="cuda", compute_type=compute,
-                                              download_root=str(WHISPER_DIR))
+                                              download_root=str(WHISPER_DIR),
+                                              **({"local_files_only": True} if small else {}))
                 self.provider = "cuda"
             except Exception as error:  # noqa: BLE001
                 if self.name in ("kotoba", "mine"):
@@ -792,6 +798,11 @@ class WhisperEngine:
                 log(f"GPU のメモリー（{self.name} を載せた後）: {gpu_free_line(after)}"
                     f"（{self.name} で約 {before['free'] - after['free']} MB）")
                 spare = gpu.free_min_mb(config)
+                if after["free"] < spare and small:
+                    # s79 33-17: 小さい型でも思ったより使った。下ろして、今までどおり空きを待つ（落ちない側）
+                    self._drop_gpu()
+                    raise RuntimeError(f"載せたあとの GPU の空きが {after['free']} MB で、残しておく {spare} MB より少ないので、"
+                                       "小さい Whisper は GPU から下ろしました")
                 if after["free"] < spare and self.name in ("kotoba", "mine"):
                     # 思ったより使った。追加の票は下ろして、ほかのモデルが動く分を残す（落ちない側）
                     self._drop_gpu()
@@ -2430,6 +2441,8 @@ def features(engines: list | None = None) -> list[str]:
     # s29: s29groups・s29answers・s29gates・s29canonical（声を分ける・当てる。s29pc.py）
     found.extend(s29pc.features())
     found.extend(s68cands.features())  # s68: "voicecands"（GET /voice-cands）
+    # s79: queueinfo（/hello の "queue"）・retryafter（満杯の "retry_after"）・jobshave（GET /jobs-have）・watchalive・wcharge
+    found.extend(s79pc.FEATURES)
     # 版 10: 時計の外の道（GET /watch-route）。別の受け口が動いているときだけ
     if watchroute.running():
         found.append("watchroute")
@@ -2489,7 +2502,8 @@ def resume_work() -> None:
 
 def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[float, float]], hints: list[str],
                      prompt: str | None, weights: dict[str, float], enhance: bool, union: bool, who: str, kind: str,
-                     started: float, on_draft=None, cpu_only: bool = False) -> tuple[dict, dict]:
+                     started: float, on_draft=None, cpu_only: bool = False,
+                     mark_pending: bool = False) -> tuple[dict, dict]:
     """/transcribe と後で受け取る文字起こしの共通の中身。(/transcribe の答え, 数の見立て) を返す。
     who は記録の行の頭（「100.x.x.x から 」など）。文の中身は記録に書かない。
     版 8: on_draft(下書き) を渡すと、速いモデルだけの下書き（答えと同じ形に "draft": true）を先に渡す。"""
@@ -2533,16 +2547,22 @@ def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[f
     # "engines" もそれに合わせる（文字にしている間に whisper が GPU に戻ると、票が無いのに名前だけ入ってしまうため）
     voters = stats.pop(VOTERS_KEY, None)
     pending = (whisper_down or ops.whisper_down()) and "whisper" not in (voters if voters is not None else used)
-    if pending and voters is not None:
+    # s79 33-19・33-36: 軽い道で票を後回しにした答えにも「まだ」の印（夜の聞き直しが取り戻す。数は別に数える）
+    waiting_gpu = pending
+    pending = pending or mark_pending
+    if waiting_gpu and voters is not None:
         used = [name for name in used if name in voters]
     log(f"  多数決: {len(used)} モデル" + ("（雑音を除いた票も）" if enhance else "")
         + ("（GPU のモデルは使わず）" if skip_gpu else "")
-        + ("（Whisper は GPU の空きを待っているので、まだ）" if pending else "")
+        + ("（Whisper は GPU の空きを待っているので、まだ）" if waiting_gpu else "")
+        + ("（軽い道。後回しにした票は夜の聞き直しで）" if mark_pending else "")
         + f"、食い違いの大きい行 {unsure}、言葉の時刻のある行 {timed}")
     reply: dict = {"lines": lines, "seconds": round(took, 2), "engines": used}
     if pending:
         reply["whisper_pending"] = True
-        ops.note_whisper_pending(kind)
+        if waiting_gpu:
+            ops.note_whisper_pending(kind)
+    s79pc.note_reply(kind, used, pending)  # 33-37: 夜の聞き直しで Whisper の票が入った答えを数える
     if stats:
         # モデルの組ごとの近さと、何も書かなかった区間の数（数だけ。文の中身は記録に書かない）
         log(pair_stats_line(stats))
@@ -2603,8 +2623,14 @@ def run_job(path: Path, params: dict, name: str, draft=None) -> tuple[dict, dict
         # s22 確22: 場面（scene）ごとに雑音を除いた票を足す（config.json の "enhance_scenes"。既定は今のまま）
         if not enhance and s22models.enhance_for_scene(load_config(), params.get("scene")):
             enhance = True
+    # s79 33-19: 待ちが多い（既定 100 個より多い・仮）あいだは軽い道。雑音を除いた票を後回しにする（答えに「まだ」の印）
+    light = False
+    if enhance and s79pc.light_now(load_config(), queued_jobs()):
+        enhance, light = False, True
     # 同じ仕事を文字にしている最中に2回止まった（jobqueue が cpu_only を付ける）。GPU のモデルを使わない
     cpu_only = bool(params.get("cpu_only"))
+    # s79 33-36: 昼は軽いモデルだけ（"whisper_daytime": false のときだけ。既定は今までどおり）
+    day_light = not cpu_only and s79pc.day_light_only(load_config())
     # 2026-11-16（99）: 設定でオンのときだけ、その時間・その日の地名をヒントの先頭に足す（既定はオフ）
     hints, _placed = place_hints_for(name, params)
     # s21 精10: iPhone の重みに、PLAUD と比べた週 1 の当たり率の重み（仮）を掛ける（"engine_weights": false で使わない）
@@ -2616,7 +2642,11 @@ def run_job(path: Path, params: dict, name: str, draft=None) -> tuple[dict, dict
     reply, numbers = transcribe_reply(Handler.engine, audio, segments, hints, None,
                                       weights, bool(enhance), False,
                                       f"後で受け取る文字起こし {name}: " + ("（CPU のモデルだけ）" if cpu_only else ""), "job",
-                                      started, on_draft=draft, cpu_only=cpu_only)
+                                      started, on_draft=draft, cpu_only=cpu_only or day_light,
+                                      mark_pending=light or day_light)
+    if light:
+        reply["light"] = True
+        s79pc.note_light()
     lines = reply.get("lines") or []
     # s22 確21: 行の始まり・終わりを言葉の時刻に寄せる（config.json の "word_line_times": true のときだけ。既定は今のまま）
     if load_config().get("word_line_times") is True:
@@ -3229,11 +3259,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args) -> None:  # 標準の出力は使わない
         pass
 
-    def send_json(self, status: int, body: dict) -> None:
+    def send_json(self, status: int, body: dict, extra: dict | None = None) -> None:
+        """extra は足す見出し（s79 33-20: 満杯で断るときの Retry-After）"""
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
+        for name, value in (extra or {}).items():
+            self.send_header(name, value)
         if status >= 400:
             self.send_header("Connection", "close")
         self.end_headers()
@@ -3359,6 +3392,7 @@ class Handler(BaseHTTPRequestHandler):
                 s23pc.http_get(self, path, url.query)
             return
         if path not in ("/hello", "/train-status", "/jobs", "/index/status", "/watch-route", "/claude/usage") \
+                and path not in s79pc.HAVE_GETS and path not in s79pc.ALIVE_GETS \
                 and path not in mothership.GETS and path not in promises.GETS and path not in livecoach.GETS \
                 and path not in audioclip.GETS and path not in placelinks.GETS and not path.startswith("/jobs/"):
             self.send_json(404, {"error": "not found"})
@@ -3383,6 +3417,12 @@ class Handler(BaseHTTPRequestHandler):
         if path in mothership.GETS:  # 母艦のやること・カードの利用速報（2026-11-09。中身は mothership.py）
             mothership.http_get(self, load_config())
             return
+        if path in s79pc.HAVE_GETS:  # s79 33-21: GET /jobs-have?names=a,b（もう預かっている名前だけ返す。時計が家の中から聞く）
+            s79pc.http_have(self, App.jobs, url.query)
+            return
+        if path in s79pc.ALIVE_GETS:  # s79 33-13: GET /watch-alive（時計の「生きている」。家の中の道）
+            s79pc.http_alive(self, url.query)
+            return
         if path == "/jobs" or path.startswith("/jobs/"):
             jobqueue.http_get(self, App.jobs, path, url.query)  # 版 10: GET /jobs?origin=watch
             return
@@ -3404,6 +3444,8 @@ class Handler(BaseHTTPRequestHandler):
                              "engines": [e.name for e in self.engine.engines],
                              # s75: whisper が GPU の空きを待っている間だけ true（この間の答えは軽いモデルだけ）
                              **({"whisper_pending": True} if ops.whisper_down() else {}),
+                             # s79 33-27: 待ちの数と終わる見込み（{"queued","per_hour","eta_minutes"}。見込みは「約」）
+                             **s79pc.hello_extra(),
                              # 話し手のモデルのファイルの名前。変わったら、iPhone は登録した声を測り直す
                              # s39: 直した型なら "+poolfix1" が付く（iPhone は登録した声を測り直す）
                              "speaker_model": speaker_model_tag(),
@@ -3694,8 +3736,10 @@ class Handler(BaseHTTPRequestHandler):
                 enhance = (query.get("enhance") or [""])[0] in ("1", "true", "yes")
                 # vad=union: iPhone が聞き逃した声も PC で探して、一緒に文字にする
                 union = (query.get("vad") or [""])[0] == "union"
+                day_light = s79pc.day_light_only(load_config())  # s79 33-36（既定はオフ）
                 reply, _ = transcribe_reply(self.engine, audio, segments, hints, prompt, weights, enhance, union,
-                                            f"{self.client_address[0]} から ", "transcribe", started)
+                                            f"{self.client_address[0]} から ", "transcribe", started,
+                                            cpu_only=day_light, mark_pending=day_light)
                 livecoach.feed(reply.get("lines"), started)  # 2026-11-15（強化案 50）: 会議モードのあいだだけためる
             except Exception as error:  # noqa: BLE001 — 何があっても受け付けは続ける
                 log(f"文字にできませんでした: {error!r}")
@@ -3796,7 +3840,7 @@ def serve(engine_factory, port: int, threads: int = 4, watch_port: int = watchro
     # 2026-11-07 の落ち方への守り: 前の起動が GPU のモデルで文字にしている最中に止まっていたか（続けば GPU を使わない）。
     # 後で受け取る文字起こしを始める（start_v6）より前に
     try:
-        gpu.start_guard(HOME, log)
+        gpu.start_guard(HOME, log, load_config())  # s79 33-16: 入れ替えの終了は数えない・6 時間で GPU に戻す
     except Exception as error:  # noqa: BLE001 — 守りが作れなくても受け付けは始める
         log(f"GPU の守りを始められませんでした: {error!r}")
     # 雑音を除くモデル（約0.5MB）は裏で用意する。用意できなくても受け付けは始める
@@ -3811,6 +3855,10 @@ def serve(engine_factory, port: int, threads: int = 4, watch_port: int = watchro
         ops.start(sys.modules[__name__])
     except Exception as error:  # noqa: BLE001
         log(f"版 7 の見守りを始められませんでした: {error!r}")
+    try:  # s79（2026-12-13。docs/s79-pc.md）: 列の進み方・「あとで来て」・時計の「生きている」などの口をつなぐ
+        s79pc.start(sys.modules[__name__])
+    except Exception as error:  # noqa: BLE001
+        log(f"s79 の口を始められませんでした: {type(error).__name__}")
     try:  # 2026-11-13（施策 13）: 会話のあとの約束の見回り
         promises.start(HOME, lambda: App.records, lambda: ops.O.pusher if ops.O.started else None, log, load_config)
     except Exception as error:  # noqa: BLE001

@@ -660,7 +660,9 @@ class Tools:
         except Exception:  # noqa: BLE001
             pass
         try:  # s63（案 32-19）: 母艦が結んだ相手。職場・分からない会話には添えない。無い・壊れているときは付けない
-            linked = s63pmcp_links.attachments(s63pmcp_links.links_home(self.config), day, c)
+            # 追記 33-9: 母艦が "ai": false を付けた繋がりは返さない（"links_include_no_ai": true で前と同じ）
+            linked = s63pmcp_links.attachments(s63pmcp_links.links_home(self.config), day, c,
+                                               include_no_ai=(self.config or {}).get("links_include_no_ai") is True)
             if linked:
                 out["linked"] = linked
         except Exception:  # noqa: BLE001

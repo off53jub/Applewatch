@@ -41,7 +41,8 @@ DRAIN_LIMIT = 2 * jobqueue.WATCH_BODY_LIMIT  # 断るときに読み捨てる中
 FUNNEL_CACHE = 60.0          # Tailscale の Funnel の様子を覚えておく長さ（秒）
 LAST_FILE = "watch-direct-last.json"  # s24 急7: 外の道で最後に預かった時刻
 TAILSCALE = r"C:\Program Files\Tailscale\tailscale.exe"
-PATHS = {("GET", "/w/ping"), ("POST", "/w/jobs")}
+# s79（2026-12-13）: GET /w/alive（33-13 時計の「生きている」）・GET /w/have（33-21 もう持っている名前）を足した
+PATHS = {("GET", "/w/ping"), ("POST", "/w/jobs"), ("GET", "/w/alive"), ("GET", "/w/have")}
 
 
 class W:
@@ -206,6 +207,22 @@ class WatchHandler(BaseHTTPRequestHandler):
         if url.path == "/w/ping":
             self.discard_body()
             self.send_json(200, {"ok": True})
+            return
+        if url.path in ("/w/alive", "/w/have"):
+            # s79（2026-12-13。docs/s79-pc.md）: 33-13 時計の「生きている」・33-21「この音声はもう持っている？」（どちらも小さな GET）
+            self.discard_body()
+            try:
+                import s79pc
+
+                if url.path == "/w/alive":
+                    s79pc.http_alive(self, url.query)
+                    note_direct()  # 外の道が生きている印（区切りを預かったときと同じ）
+                else:
+                    queue = getattr(getattr(W.main, "App", None), "jobs", None)
+                    s79pc.http_have(self, queue, url.query, jobqueue.WATCH_NAME)
+            except Exception as error:  # noqa: BLE001 — 何があっても受け付けは続ける
+                _log(f"時計の外の道: {url.path} に答えられませんでした（{type(error).__name__}）")
+                self.send_json(500, {"error": "failed"})
             return
         self.jobs(url.query)
 

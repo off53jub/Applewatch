@@ -167,6 +167,9 @@ def tick(moment: datetime.datetime | None = None) -> dict:
             done["engines"] = True
     if heavy_now(moment) and config.get("goldset") is not False:
         done["goldset"] = run_goldset()
+        # s79 33-34: 機械の正解（HOME/goldset-machine）でも版ごとの点数を出す（止める: "goldset_machine": false）
+        if done["goldset"] is None and config.get("goldset_machine") is not False and not jobfirst.busy():
+            done["goldset_machine"] = run_goldset_machine()
     return done
 
 
@@ -192,6 +195,49 @@ def run_goldset() -> dict | None:
         return engine.transcribe(audio, segments or [(0.0, length)], votes=True)
 
     return goldset.score(S.home, main.PERSONAL_DATA, main.BUILD, transcribe, jobfirst.busy, main.log)
+
+
+def recent_hints(limit: int = 80) -> list[str]:
+    """s79 33-36: 固有名詞を数えるための登録した言葉（新しい仕事に付いてきたヒントから。文は読まない）"""
+    jobs = getattr(getattr(S.main, "App", None), "jobs", None)
+    if jobs is None:
+        return []
+    with jobs.lock:
+        metas = sorted(jobs.jobs.values(), key=lambda m: m.get("queued_at") or 0, reverse=True)[:20]
+    out: list[str] = []
+    for meta in metas:
+        for word in (meta.get("params") or {}).get("hints") or []:
+            if isinstance(word, str) and word and word not in out:
+                out.append(word)
+                if len(out) >= limit:
+                    return out
+    return out
+
+
+def run_goldset_machine() -> dict | None:
+    """s79 33-34: 機械の正解の点数（人の正解集の点数と同じ時間帯・同じ止まり方。1 回 goldset.BUDGET 秒まで、続きは次の回）"""
+    main = S.main
+    engine = getattr(main.Handler, "engine", None)
+    try:
+        import ops
+
+        fake = bool(ops.O.settings.get("fake"))
+    except Exception:  # noqa: BLE001
+        fake = False
+    if engine is None or fake:
+        return None
+    found = goldset.machine_items(S.home)
+    if not goldset.due_machine(S.home, main.BUILD, len(found)):
+        return None
+    words = recent_hints()
+
+    def transcribe(audio):
+        length = len(audio) / main.RATE
+        segments = [(start, min(length, start + main.MAX_SEGMENT)) for start in
+                    [i * main.MAX_SEGMENT for i in range(int(length // main.MAX_SEGMENT) + 1)] if start < length - 0.2]
+        return engine.transcribe(audio, segments or [(0.0, length)], hints=words, votes=True)
+
+    return goldset.score_machine(S.home, main.BUILD, transcribe, jobfirst.busy, main.log, words=words, found=found)
 
 
 # MARK: - 受け口（jobqueue から）
@@ -282,8 +328,13 @@ def engines_line(home: Path) -> str | None:
 
 def gold_line(home: Path) -> str:
     scored = goldset.lines_for_summary(home)
+    # s79 33-34・33-36: 機械の正解（場面ごと）と Whisper の票の効き目も並べる
+    try:
+        machine = goldset.machine_lines_for_summary(home)
+    except Exception:  # noqa: BLE001
+        machine = []
     if scored:
-        return "正解集（本人が直した行）の誤りの割合（版ごと。小さいほど良い）: " + " / ".join(scored)
+        return "正解集（本人が直した行）の誤りの割合（版ごと。小さいほど良い）: " + " / ".join(scored + machine)
     return (f"正解集（本人が直した行）: {len(goldset.items(S.main.PERSONAL_DATA))} 個"
             "（PC の版が変わったら、重い仕事の時間帯に点数を出します）")
 

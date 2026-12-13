@@ -984,13 +984,13 @@ def check_live(home: Path, main, logged: list[str]) -> int:
         kinds = [json.loads(r["body"])["lifelog"]["kind"] for r in push.requests]
         ok = sent1 == [(DEVICE, "wake")] and sent2 == [(DEVICE, "wake")] and sent3 == [] and kinds[-2:] == ["wake", "wake"]
         failed += say(ok, f"見回り: 録音中で30分なにも来ない → {sent1}・{sent2}・3回目は上限 {sent3}")
-        many = [clock() - k * 4000 for k in range(1, 13)]
+        many = [clock() - k * 4000 for k in range(1, 21)]   # s79 33-14: 1 日 12 回 → 20 回（仮）
         ops.O.pusher.sent[DEVICE]["wake"] = many
         full = ops.O.pusher.allowed(DEVICE, "wake")
-        ops.O.pusher.sent[DEVICE]["wake"] = many[:11]
+        ops.O.pusher.sent[DEVICE]["wake"] = many[:19]
         room = ops.O.pusher.allowed(DEVICE, "wake")
         ops.O.pusher.sent[DEVICE]["wake"] = []
-        failed += say(not full and room, f"wake は1日12回まで（12 回送ったあと {full}・11 回なら {room}）")
+        failed += say(not full and room, f"wake は1日20回まで（20 回送ったあと {full}・19 回なら {room}）")
         # 3 時間 diag が来ない → diag（1時間に1回・1日4回まで）
         clock.advance(3 * 3600)
         stale = ops.patrol(clock())

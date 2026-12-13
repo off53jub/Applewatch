@@ -2,7 +2,8 @@
 
 母艦（ふだん D:\\Lifelog）の次のファイルを**読むだけ**。何も書かない。
   digests/events/<日>.jsonl           出来事（talk の src は archive/lifelog-app/YYYY/MM/DD.md#HH:MM = 会話の始まりの時刻）
-  digests/links/<日>.jsonl            繋がり（a・b は出来事の id。tier は 確か／たぶん。status が cut は本人が切ったもの＝使わない）
+  digests/links/<日>.jsonl            繋がり（a・b は出来事の id。tier は 確か／たぶん。status が cut は本人が切ったもの＝使わない。
+                                      "ai": false は、母艦が「AI に渡さない」と印を付けた行＝返さない。追記 33-9・2026-12-13）
   digests/links-cross/<日>.jsonl      日をまたぐ繋がり（ファイルの日は a の日）
   digests/episodes/<日>.json          guessed（名前のない会話の相手の推し。「たぶん」）
 
@@ -159,8 +160,10 @@ def find_talk(base: Path, day: str, c: dict) -> dict | None:
 # MARK: - 結ばれた相手
 
 
-def _partners(base: Path, day: str, talk_id: str) -> list[tuple[dict, dict, str]]:
-    """talk の出来事に結ばれた (繋がり, 相手の出来事, 相手の日)。本人が切ったもの（status が cut）は除く"""
+def _partners(base: Path, day: str, talk_id: str, include_no_ai: bool = False) -> list[tuple[dict, dict, str]]:
+    """talk の出来事に結ばれた (繋がり, 相手の出来事, 相手の日)。本人が切ったもの（status が cut）は除く。
+    追記 33-9（2026-12-13）: 母艦が "ai": false を付けた行（時刻だけで結んだ「たぶん」。採点で 2/10 しか当たらなかった）も除く。
+    表（digests/links/）からは消えていない。読む側のここで外す（include_no_ai で前と同じ）"""
     found = []
     seen = set()
     sources = [(day, _links_of(base, day, False))]
@@ -171,6 +174,8 @@ def _partners(base: Path, day: str, talk_id: str) -> list[tuple[dict, dict, str]
     for file_day, rows in sources:
         for link in rows:
             if link.get("status") == "cut":
+                continue
+            if link.get("ai") is False and not include_no_ai:
                 continue
             a, b = link.get("a"), link.get("b")
             if talk_id not in (a, b):
@@ -222,8 +227,9 @@ def _item(kind: str, event: dict, tier: str, day: str, other_day: str) -> dict |
     return item
 
 
-def attachments(base: Path, day: str, c: dict) -> dict | None:
-    """会話 c（lifelog_mcp の会話の辞書）に添えるもの。{"note", "items", "more"?}。無ければ None。落ちない"""
+def attachments(base: Path, day: str, c: dict, include_no_ai: bool = False) -> dict | None:
+    """会話 c（lifelog_mcp の会話の辞書）に添えるもの。{"note", "items", "more"?}。無ければ None。落ちない。
+    include_no_ai: 母艦が "ai": false を付けた繋がりも返す（config.json の "links_include_no_ai": true。既定は返さない。追記 33-9）"""
     try:
         if c.get("work") is not False:
             return None   # 職場・分からない会話には添えない
@@ -232,7 +238,7 @@ def attachments(base: Path, day: str, c: dict) -> dict | None:
             return None
         if talk.get("kind") != "talk" or _is_work_text(talk.get("place_name"), talk.get("title")):
             return None
-        partners = _partners(base, day, talk["id"])
+        partners = _partners(base, day, talk["id"], include_no_ai)
         # 職場の出来事と結ばれている会話は、職場の会話かもしれないので何も添えない
         if any(e.get("kind") in WORK_KINDS for _, e, _ in partners):
             return None

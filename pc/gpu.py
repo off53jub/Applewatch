@@ -151,6 +151,34 @@ def compute_for(config: dict | None, total_mb: int | None, supported: set[str] |
     return compute, why + note
 
 
+# s79 33-17（2026-12-13。docs/s79-pc.md）: 大きい Whisper（large-v3）が載らないときに GPU に載せる小さい型（large-v3-turbo）。
+# 要る空きは見込み（仮）。2026-12-13 の実測: この PC（RTX 2070 SUPER・8GB）で int8_float16 を読み込むだけで約 1,455 MB
+# （重みと CUDA の初めの分。5.9 秒）。文字にする時の分を足して 2,000 MB と見込む。載せたあとの実測を記録に書く。
+# config.json の "whisper_small_gpu": false で使わない・"whisper_small_need_mb" で見込みを変えられる。取ってくることはしない
+# （この PC の中にもうある型だけ。無ければ今までどおり待つ）
+SMALL_MODEL = "large-v3-turbo"
+SMALL_NEED_MB = {"float16": 2800, "int8_float16": 2000, "int8": 2000, "int8_float32": 2800, "float32": 4500}
+SMALL_BACKOFF = 1800.0          # 大きい型へ載せ替えられなかった・小さい型を載せられなかったあと、次に試すまでの秒（仮）
+
+
+def small_enabled(config: dict | None) -> bool:
+    value = (config or {}).get("whisper_small_gpu", True)
+    return not (value is False or (isinstance(value, str) and value.strip().lower() in ("false", "off", "no")))
+
+
+def small_need_mb(config: dict | None, compute: str | None = None, total_mb: int | None = None) -> int:
+    """小さい Whisper を GPU に載せて動かすのに要る、おおよその MB（仮。残しておく分は入れない）"""
+    value = (config or {}).get("whisper_small_need_mb")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 256 <= value <= 65536:
+        return int(value)
+    if compute is None:
+        if total_mb is None:
+            memory = gpu_memory()
+            total_mb = memory["total"] if memory else None
+        compute = compute_for(config, total_mb)[0]
+    return int(SMALL_NEED_MB.get(compute, SMALL_NEED_MB["float16"]))
+
+
 def need_mb(name: str, compute: str) -> int:
     """name を compute の形で GPU に載せて動かすのに要る、おおよその MB（分からないモデルは 0）"""
     table = NEED_MB.get(name)
@@ -191,6 +219,7 @@ STATE_PATH: Path | None = None
 # lifelog_pc.main() が入れる口（確かめ・--fake-models のときは無い = 何もしない）
 BEFORE_LOAD: Callable[[], None] | None = None   # GPU に載せる前に、LifeLog が使う Ollama のモデルを GPU から下ろす
 AFTER_NIGHT: Callable[[], None] | None = None   # 夜の割り当てで下ろしたあと、CPU に載っていた Ollama のモデルを下ろす
+_WANTED: set[str] = set()     # s79 33-18: GPU に載せたいのに空きを待っている文字起こしのモデル（この間も Ollama は CPU だけ）
 _SKIPPED: list[str] = []      # 空きが足りないので起動のときに GPU に載せなかったもの（GPU の時間割があとで載せ直す）
 
 
@@ -223,7 +252,28 @@ def asr_state() -> dict:
         names = sorted({str(getattr(e, "name", "?")) for e in list(_ON_GPU)
                         if getattr(e, "model", None) is not None and getattr(e, "provider", "") == "cuda"})
         busy = sorted(_LOADING)
-    return {"on": bool(names or busy), "names": names, "loading": busy}
+        wanted = sorted(_WANTED)
+    # s79 33-18: 載せたいのに空きを待っている間も「載っている」とみなす（自分の Ollama が先に GPU を取らないように）
+    return {"on": bool(names or busy or wanted), "names": names, "loading": busy, "wanted": wanted}
+
+
+def yield_enabled(config: dict | None) -> bool:
+    """s79 33-18: whisper が GPU の空きを待っている間、この PC の Ollama を CPU だけにするか
+    （config.json の "ollama_yield_to_whisper"。既定は true。false で前と同じ）"""
+    value = (config or {}).get("ollama_yield_to_whisper", True)
+    return not (value is False or (isinstance(value, str) and value.strip().lower() in ("false", "off", "no")))
+
+
+def set_wanted(name: str, on: bool) -> None:
+    """s79 33-18: name を GPU に載せたいのに、空きを待っている（on）・待つのをやめた（off）"""
+    with _state_lock:
+        before = name in _WANTED
+        if on:
+            _WANTED.add(name)
+        else:
+            _WANTED.discard(name)
+    if before != on:
+        note_change()
 
 
 def asr_on_gpu() -> bool:
@@ -252,7 +302,7 @@ def note_change() -> None:
         return
     state = asr_state()
     embed = embed_on_gpu()
-    key = (str(path), state["on"], tuple(state["names"]), tuple(state["loading"]), embed)
+    key = (str(path), state["on"], tuple(state["names"]), tuple(state["loading"]), embed, tuple(state.get("wanted") or ()))
     with _write_lock:
         if key == _written:
             return
@@ -260,7 +310,7 @@ def note_change() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             part = path.with_name(path.name + ".part")
             part.write_text(json.dumps({"asr_gpu": state["on"], "names": state["names"], "loading": state["loading"],
-                                        "embed_gpu": embed, "pid": os.getpid(), "at": time.time()}), encoding="utf-8")
+                                        "wanted": state.get("wanted") or [], "embed_gpu": embed, "pid": os.getpid(), "at": time.time()}), encoding="utf-8")
             part.replace(path)
             _written = key
         except OSError:
@@ -420,6 +470,51 @@ def make_room() -> None:
             pass
 
 
+# s79 33-16（2026-12-13。docs/s79-pc.md）: 入れ替え・起動し直しの手順が前の LifeLog PC を止めるときに置く印。
+# 12/13 は入れ替えの手順が 2 回、文字にしている最中の LifeLog PC を止め（「終わらないので止めました」）、それが
+# 「GPU で落ちた」に数えられて、GPU を使わない起動になった。印があって新しい（PLANNED_KEEP 秒以内）なら数えない。
+# config.json の "gpu_planned_exit": false で前と同じ（印を見ない）
+PLANNED_FILE = "planned-exit.txt"
+PLANNED_KEEP = 1800.0           # 印が効く秒（仮。入れ替えの手順は止めてから数分で起動し直す）
+SAFE_HOURS = 6.0                # GPU を使わない起動を続ける時間（仮。config.json の "gpu_safe_hours"。0 なら前と同じ＝起動し直すまで）
+
+
+def mark_planned(home: Path, why: str = "") -> None:
+    """これから自分で終わる（入れ替え・起動し直し）ことを、次の起動に知らせる印を置く"""
+    try:
+        (Path(home) / PLANNED_FILE).write_text(f"{os.getpid()} {why}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def take_planned(home: Path, now: float, keep: float = PLANNED_KEEP) -> dict | None:
+    """印を読んで消す。新しい印なら {"pid": 番号か None}、無い・古いなら None"""
+    path = Path(home) / PLANNED_FILE
+    try:
+        age = now - path.stat().st_mtime
+        head = path.read_text(encoding="utf-8", errors="replace").split()
+    except OSError:
+        return None
+    try:
+        path.unlink()
+    except OSError:
+        pass
+    if not -60.0 <= age <= keep:
+        return None
+    try:
+        pid = int(head[0]) if head else None
+    except ValueError:
+        pid = None
+    return {"pid": pid}
+
+
+def safe_hours(config: dict | None) -> float:
+    value = (config or {}).get("gpu_safe_hours", SAFE_HOURS)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        return SAFE_HOURS
+    return float(min(value, 24 * 30))
+
+
 class CrashGuard:
     """GPU のモデルで文字にしている最中に LifeLog PC が止まった（落ちた）ことを、次に起動したときに知る守り。
     文字にしている間だけ <home>/gpu-busy.json を置き、終わったら消す。起動したときに残っていれば、前は GPU を使っている
@@ -429,7 +524,12 @@ class CrashGuard:
     LIMIT = 2
     WINDOW = 6 * 3600.0
 
-    def __init__(self, home: Path, log: Callable[[str], None], clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, home: Path, log: Callable[[str], None], clock: Callable[[], float] = time.time,
+                 config: dict | None = None) -> None:
+        self.home = Path(home)
+        self.config = dict(config or {})
+        self.safe_until: float | None = None   # s79 33-16: この時刻を過ぎたら GPU に戻す（None なら起動し直すまで）
+        self.planned = 0                       # s79 33-16: 入れ替え・起動し直しなので数えなかった数（この起動で）
         self.busy_path = Path(home) / "gpu-busy.json"
         self.history_path = Path(home) / "gpu-crashes.json"
         self.log = log
@@ -447,13 +547,23 @@ class CrashGuard:
             history = [float(t) for t in history if isinstance(t, (int, float))] if isinstance(history, list) else []
         except (OSError, ValueError):
             history = []
+        # s79 33-16: 入れ替え・起動し直しの手順が置いた印（あれば読んで消す。古い印は使わない）
+        planned = take_planned(self.home, now) if self.config.get("gpu_planned_exit", True) is not False else None
         if self.busy_path.exists():
+            busy_pid = None
             try:
-                at = float(json.loads(self.busy_path.read_text(encoding="utf-8")).get("at") or now)
+                body = json.loads(self.busy_path.read_text(encoding="utf-8"))
+                at = float(body.get("at") or now)
+                busy_pid = body.get("pid") if isinstance(body.get("pid"), int) else None
             except (OSError, ValueError, AttributeError, TypeError):
                 at = now
-            history.append(at)
-            self.log("前の LifeLog PC は、GPU のモデルで文字にしている最中に止まりました（落ちた疑い）")
+            if planned is not None and (planned["pid"] is None or busy_pid is None or planned["pid"] == busy_pid):
+                self.planned += 1
+                self.log("前の LifeLog PC は、入れ替え・起動し直しの手順が止めたものです（「終わります」の印あり）。"
+                         "GPU で落ちた数には入れません")
+            else:
+                history.append(at)
+                self.log("前の LifeLog PC は、GPU のモデルで文字にしている最中に止まりました（落ちた疑い）")
             try:
                 self.busy_path.unlink()
             except OSError:
@@ -465,8 +575,20 @@ class CrashGuard:
             pass
         self.safe = len(self.crashes) >= self.LIMIT
         if self.safe:
-            self.log(f"GPU のモデルで文字にしている最中に {len(self.crashes)} 回止まったので、この起動のあいだは GPU のモデルを"
+            hours = safe_hours(self.config)
+            # s79 33-16: 最後に止まってから hours 時間たったら GPU に戻す（0 なら前と同じ＝起動し直すまで）
+            self.safe_until = max(self.crashes) + hours * 3600.0 if hours > 0 else None
+            until = "この起動のあいだは" if self.safe_until is None else f"最後に止まってから {hours:g} 時間（仮）は"
+            self.log(f"GPU のモデルで文字にしている最中に {len(self.crashes)} 回止まったので、{until} GPU のモデルを"
                      f"使わず、CPU のモデルだけで文字にします（{self.history_path} を消して起動し直すと、また GPU を使います）")
+        return self.safe
+
+    def is_safe(self) -> bool:
+        """今、GPU のモデルを使わないか（s79 33-16: 時間が過ぎたら GPU に戻す）"""
+        if self.safe and self.safe_until is not None and self.clock() >= self.safe_until:
+            self.safe = False
+            self.safe_until = None
+            self.log("GPU を使わない起動にしてから時間がたったので、GPU のモデルに戻します")
         return self.safe
 
     def enter(self) -> None:
@@ -491,16 +613,22 @@ class CrashGuard:
 GUARD: CrashGuard | None = None    # lifelog_pc.serve() が起動したときに作る（確かめのときは無い）
 
 
-def start_guard(home: Path, log: Callable[[str], None]) -> CrashGuard:
+def start_guard(home: Path, log: Callable[[str], None], config: dict | None = None) -> CrashGuard:
     global GUARD
-    GUARD = CrashGuard(home, log)
+    GUARD = CrashGuard(home, log, config=config)
     GUARD.startup()
     return GUARD
 
 
 def safe_mode() -> bool:
     """GPU のモデルで落ち続けたので、この起動のあいだは GPU のモデルを使わないか"""
-    return GUARD is not None and GUARD.safe
+    return GUARD is not None and GUARD.is_safe()
+
+
+def safe_unload_enabled(config: dict | None) -> bool:
+    """s79 33-16: GPU を使わない起動のあいだ、使わない GPU の文字起こしのモデルを下ろすか
+    （config.json の "gpu_safe_unload"。既定は true。false で前と同じ＝載せたまま）"""
+    return (config or {}).get("gpu_safe_unload", True) is not False
 
 
 def free_engine(engine) -> None:
@@ -539,7 +667,15 @@ class GpuPlan:
     def __init__(self, get_ensemble: Callable[[], object], build: Callable[[str], object],
                  log: Callable[[str], None], clock: Callable[[], float] = time.time,
                  free_mb: Callable[[], int | None] | None = None,
-                 need_mb: Callable[[str], int] | None = None) -> None:
+                 need_mb: Callable[[str], int] | None = None,
+                 build_small: Callable[[], object] | None = None) -> None:
+        # s79 33-17: 大きい whisper が載らないときに載せる小さい型を作る口（無ければ使わない）
+        self.build_small = build_small
+        self.small_engine = None           # 今 GPU に載せている小さい whisper
+        self.small_mb = 0                  # それが使っている GPU のメモリー（載せる前と後の空きの差）
+        self.small_retry_at = 0.0
+        self.small_seconds = 0.0           # 小さい型で受けていた秒のうち、まだ日ごとの数に足していない分
+        self.small_mark = 0.0
         self.get_ensemble = get_ensemble
         self.build = build
         self.log = log
@@ -591,6 +727,7 @@ class GpuPlan:
         names = {"day": "昼の割り当て（文字起こしのモデルが GPU にいます）",
                  "night": "夜の割り当て（30分仕事が無いので、GPU の文字起こしのモデルを下ろしています）",
                  "train": "学び直しのため、GPU の文字起こしのモデルを下ろしています",
+                 "safe": "GPU を使わない起動のあいだ、使わない GPU の文字起こしのモデルを下ろしています",
                  "restoring": "GPU の文字起こしのモデルを戻しています（戻るまでは CPU のモデルで受けます）"}
         with self.lock:
             mode = "restoring" if self.restoring else self.mode
@@ -602,6 +739,8 @@ class GpuPlan:
                     # s75: whisper が GPU の空きを待っているか（待ち始めた時刻と、戻せなかった理由）
                     "whisper_wait": {"waiting": self.wait_since is not None, "since": self.wait_since,
                                      "why": self.failed.get("whisper")},
+                    # s79 33-17: 大きい whisper の代わりに、小さい型（large-v3-turbo）を GPU に載せて受けているか
+                    "whisper_small": self.small_engine is not None,
                     "since": self.changed, "last_work": self.last_work, "failed": dict(self.failed),
                     "night": None if self.night is None else {
                         "start": "%02d:%02d" % self.night["start"], "end": "%02d:%02d" % self.night["end"],
@@ -620,11 +759,12 @@ class GpuPlan:
             self._set_engines([e for e in ensemble.engines if e not in engines])
             names = [e.name for e in engines]
             self.down.extend(n for n in names if n not in self.down)
+            self.small_engine = None   # s79 33-17: 小さい型も一緒に下ろす（戻すときに決め直す）
             self.mode = reason
             self.changed = self.clock()
         for engine in engines:
             free_engine(engine)
-        why = "学び直しのため" if reason == "train" else "夜で仕事が無いので"
+        why = {"train": "学び直しのため", "safe": "GPU を使わない起動のあいだは使わないので"}.get(reason, "夜で仕事が無いので")
         self.log(f"GPU の時間割: {why}、{'・'.join(names)} を GPU から下ろしました（CPU のモデルで受けます）")
         hook = AFTER_NIGHT
         if reason == "night" and hook is not None:
@@ -650,7 +790,15 @@ class GpuPlan:
                 for name in wanted:
                     free = self.free_mb()
                     need = self.need_mb(name)
+                    upgrading = False
                     if free is not None and free < need:
+                        # s79 33-17: 大きい whisper が載らない間は、小さい型を GPU に載せて受ける（載っていれば、載せ替えられるかを見る）
+                        small = self._small_step(name, free, need)
+                        if small in ("loaded", "kept"):
+                            self.failed[name] = f"GPU の空きが足りません（{free} MB。{need} MB 要ります。小さい型で受けています）"
+                            continue
+                        upgrading = small == "upgrade"
+                    if free is not None and free < need and not upgrading:
                         self.failed[name] = f"GPU の空きが足りません（{free} MB。{need} MB 要ります）"
                         self.log(f"GPU の時間割: GPU の空きが {free} MB なので、{name} はまだ戻しません"
                                  f"（動かす分と残しておく分で {need} MB 要ります。{RETRY / 60:.0f} 分あとにやり直します）")
@@ -660,11 +808,15 @@ class GpuPlan:
                     except Exception as error:  # noqa: BLE001 — 戻せなくても、CPU のモデルで受け続ける
                         self.failed[name] = str(error) or repr(error)
                         self.log(f"GPU の時間割: {name} を戻せませんでした（{RETRY / 60:.0f} 分あとにやり直します）: {error!r}")
+                        if upgrading:
+                            self._small_back()
                         continue
                     if getattr(engine, "provider", "") != "cuda":
                         free_engine(engine)
                         self.failed[name] = "GPU に載りませんでした"
                         self.log(f"GPU の時間割: {name} が GPU に載らなかったので使いません（{RETRY / 60:.0f} 分あとにやり直します）")
+                        if upgrading:
+                            self._small_back()
                         continue
                     self.failed.pop(name, None)
                     back.append(name)
@@ -675,6 +827,8 @@ class GpuPlan:
                         self._set_engines(current + [engine])
                         if name in self.down:
                             self.down.remove(name)
+                        if name == "whisper":
+                            self.small_engine = None
                     # s73: 同じ名前の前のモデル（起動のとき CPU で始めた whisper）は、入れ替えたあとに捨てる（メモリーを返す）
                     for stale in old:
                         try:
@@ -693,6 +847,72 @@ class GpuPlan:
         if back:
             self.log(f"GPU の時間割: {'・'.join(back)} を GPU に戻しました")
         return back
+
+    # MARK: 小さい Whisper（s79 33-17）
+
+    def _small_install(self, free: int | None) -> bool:
+        """小さい型を作って GPU に載せ、Ensemble に入れる（載せられなければ False。SMALL_BACKOFF のあいだは試さない）"""
+        try:
+            engine = self.build_small()
+        except Exception as error:  # noqa: BLE001 — 載せられなくても、今までどおり待つ
+            self.small_retry_at = self.clock() + SMALL_BACKOFF
+            self.log(f"GPU の時間割: 小さい Whisper（{SMALL_MODEL}）を GPU に載せられませんでした"
+                     f"（{SMALL_BACKOFF / 60:.0f} 分は試しません）: {error!r}")
+            return False
+        if getattr(engine, "provider", "") != "cuda":
+            free_engine(engine)
+            self.small_retry_at = self.clock() + SMALL_BACKOFF
+            return False
+        after = self.free_mb()
+        with self.lock:
+            ensemble = self.get_ensemble()
+            old = [e for e in ensemble.engines if e.name == "whisper"]
+            self._set_engines([e for e in ensemble.engines if e.name != "whisper"] + [engine])
+            self.small_engine = engine
+            self.small_mb = max(0, free - after) if free is not None and after is not None else small_need_mb(self.settings)
+        for stale in old:
+            try:
+                free_engine(stale)
+            except Exception:  # noqa: BLE001
+                pass
+        self.log(f"GPU の時間割: GPU の空きが足りないので、小さい Whisper（{SMALL_MODEL}）を GPU に載せました"
+                 f"（約 {self.small_mb} MB。空きができたら大きい型に載せ替えます）")
+        return True
+
+    def _small_step(self, name: str, free: int, need: int) -> str | None:
+        """大きい whisper が載らないとき（free < need）に呼ぶ。"loaded"（小さい型を載せた）・"kept"（小さい型のまま）・
+        "upgrade"（小さい型を下ろしたので、続けて大きい型を載せる）・None（小さい型は使わない＝今までどおり待つ）"""
+        if name != "whisper" or self.build_small is None or not small_enabled(self.settings):
+            return None
+        now = self.clock()
+        with self.lock:
+            have = self.small_engine
+        if have is not None:
+            if free + self.small_mb < need or now < self.small_retry_at:
+                return "kept"
+            # 小さい型を下ろせば、大きい型が載る見込み
+            with self.lock:
+                ensemble = self.get_ensemble()
+                self._set_engines([e for e in ensemble.engines if e is not have])
+                self.small_engine = None
+            free_engine(have)
+            self.log(f"GPU の時間割: GPU の空きが {free} MB になったので、小さい Whisper を下ろして大きい型に載せ替えます")
+            return "upgrade"
+        if now < self.small_retry_at or free < small_need_mb(self.settings) + free_min_mb(self.settings):
+            return None
+        return "loaded" if self._small_install(free) else None
+
+    def _small_back(self) -> None:
+        """大きい型に載せ替えられなかった。小さい型に戻し、しばらく載せ替えを試さない"""
+        self.small_retry_at = 0.0
+        if self._small_install(self.free_mb()):
+            self.small_retry_at = self.clock() + SMALL_BACKOFF
+
+    def take_small_seconds(self) -> float:
+        """小さい型で受けていた秒のうち、まだ日ごとの数に足していない分（ops が 1 分ごとに足す）"""
+        with self.lock:
+            seconds, self.small_seconds = self.small_seconds, 0.0
+        return seconds
 
     def restore_later(self) -> None:
         """裏で戻す（仕事は、戻るまで CPU のモデルで受ける）"""
@@ -728,7 +948,8 @@ class GpuPlan:
             self.mode = "night" if stay else "day"
             self.changed = now
         if stay:
-            self.log("GPU の時間割: 学び直しが終わりました。夜で仕事が無いので、GPU は下ろしたままにします")
+            what = "学び直しが終わりました" if reason == "train" else "GPU を使わない起動が終わりました"
+            self.log(f"GPU の時間割: {what}。夜で仕事が無いので、GPU は下ろしたままにします")
             return
         if wait:
             self.restore()
@@ -749,7 +970,8 @@ class GpuPlan:
         """s75: whisper を GPU に載せたいのに、今は載っていないか（起動のとき空きが無かった・夜の割り当て・学び直し・戻している途中）。
         この間の答えには「Whisper はまだ」の印（whisper_pending）が付く"""
         with self.lock:
-            return "whisper" in self.down
+            # s79 33-17: 小さい型で受けている間は、whisper の票があるので「まだ」ではない
+            return "whisper" in self.down and self.small_engine is None
 
     def take_wait_seconds(self) -> float:
         """s75: whisper が GPU の空きを待っていた秒のうち、まだ日ごとの数に足していない分を取り出す（ops が 1 分ごとに足す）"""
@@ -774,17 +996,32 @@ class GpuPlan:
         if config is not None:
             self.night = night_config(config)
             self.settings = dict(config)
+        # s79 33-16: GPU を使わない起動のあいだは、使わない GPU の文字起こしのモデルを下ろしておく（終わったら戻す）
+        safe = safe_mode() and safe_unload_enabled(self.settings)
+        with self.lock:
+            held = "safe" in self.holds
+        if safe and not held:
+            self.hold("safe")
+        elif held and not safe:
+            self.release("safe", wait=False)
         with self.lock:
             if busy:
                 self.last_work = now
             night = self.night is not None and in_window(now, self.night["start"], self.night["end"])
             idle = now - self.last_work >= (self.night or {}).get("idle", 1800.0)
             # s75: whisper を載せたいのに載っていない時間（夜で仕事が無いあいだ・学び直しのあいだは、わざと下ろしているので数えない）
-            self._count_wait(now, "whisper" in self.down and not self.holds and (not night or not idle))
-            if self.holds or self.restoring:
-                return
-            down_now = night and idle and bool(self.gpu_engines())
-            back = bool(self.down) and (not night or not idle) and now >= self.retry_at
+            wanting = "whisper" in self.down and not self.holds and (not night or not idle)
+            # s79 33-17: 小さい型で受けている時間は、待っている時間とは別に数える
+            if self.small_engine is not None and self.small_mark:
+                self.small_seconds += max(0.0, min(now - self.small_mark, WAIT_STEP_MAX))
+            self.small_mark = now if self.small_engine is not None else 0.0
+            self._count_wait(now, wanting and self.small_engine is None)
+            want_flag = wanting and yield_enabled(self.settings)
+            quiet = self.holds or self.restoring
+            down_now = not quiet and night and idle and bool(self.gpu_engines())
+            back = not quiet and bool(self.down) and (not night or not idle) and now >= self.retry_at
+        # s79 33-18: whisper が GPU の空きを待っている間は、この PC の Ollama を CPU だけにする（先に GPU を取らせない）
+        set_wanted("whisper", want_flag)
         if down_now:
             self.unload("night")
         elif back:

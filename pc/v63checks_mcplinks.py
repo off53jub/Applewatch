@@ -98,6 +98,7 @@ def make_world(root: Path) -> tuple[Path, Path]:
         ev("ev_cal_work", "calendar", "09:00", "定例会議"),
         ev("ev_stay", "stay", "09:00", "渋谷駅近く（20分）", place_name="渋谷駅近く"),
         ev("ev_cut", "photo", "09:11", "写真9枚"),
+        ev("ev_noai", "photo", "09:12", "写真7枚"),
         ev("ev_meet", "work_meeting", "11:00", "週次の打合せ"),
         ev("ev_prev_line", "line", "23:30", "ゆうくん 2件", day=PREV, extra={"room": "ゆうくん", "count": 2}),
         ev("ev_stay11", "stay", "11:00", "駅（10分）", place_name="駅"),
@@ -113,6 +114,7 @@ def make_world(root: Path) -> tuple[Path, Path]:
              link("ev_photo", "ev_t09", "talk-photo", tier="たぶん"), link("ev_t09", "ev_line", "talk-line", tier="たぶん"),
              link("ev_t09", "ev_cal", "talk-calendar", tier="たぶん"), link("ev_t09", "ev_cal_work", "talk-calendar", tier="たぶん"),
              link("ev_stay", "ev_t09", "stay-talk", tier="確か"), link("ev_t09", "ev_cut", "talk-photo", status="cut"),
+             link("ev_t09", "ev_noai", "talk-photo", tier="たぶん", ai=False),
              link("ev_t11", "ev_meet", "talk-work_meeting"), link("ev_t11", "ev_stay11", "talk-stay"),
              link("ev_t12a", "ev_stay12", "talk-stay"), link("ev_t13", "ev_stay13", "talk-stay"),
              link("ev_t15", "ev_stay15", "talk-stay")]
@@ -161,6 +163,11 @@ def run_all() -> int:
     partners = L._partners(mother, DAY, "ev_t09")
     failed += say(any(e["id"] == "ev_prev_line" for _, e, _ in partners), "日をまたぐ繋がり（links-cross）の相手を拾う")
     failed += say(all(e["id"] != "ev_cut" for _, e, _ in partners), "cut は拾わない")
+    # 追記 33-9（2026-12-13）: 母艦が "ai": false を付けた行は返さない（表には残っている。読む側で外す）
+    failed += say("写真7枚" not in texts and all(e["id"] != "ev_noai" for _, e, _ in partners),
+                  "33-9: 母艦が \"ai\": false を付けた繋がりは返さない")
+    failed += say(any(e["id"] == "ev_noai" for _, e, _ in L._partners(mother, DAY, "ev_t09", include_no_ai=True)),
+                  "33-9: 表には残っていて、include_no_ai（\"links_include_no_ai\": true）なら前と同じに読める")
 
     failed += say("linked" not in conv(tools, "10:00"), "職場の会話（work が True）には添えない")
     # 職場の印の無い日（work が None）

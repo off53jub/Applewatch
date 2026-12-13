@@ -617,6 +617,14 @@ def http_get(handler, path: str, query: str) -> None:
 # MARK: - summary.md
 
 
+def _s79_drop_on() -> bool:
+    """s79 33-7: 「版を上げたあと録れた時間が減った」の行を出すか（config.json の "s23_build_drop": false で止める）"""
+    try:
+        return _config().get("s23_build_drop", True) is not False
+    except Exception:  # noqa: BLE001
+        return True
+
+
 def summary_lines(diag_store=None, now: float | None = None) -> tuple[list[str], list[str]]:
     """(気になる所の行, 「## s23 の数」の節の行)。ops.write_summary が呼ぶ"""
     home = S.home
@@ -711,7 +719,9 @@ def summary_lines(diag_store=None, now: float | None = None) -> tuple[list[str],
     except Exception as error:  # noqa: BLE001
         lines.append(f"- （中断から戻るまでの数を数えられませんでした: {type(error).__name__}）")
     try:
-        worries.extend(f"- {text}" for text in s23gaps.drop_lines(s23gaps.build_drops(daily, today.isoformat())))
+        # s79 33-7: 数え方を直した（s23gaps.day_minutes）。止める: config.json の "s23_build_drop": false
+        if _s79_drop_on():
+            worries.extend(f"- {text}" for text in s23gaps.drop_lines(s23gaps.build_drops(daily, today.isoformat())))
     except Exception as error:  # noqa: BLE001
         lines.append(f"- （版ごとの録れた時間を比べられませんでした: {type(error).__name__}）")
     return worries, lines

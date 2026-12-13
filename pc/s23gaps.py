@@ -35,6 +35,14 @@ SLACK = 2.0            # 区切りの端の余り（秒）
 DEFAULT_CHUNK = 300.0
 DROP_SHARE = 0.3       # 届7（仮）: 前の版の平均よりこれ以上減ったら知らせる
 DROP_FLOOR_MIN = 60.0  # 前の版の平均がこれより少なければ比べない
+# s79 33-7（2026-12-13。docs/s79-pc.md）: 12/13 の summary.md に「版を上げたあと 3 割減った」が 3 行出ていたが、基準が
+# 「時計 2,034 分／日」（1 日は 1,440 分）だった。時計が数えた「今日録れた秒」が 12/9 に 1,822 分・12/11 に 2,034 分に
+# なっていて（quality-daily.json の実測。なぜ 1 日を超えるかは未確認）、さらに時計と iPhone の分を足して比べていた。
+# - 1 台の録れた時間が DAY_MIN を超える日は、数え方がおかしい日として比べない。
+# - 時計の版は時計の分だけで、アプリ・家の PC の版は時計と iPhone の多いほうで比べる（足さない）。
+# - 新しい版の日が DROP_MIN_DAYS 日そろうまでは言わない（1 日だけでは、その日の過ごし方の差と見分けられない）。
+DAY_MIN = 1440.0
+DROP_MIN_DAYS = 2      # 仮
 RESUME = re.compile(r"^(phone|watch)Resume[A-Za-z0-9_]*$")
 STAGES = ("not_recorded", "novoice", "no_text", "dropped_after", "unknown")
 STAGE_LABEL = {"not_recorded": "録れていない", "novoice": "声が無いと捨てた（見立て）", "no_text": "文字にならなかった",
@@ -214,7 +222,18 @@ def recorded_minutes(chunks: list[dict], watch_recorded_s: float | None) -> dict
     return {"watch": round(watch / 60, 1), "phone": round(phone / 60, 1)}
 
 
-def build_drops(days: dict[str, dict], today: str, share: float = DROP_SHARE) -> list[dict]:
+def day_minutes(minutes: dict, part: str) -> float | None:
+    """s79 33-7: その日の、その版の種類で比べる分（数え方がおかしい日は None）"""
+    try:
+        watch, phone = float(minutes.get("watch") or 0), float(minutes.get("phone") or 0)
+    except (TypeError, ValueError):
+        return None
+    if watch > DAY_MIN or phone > DAY_MIN or watch < 0 or phone < 0:
+        return None
+    return watch if part == "watch" else max(watch, phone)
+
+
+def build_drops(days: dict[str, dict], today: str, share: float = DROP_SHARE, min_days: int = DROP_MIN_DAYS) -> list[dict]:
     """届7（純粋な関数）: days は {日: {"recorded_min": {"watch","phone"}, "builds": {"app","watch","pc"}}}。
     終わった日（today より前）だけで、版ごとの 1 日の平均を出し、いちばん新しい版がその前の版より share 以上少なければ
     [{"part","old","new","old_min","new_min","old_days","new_days"}]"""
@@ -226,15 +245,23 @@ def build_drops(days: dict[str, dict], today: str, share: float = DROP_SHARE) ->
             build = (days[day].get("builds") or {}).get(part)
             if build in (None, "", "0"):
                 continue
-            minutes = days[day]["recorded_min"]
-            total = float(minutes.get("watch") or 0) + float(minutes.get("phone") or 0)
+            total = day_minutes(days[day]["recorded_min"], part)
+            if total is None:   # s79 33-7: 1 日を超える数の日は比べない（版の並びは切らない）
+                if not runs or runs[-1][0] != str(build):
+                    runs.append((str(build), []))
+                continue
             if runs and runs[-1][0] == str(build):
                 runs[-1][1].append(total)
             else:
                 runs.append((str(build), [total]))
         if len(runs) < 2:
             continue
-        (old, old_v), (new, new_v) = runs[-2], runs[-1]
+        new, new_v = runs[-1]
+        # s79 33-7: 前の版は、比べられる日がある中でいちばん新しいもの（数え方がおかしい日しか無い版は飛ばす）
+        before = [run for run in runs[:-1] if run[1]]
+        if not before or len(new_v) < max(1, min_days):
+            continue
+        old, old_v = before[-1]
         old_mean, new_mean = statistics.mean(old_v), statistics.mean(new_v)
         if old_mean >= DROP_FLOOR_MIN and new_mean < old_mean * (1 - share):
             out.append({"part": part, "old": old, "new": new, "old_min": round(old_mean), "new_min": round(new_mean),
