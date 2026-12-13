@@ -613,7 +613,7 @@ final class Pipeline {
         guard wait > 0 else { return }
         let content = UNMutableNotificationContent()
         content.title = "時計の録音が届いていません"
-        content.body = S78WatchHold.body(wait: watchSilence)  // 溜めているあいだは「30分以上」（2026-12-13。s78）
+        content.body = S78WatchHold.body(wait: watchSilence, holding: S78WatchHold.holdingNow())  // 溜めているあいだは「30分以上」と溜めているときの文（s78）
         S23Notices.decorate(content, id: watchAlertID)  // 押すとどうなるかを文に（2026-11-23。s23 の 知8）
         content.sound = .default
         content.interruptionLevel = UrgentNotice.level(for: watchAlertID)  // 即時（集中モードでも出る。2026-11-07）
