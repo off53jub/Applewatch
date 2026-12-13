@@ -13,6 +13,15 @@
 - .cmd の中身: ラベルが重ならない・確かめの PowerShell の中身・戻す手順の順番（消すのは置けたあとだけ）
 - Windows だけ: .cmd を本当に動かす。答える作り物（同じ番号）なら新しい版のまま・答えなければ前の版に戻して起動し直す
   （この PC で動いている LifeLogPC.exe には触れないよう、止める名前は作り物にし、--mcp を止める行も入れない）
+
+2026-12-13（s76。docs/s76-swap-with-queue.md）: 待ちが残っていても入れ替えられるか（本物の jobqueue.JobQueue と作り物の係で）。
+- 待ちが続いていても入れ替えに進む・今の区切りは終わってから止まる・列が残る・起動し直したあと interrupted が増えない
+  （比べるために、区切りの途中で止めたときは interrupted が 1 増えることも見る）
+- 上限（update_drain_seconds）までに終わらなければ、resume して入れ替えない（途中で切らない）・ボタンのときの文
+- 待つあいだに夜の窓が過ぎたら、resume して次の夜
+- 学び直し（long_busy）のあいだは pause しない・途中で始まったら resume して待つ
+- pause のあいだ: 待ち合わせ（wait=1）は closing（＝pending を返す）・新しく預かった区切りは待ちのまま・resume で続き
+- 遅れている時の形（update_backlog_jobs・update_backlog_hours）: 既定はオフ・数と時間の両方がそろったときだけ窓の外でも
 """
 
 from __future__ import annotations
@@ -22,6 +31,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import jobqueue  # noqa: E402
 import updater  # noqa: E402
 from v6checks import say  # noqa: E402
 
@@ -94,7 +105,13 @@ def check_window() -> int:
     failed += say(ok, f"日本時間で窓の中か（02:59 外・03:00 中・04:59 中・05:00 外・UTC 18:30＝JST 03:30 は中）: {got}")
     rs = updater.read_settings
     default = rs({})
-    ok = default == {"window": (180, 300), "health": True, "health_seconds": 900, "max_days": 3.0, "bad": []} \
+    ok = default == {"window": (180, 300), "health": True, "health_seconds": 900, "max_days": 3.0,
+                     "drain_seconds": 900, "backlog_jobs": 0, "backlog_hours": 6.0, "bad": []} \
+        and rs({"update_drain_seconds": 300})["drain_seconds"] == 300 and rs({"update_drain_seconds": 5})["drain_seconds"] == 900 \
+        and rs({"update_drain_seconds": 5})["bad"] == ["update_drain_seconds"] and rs({"update_drain_seconds": True})["drain_seconds"] == 900 \
+        and rs({"update_backlog_jobs": 300})["backlog_jobs"] == 300 and rs({"update_backlog_jobs": False})["backlog_jobs"] == 0 \
+        and rs({"update_backlog_jobs": "many"})["backlog_jobs"] == 0 and rs({"update_backlog_jobs": -1})["bad"] == ["update_backlog_jobs"] \
+        and rs({"update_backlog_hours": 2})["backlog_hours"] == 2.0 and rs({"update_backlog_hours": "x"})["backlog_hours"] == 6.0 \
         and rs({"update_window": False})["window"] is None and rs({"update_window": "off"})["window"] is None \
         and rs({"update_window": "1:00-2:00"})["window"] == (60, 120) \
         and rs({"update_window": "nope"})["window"] == (180, 300) and rs({"update_window": "nope"})["bad"] == ["update_window"] \
@@ -409,7 +426,363 @@ def check_real_script() -> int:
     return failed
 
 
-CHECKS = (check_window, check_hold_and_outcomes, check_apply_window, check_script_text)
+# MARK: - s76 待ちが残っていても入れ替える（本物の JobQueue・作り物の係。モデルは読み込まない）
+
+
+def wait_until(test, timeout: float = 10.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if test():
+            return True
+        time.sleep(0.01)
+    return bool(test())
+
+
+class Worker:
+    """作り物の係。hold を立てると、次に始めた区切りの途中で go を待つ（＝文字にしている最中のまま止まっている）。
+    hold_at を渡すと、その番目に始めた区切りの途中でも go を待つ（何個目で止まるかを決めておく）"""
+
+    def __init__(self, seconds: float = 0.03, hold_at: int = 0) -> None:
+        self.seconds = seconds
+        self.hold_at = hold_at
+        self.hold = threading.Event()
+        self.inside = threading.Event()
+        self.go = threading.Event()
+        self.started: list[str] = []
+
+    def __call__(self, audio, params, name):
+        self.started.append(name)
+        if self.hold.is_set() or len(self.started) == self.hold_at:
+            self.inside.set()
+            self.go.wait(30)
+        else:
+            time.sleep(self.seconds)
+        return {"lines": [{"start": 0.0, "end": 1.0, "text": name}]}, {"audio_seconds": 1.0}
+
+
+def fill(queue: jobqueue.JobQueue, count: int, prefix: str = "20261213-03") -> list[str]:
+    """列に count 個の区切りを預ける（POST /jobs と同じ begin → 音声を書く → commit）"""
+    names = []
+    for index in range(count):
+        name = f"{prefix}{index:02d}00-s76.m4a"
+        state, _ = queue.begin(name)
+        assert state == "ok", state
+        queue.part_path(name).write_bytes(b"audio")
+        queue.commit(name, {}, 5)
+        names.append(name)
+    return names
+
+
+def disk_metas(folder: Path) -> dict[str, dict]:
+    """jobs/ に残っている状態（起動し直したときに読まれるもの）"""
+    out: dict[str, dict] = {}
+    for path in Path(folder).glob("*.json"):
+        meta = json.loads(path.read_text(encoding="utf-8"))
+        out[meta["id"]] = meta
+    return out
+
+
+def interrupted(metas: dict[str, dict]) -> list[str]:
+    return sorted(name for name, meta in metas.items() if meta.get("interrupted"))
+
+
+def check_swap_with_queue() -> int:
+    failed = 0
+    launched: list[Path] = []
+    saved = (updater.launch, updater.DRAIN_POLL)
+    updater.launch = lambda script, cwd: launched.append(Path(script))
+    updater.DRAIN_POLL = 0.02
+    rel = {"tag": "pc-v10-31", "build": 31}
+    worker = Worker(hold_at=4)   # 3 個を文字にし終え、4 個目の途中で止まる（後ろに 36 個が待っている）
+    queue = jobqueue.JobQueue(TMP / "swapq" / "jobs", worker, lambda line: None)
+    try:
+        fill(queue, 40)
+        base, t0 = jst(2026, 12, 13, 3, 24), time.time()
+        up, staging, logs = make_updater("swapq-up", Clock(base), {})
+        events: list[str] = []
+        snap: dict = {}
+        up.busy = queue.busy
+        up.pause = lambda: (queue.pause(), events.append("pause"))
+        up.resume = lambda: (queue.resume(), events.append("resume"))
+        up.now = lambda: base + (time.time() - t0)   # 夜の窓の中（03:24〜）。本物の時計と同じ速さで進む
+        up.sleep = time.sleep
+        up.backlog = lambda: queue.counts()["queued"]
+        up.exit = lambda: snap.update(working=queue.working, paused=queue.paused, counts=queue.counts(),
+                                      disk=disk_metas(queue.folder), launched=len(launched))
+        queue.start()
+        # 係が 4 個目の途中で止まるのを待つ（＝入れ替えの時に、文字にしている最中の区切りがあり、後ろに待ちが並んでいる）
+        inside = worker.inside.wait(10)
+        moving = queue.counts()["done"] == 3
+        current = queue.working
+        box: dict = {}
+        thread = threading.Thread(target=lambda: box.update(result=up.apply(staging, rel)), daemon=True)
+        thread.start()
+        paused = wait_until(lambda: queue.paused)
+        time.sleep(0.3)
+        waiting = queue.counts()["queued"]
+        # 今の区切りが終わるまでは、入れ替えに進まない（.cmd を動かさない・終わらない）
+        held = thread.is_alive() and not launched and not snap and current is not None and queue.working == current
+        failed += say(moving and inside and paused and held and waiting == 36,
+                      f"待ちが {waiting} 個残っていても pause する。今の区切りが終わるまでは入れ替えない"
+                      f"（係が動いていた {moving}・途中の区切りあり {inside}・pause {paused}・待っている {held}）")
+        worker.go.set()
+        thread.join(10)
+        script = up.install.parent / "LifeLogPC-update.cmd"
+        text = script.read_text(encoding="utf-8") if script.exists() else ""
+        disk = snap.get("disk") or {}
+        ok = box.get("result") is True and launched == [script] and snap.get("working") is None \
+            and snap.get("paused") is True and events == ["pause"] \
+            and any("今の仕事が終わったら" in line for line in logs)
+        failed += say(ok, f"今の区切りが終わったら、待ちが残ったまま入れ替えに進む（resume しない・{events}）")
+        counts = snap.get("counts") or {}
+        ok = counts.get("queued") == waiting and waiting > 0 and counts.get("working") == 0 \
+            and (disk.get(current) or {}).get("status") == "done" \
+            and not [n for n, m in disk.items() if m.get("status") == "working"] and not interrupted(disk)
+        failed += say(ok, f"終わる時: 列に {counts.get('queued')} 個残っている・途中の区切りは無い・"
+                          f"最後の区切りはでき上がっている（{counts}）")
+        ok = ":unhealthy" in text and "hold-31.txt" in text and "動かなかった版" in text
+        failed += say(ok, "入れ替えの .cmd には、今までどおり起動の確かめと巻き戻しが入っている")
+        # 起動し直したつもりで、同じ jobs/ を読み込む: 途中で止まった区切りは無く、続きから全部文字にする
+        worker.hold.clear()
+        relogs: list[str] = []
+        again = jobqueue.JobQueue(queue.folder, worker, relogs.append)
+        clean = again.counts() == counts and not interrupted(disk_metas(again.folder)) \
+            and not any("途中で止まっていた" in line for line in relogs)
+        again.start()
+        finished = wait_until(lambda: again.counts()["queued"] == 0 and again.working is None, 30)
+        after = again.counts()
+        ok = clean and finished and after["done"] == 40 and after["failed"] == 0 \
+            and not interrupted(disk_metas(again.folder))
+        failed += say(ok, f"起動し直したあと: interrupted が増えていない・続きから全部文字にする（{after}）")
+        # 比べる: 区切りの途中で止められると（手で入れた時の taskkill）、起動し直したとき interrupted が 1 増える
+        cutter = Worker()
+        cutter.hold.set()
+        cut = jobqueue.JobQueue(TMP / "cutq" / "jobs", cutter, lambda line: None)
+        fill(cut, 3)
+        cut.start()
+        cutter.inside.wait(10)
+        victim = cut.working
+        copy = TMP / "cutq-copy" / "jobs"
+        shutil.copytree(cut.folder, copy)
+        cutter.go.set()
+        reloaded = jobqueue.JobQueue(copy, cutter, relogs.append)
+        ok = victim is not None and reloaded.jobs[victim].get("interrupted") == 1 \
+            and reloaded.jobs[victim]["status"] == "queued" and interrupted(disk_metas(copy)) == [victim]
+        failed += say(ok, "比べる: 区切りの途中で止めると interrupted が 1 増える（上の入れ替えでは増えていない）")
+    finally:
+        worker.hold.clear()
+        worker.go.set()
+        updater.launch, updater.DRAIN_POLL = saved
+    return failed
+
+
+def check_swap_limits() -> int:
+    """終わらないとき（上限・夜の窓）は resume して入れ替えない。学び直しのあいだは pause しない。時計は作り物"""
+    failed = 0
+    launched: list[Path] = []
+    saved = updater.launch
+    updater.launch = lambda script, cwd: launched.append(Path(script))
+    rel = {"tag": "pc-v10-31", "build": 31}
+    worker = Worker()
+    worker.hold.set()
+    queue = jobqueue.JobQueue(TMP / "slowq" / "jobs", worker, lambda line: None)
+    try:
+        fill(queue, 5)
+        queue.start()
+        worker.inside.wait(10)
+        current = queue.working   # この区切りは、go を立てるまで終わらない（長い区切りの作り物）
+
+        def wire(name: str, at: float, config: dict):
+            clock = Clock(at)
+            up, staging, logs = make_updater(name, clock, config)
+            events: list[str] = []
+            up.busy = queue.busy
+            up.pause = lambda: (queue.pause(), events.append("pause"))
+            up.resume = lambda: (queue.resume(), events.append("resume"))
+            up.backlog = lambda: queue.counts()["queued"]
+            return up, staging, logs, events, clock
+
+        def untouched() -> bool:  # 列は動かし直してあり、途中の区切りはそのまま続いている
+            return queue.paused is False and queue.working == current and queue.jobs[current]["status"] == "working" \
+                and queue.counts()["queued"] == 4
+
+        # 1. 上限（既定 900 秒）までに今の区切りが終わらない
+        start = jst(2026, 12, 13, 3, 24)
+        up, staging, logs, events, clock = wire("slow", start, {})
+        result = up.apply(staging, rel)
+        took = clock.at - start
+        ok = result is False and not launched and events == ["pause", "resume"] and 900 <= took < 905 and untouched() \
+            and any("次の見回りでもう一度" in line and "途中では止めません" in line for line in logs) \
+            and "次の見回りでもう一度" in up.state and not (up.install.parent / "LifeLogPC-update.cmd").exists()
+        failed += say(ok, f"今の区切りが上限（900 秒）までに終わらなければ、resume して入れ替えない（{took:.0f} 秒・{events}）")
+        # 2. ボタン（manual）・上限を 60 秒にした設定
+        start = jst(2026, 12, 13, 13, 0)
+        up, staging, logs, events, clock = wire("slow-manual", start, {"update_drain_seconds": 60})
+        result = up.apply(staging, rel, manual=True)
+        took = clock.at - start
+        ok = result is False and not launched and events == ["pause", "resume"] and 60 <= took < 65 and untouched() \
+            and "もう一度「更新を確かめる」" in up.state
+        failed += say(ok, f"ボタンのときも上限（\"update_drain_seconds\": 60）で resume する（{took:.0f} 秒）: {up.state}")
+        # 3. 待つあいだに夜の窓が過ぎる
+        up, staging, logs, events, clock = wire("late", jst(2026, 12, 13, 4, 50), {})
+        result = up.apply(staging, rel)
+        ok = result is False and not launched and events == ["pause", "resume"] and untouched() \
+            and jst(2026, 12, 13, 5, 0) <= clock.at < jst(2026, 12, 13, 5, 0) + 5 \
+            and any("次の夜にします" in line for line in logs)
+        failed += say(ok, "pause して待つあいだに 05:00 を過ぎたら、resume して次の夜にする")
+        # どれも途中で切っていない: 区切りを終わらせると、5 個ともでき上がり、interrupted は無い
+        worker.go.set()
+        done = wait_until(lambda: queue.counts()["done"] == 5, 20)
+        ok = done and not interrupted(disk_metas(queue.folder)) and worker.started.count(current) == 1
+        failed += say(ok, f"入れ替えなかったあと、列は続きから全部文字にする（やり直しなし・{queue.counts()}）")
+        # 4. 学び直し（pause では終わらない）のあいだは pause しない。終わってから pause して入れ替える
+        start = jst(2026, 12, 13, 3, 24)
+        clock = Clock(start)
+        up, staging, logs = make_updater("train", clock, {})
+        marks: list[tuple[str, float]] = []
+        up.long_busy = lambda: clock.at < start + 90
+        up.busy = lambda: up.long_busy()
+        up.pause = lambda: marks.append(("pause", clock.at - start))
+        up.resume = lambda: marks.append(("resume", clock.at - start))
+        result = up.apply(staging, rel)
+        ok = result is True and len(launched) == 1 and marks == [("pause", 90.0)]
+        failed += say(ok, f"学び直しのあいだ（90 秒）は列を止めずに待ち、終わってから pause して入れ替える: {marks}")
+        # 5. pause して待つあいだに学び直しが始まったら、resume して終わるのを待ち、もう一度 pause する
+        launched.clear()
+        clock = Clock(start)
+        up, staging, logs = make_updater("train-mid", clock, {})
+        marks = []
+        up.long_busy = lambda: start + 10 <= clock.at < start + 70
+        up.busy = lambda: clock.at < start + 20 or up.long_busy()
+        up.pause = lambda: marks.append(("pause", clock.at - start))
+        up.resume = lambda: marks.append(("resume", clock.at - start))
+        result = up.apply(staging, rel)
+        ok = result is True and len(launched) == 1 and marks == [("pause", 0.0), ("resume", 10.0), ("pause", 70.0)] \
+            and any("学び直しが始まった" in line for line in logs)
+        failed += say(ok, f"待つあいだに学び直しが始まったら resume して待つ: {marks}")
+        # 6. 学び直しが夜の窓の終わりまで続いたら、一度も pause せずに次の夜にする
+        launched.clear()
+        clock = Clock(jst(2026, 12, 13, 4, 50))
+        up, staging, logs = make_updater("train-late", clock, {})
+        marks = []
+        up.long_busy = lambda: True
+        up.busy = lambda: True
+        up.pause = lambda: marks.append(("pause", clock.at))
+        up.resume = lambda: marks.append(("resume", clock.at))
+        result = up.apply(staging, rel)
+        ok = result is False and not launched and not marks and any("次の夜にします" in line for line in logs)
+        failed += say(ok, "学び直しが 05:00 まで続いたら、列を一度も止めずに次の夜にする")
+        # 7. 待つあいだに何かが落ちても、pause したままにしない
+        clock = Clock(start)
+        up, staging, logs = make_updater("boom", clock, {})
+        marks = []
+        up.busy = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+        up.pause = lambda: marks.append(("pause", 0.0))
+        up.resume = lambda: marks.append(("resume", 0.0))
+        try:
+            up.apply(staging, rel)
+            raised = False
+        except RuntimeError:
+            raised = True
+        ok = raised and not launched and [m[0] for m in marks] == ["pause", "resume"]
+        failed += say(ok, "待つあいだにつまずいても、resume してから知らせる（列を止めたままにしない）")
+    finally:
+        worker.go.set()
+        updater.launch = saved
+    return failed
+
+
+def check_pause_for_clients() -> int:
+    """pause のあいだ、iPhone にはどう見えるか（jobqueue の今の作りを確かめるだけ。s76 では変えていない）。
+    /transcribe（直の頼み）を断る所は lifelog_pc.py にあるので、--check-v8（v8checks.check_wait）で確かめる。"""
+    failed = 0
+    worker = Worker()
+    worker.hold.set()
+    notified: list[str] = []
+    queue = jobqueue.JobQueue(TMP / "clientq" / "jobs", worker, lambda line: None)
+    queue.on_done = lambda name, meta: notified.append(name)
+    try:
+        names = fill(queue, 2)
+        queue.start()
+        worker.inside.wait(10)
+        current = queue.working
+        queue.enter_wait(current)                      # iPhone が POST /jobs?wait=1 で、でき上がりを待っている
+        before = queue.wait_change(current, 0.05)
+        queue.pause()
+        asked = time.time()
+        state = queue.wait_change(current, 5.0)        # "closing" なら、待ち合わせの口は pending を書いて閉じる
+        quick = time.time() - asked
+        queue.leave_wait(current, False)
+        late = fill(queue, 1, prefix="20261213-04")[0]  # pause のあいだに新しく預かった区切り
+        queue.enter_wait(late)
+        state_late = queue.wait_change(late, 5.0)
+        queue.leave_wait(late, False)
+        worker.go.set()
+        idle = queue.wait_idle(10.0)                   # 今の区切りの終わりを待つ
+        wait_until(lambda: notified == [current], 5)
+        time.sleep(0.2)                                # 預かっただけの区切りが、このあいだに始まらないこと
+        counts = queue.counts()
+        ok = before == "waiting" and state == "closing" and quick < 1.0 and state_late == "closing" and idle \
+            and counts == {"queued": 2, "working": 0, "done": 1, "failed": 0} and notified == [current]
+        failed += say(ok, f"pause のあいだ: 待ち合わせはすぐ {state}（pending を返す）・今の区切りは終わって「できた」を知らせる・"
+                          f"新しい区切りは預かるだけで始めない（{counts}）")
+        queue.resume()
+        done = wait_until(lambda: queue.counts()["done"] == 3 and len(notified) == 3, 10)
+        ok = done and sorted(notified) == sorted(names + [late]) and not interrupted(disk_metas(queue.folder))
+        failed += say(ok, f"resume すると、預かっていた区切りを続きから文字にして知らせる（{len(notified)} 個）")
+    finally:
+        worker.go.set()
+    return failed
+
+
+def check_backlog() -> int:
+    """遅れている時の形（update_backlog_jobs・update_backlog_hours）。既定はオフ＝今までどおり夜の窓だけ"""
+    failed = 0
+    launched: list[Path] = []
+    saved = updater.launch
+    updater.launch = lambda script, cwd: launched.append(Path(script))
+    rel = {"tag": "pc-v10-31", "build": 31}
+    try:
+        start = jst(2026, 12, 13, 8, 0)
+        clock = Clock(start)
+        up, staging, logs = make_updater("backlog-off", clock, {})
+        up.backlog = lambda: 480
+        first = up.apply(staging, rel)
+        clock.at = start + 12 * 3600
+        second = up.apply(staging, rel)
+        ready = json.loads((up.folder / "ready.json").read_text(encoding="utf-8"))
+        ok = first is False and second is False and not launched and ready == {"build": 31, "since": start} \
+            and not any("待ちが" in line for line in logs)
+        failed += say(ok, "既定（オフ）: 待ちが 480 個で 12 時間たっても、夜の窓の外では入れ替えない（今までどおり）")
+        waiting = [480]
+        clock = Clock(start)
+        up, staging, logs = make_updater("backlog-on", clock, {"update_backlog_jobs": 300, "update_backlog_hours": 6})
+        up.backlog = lambda: waiting[0]
+        soon = up.apply(staging, rel)                       # 用意してすぐ
+        clock.at = start + 6 * 3600 - 60
+        almost = up.apply(staging, rel)                     # 5 時間 59 分
+        clock.at = start + 6 * 3600
+        waiting[0] = 299
+        few = up.apply(staging, rel)                        # 時間はたったが、待ちが足りない
+        waiting[0] = 300
+        both = up.apply(staging, rel)                       # 両方そろった
+        ok = soon is False and almost is False and few is False and both is True and len(launched) == 1 \
+            and any("待ちが 300 個あり、新しい版を用意してから 6.0 時間たった" in line for line in logs)
+        failed += say(ok, f"オン（300 個・6 時間）: 両方そろったときだけ窓の外（14:00）で入れ替える "
+                          f"（すぐ {soon}・5:59 {almost}・299 個 {few}・300 個 {both}）")
+        # 新しい番号が出たら時間を数え直す・待ちを数えられないときは働かない
+        fresh = up.ready_hours({"tag": "pc-v10-32", "build": 32})
+        up.backlog = lambda: (_ for _ in ()).throw(RuntimeError("no queue"))
+        ok = fresh == 0.0 and up.backlog_count() == 0 \
+            and up.may_swap({"tag": "pc-v10-32", "build": 32}, up.settings())[0] is False
+        failed += say(ok, "新しい番号が出たら用意してからの時間を数え直す・待ちを数えられなければ入れ替えない")
+    finally:
+        updater.launch = saved
+    return failed
+
+
+CHECKS = (check_window, check_hold_and_outcomes, check_apply_window, check_script_text,
+          check_swap_with_queue, check_swap_limits, check_pause_for_clients, check_backlog)
 
 
 def run_all() -> int:
