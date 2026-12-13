@@ -291,8 +291,10 @@ extension Pipeline {
         // 時計が家の PC に直接送っているあいだは、便りが途切れて見えても録れている（2026-11-24。誤って iPhone で録り始めていた）
         guard wanted, stopAlertsOn, !S23WatchQuiet.watchSendsDirect() else { return }
         let seen = state.at
+        // 時計が区切りを溜めているあいだは 30 分（仮）待つ（2026-12-13。s78。S78WatchHold.swift）
+        let quiet = S78WatchHold.silence(holding: state.awayHolding)
         s.quietTask = Task { [weak self] in
-            let wait = max(5, S21Rules.watchQuiet - Date.now.timeIntervalSince(seen))
+            let wait = max(5, quiet - Date.now.timeIntervalSince(seen))
             try? await Task.sleep(for: .seconds(wait))
             guard !Task.isCancelled, let self else { return }
             // 動く前に、家の PC が 30 分（仮）以内に時計の区切りを預かっていないかを聞き直す（2026-11-24。s24 の 急7・C2）

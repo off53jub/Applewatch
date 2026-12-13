@@ -142,8 +142,9 @@ final class Pipeline {
             if !stopAlertsOn { Self.cancelWatchAlert() }
         }
     }
-    /// 時計からこれだけ知らせが無ければ、止まったとみなして通知する（2026-11-22 に 15 分 → 10 分。s21 の 守4）
-    private static let watchSilence: TimeInterval = S21Rules.watchQuiet
+    /// 時計からこれだけ知らせが無ければ、止まったとみなして通知する（2026-11-22 に 15 分 → 10 分。s21 の 守4）。
+    /// 時計が区切りを溜めているあいだは 30 分（仮。2026-12-13。s78。S78WatchHold.swift）
+    private static var watchSilence: TimeInterval { S78WatchHold.silenceNow() }
     private static let watchAlertID = "watch-silent"
     /// 音声をドライブにも保存する（Wi-Fi のときだけ上げる）
     var audioBackupOn = UserDefaults.standard.object(forKey: "audioBackup") as? Bool ?? true {
@@ -612,7 +613,7 @@ final class Pipeline {
         guard wait > 0 else { return }
         let content = UNMutableNotificationContent()
         content.title = "時計の録音が届いていません"
-        content.body = "10分以上、時計の LifeLog から知らせがありません。時計の電池や LifeLog を確かめてください（iPhone から離れているだけなら、そのままで大丈夫です）。"
+        content.body = S78WatchHold.body(wait: watchSilence)  // 溜めているあいだは「30分以上」（2026-12-13。s78）
         S23Notices.decorate(content, id: watchAlertID)  // 押すとどうなるかを文に（2026-11-23。s23 の 知8）
         content.sound = .default
         content.interruptionLevel = UrgentNotice.level(for: watchAlertID)  // 即時（集中モードでも出る。2026-11-07）
