@@ -455,7 +455,8 @@ extension WatchPC {
         let state = power?()
         guard WatchDelivery.directAllowed(lowPower: state?.lowPower ?? false, battery: state?.battery,
                                           charging: state?.charging ?? false, lastFailure: nil, now: now) else { return false }
-        let skip = lock.withLock { rejected }.union(Self.sentNames())
+        // 送っている途中の区切りは聞かない（「ある」と返ると、途中で切れたときに届いたと覚えてしまう。2026-12-14 のレビュー）
+        let skip = lock.withLock { rejected.union(sending) }.union(Self.sentNames())
         let watchZone = TimeZone.current
         let phoneZone = defaults.string(forKey: WatchDelivery.phoneZoneKey).flatMap(TimeZone.init(identifier:)) ?? watchZone
         var names: [String: String] = [:]

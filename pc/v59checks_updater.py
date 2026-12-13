@@ -106,11 +106,11 @@ def check_window() -> int:
     rs = updater.read_settings
     default = rs({})
     ok = default == {"window": (180, 300), "health": True, "health_seconds": 900, "max_days": 3.0,
-                     "drain_seconds": 900, "backlog_jobs": 300, "backlog_hours": 6.0, "bad": []} \
+                     "drain_seconds": 900, "backlog_jobs": 0, "backlog_hours": 6.0, "bad": []} \
         and rs({"update_drain_seconds": 300})["drain_seconds"] == 300 and rs({"update_drain_seconds": 5})["drain_seconds"] == 900 \
         and rs({"update_drain_seconds": 5})["bad"] == ["update_drain_seconds"] and rs({"update_drain_seconds": True})["drain_seconds"] == 900 \
         and rs({"update_backlog_jobs": 300})["backlog_jobs"] == 300 and rs({"update_backlog_jobs": False})["backlog_jobs"] == 0 \
-        and rs({"update_backlog_jobs": "many"})["backlog_jobs"] == 300 and rs({"update_backlog_jobs": 0})["backlog_jobs"] == 0 and rs({"update_backlog_jobs": -1})["bad"] == ["update_backlog_jobs"] \
+        and rs({"update_backlog_jobs": "many"})["backlog_jobs"] == 0 and rs({"update_backlog_jobs": 0})["backlog_jobs"] == 0 and rs({"update_backlog_jobs": -1})["bad"] == ["update_backlog_jobs"] \
         and rs({"update_backlog_hours": 2})["backlog_hours"] == 2.0 and rs({"update_backlog_hours": "x"})["backlog_hours"] == 6.0 \
         and rs({"update_window": False})["window"] is None and rs({"update_window": "off"})["window"] is None \
         and rs({"update_window": "1:00-2:00"})["window"] == (60, 120) \
@@ -736,8 +736,8 @@ def check_pause_for_clients() -> int:
 
 
 def check_backlog() -> int:
-    """遅れている時の形（update_backlog_jobs・update_backlog_hours）。s79 33-23 から既定はオン（300 個・6 時間・仮）。
-    "update_backlog_jobs": 0 で、今までどおり夜の窓だけ"""
+    """遅れている時の形（update_backlog_jobs・update_backlog_hours）。既定はオフ（s76 案 A・33-23 は本人の決定待ち）。
+    "update_backlog_jobs": 300 でオン"""
     failed = 0
     launched: list[Path] = []
     saved = updater.launch
@@ -762,11 +762,9 @@ def check_backlog() -> int:
         early = up.apply(staging, rel)
         clock.at = start + 6 * 3600
         late = up.apply(staging, rel)
-        ok = early is False and late is True and len(launched) == 1 \
-            and any("待ちが 480 個あり" in line for line in logs) \
-            and (up.home / updater.PLANNED_FILE).is_file()
-        failed += say(ok, f"既定（s79 33-23・300 個・6 時間）: 待ちが 480 個なら 6 時間で窓の外でも入れ替え、"
-                          f"「終わります」の印を置く（すぐ {early}・6 時間 {late}）")
+        ok = early is False and late is False and not launched
+        failed += say(ok, f"既定（何も書かない）: 本人が決めるまでオフ。待ちが 480 個で 6 時間たっても窓の外では入れ替えない"
+                          f"（すぐ {early}・6 時間 {late}）")
         launched.clear()
         waiting = [480]
         clock = Clock(start)
@@ -781,7 +779,8 @@ def check_backlog() -> int:
         waiting[0] = 300
         both = up.apply(staging, rel)                       # 両方そろった
         ok = soon is False and almost is False and few is False and both is True and len(launched) == 1 \
-            and any("待ちが 300 個あり、新しい版を用意してから 6.0 時間たった" in line for line in logs)
+            and any("待ちが 300 個あり、新しい版を用意してから 6.0 時間たった" in line for line in logs) \
+            and (up.home / updater.PLANNED_FILE).is_file()          # 「終わります」の印を置く（s79 33-16）
         failed += say(ok, f"オン（300 個・6 時間）: 両方そろったときだけ窓の外（14:00）で入れ替える "
                           f"（すぐ {soon}・5:59 {almost}・299 個 {few}・300 個 {both}）")
         # 新しい番号が出たら時間を数え直す・待ちを数えられないときは働かない

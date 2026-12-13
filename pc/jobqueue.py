@@ -58,6 +58,16 @@ from typing import Callable
 
 import diag  # 版 8: 日時の読み書き（ISO 8601。ミリ秒なし・時差つきも読める）
 
+
+def _planned_exit() -> bool:
+    """前の LifeLog PC は「終わります」の印を置いて止まったか（gpu.start_guard が起動のときに読んだ結果。無ければ False）"""
+    try:
+        import gpu
+        return gpu.GUARD is not None and gpu.GUARD.planned > 0
+    except Exception:  # noqa: BLE001 — 分からなければ前と同じに数える
+        return False
+
+
 NAME = re.compile(r"[0-9A-Za-z._-]{1,80}")
 QUEUE_LIMIT = 500            # 待っている（queued・working）ものがこれだけあれば、断る（503）
 LIST_LIMIT = 500             # GET /jobs で返す数の上限
@@ -313,8 +323,10 @@ class JobQueue:
                 continue
             known.add(path.stem)
             if meta.get("status") == "working":
-                # 文字にしている最中に止まった（落ちた・電源が切れた）回数。入れ替えのときは、仕事が終わるのを待ってから止まる
-                stops = int(meta.get("interrupted") or 0) + 1
+                # 文字にしている最中に止まった（落ちた・電源が切れた）回数。入れ替えのときは、仕事が終わるのを待ってから止まる。
+                # 入れ替え・起動し直しの手順が「終わります」の印を置いて止めたときは数えない（2026-12-14 のレビュー。
+                # 前は GPU の数には入らないのに、こちらで 2 回で CPU だけ・3 回で飛ばしになっていた。s79 33-16 と同じ決まり）
+                stops = int(meta.get("interrupted") or 0) + (0 if _planned_exit() else 1)
                 meta["interrupted"] = stops
                 meta.pop("started_at", None)
                 meta.pop("draft_at", None)  # 版 8: 下書きも作り直す

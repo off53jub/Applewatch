@@ -499,13 +499,12 @@ def take_planned(home: Path, now: float, keep: float = PLANNED_KEEP) -> dict | N
         path.unlink()
     except OSError:
         pass
-    if not -60.0 <= age <= keep:
-        return None
     try:
         pid = int(head[0]) if head else None
     except ValueError:
         pid = None
-    return {"pid": pid}
+    # 古さは返すだけにして、番号が合うかと合わせて CrashGuard の側で決める（2026-12-14 のレビュー）
+    return {"pid": pid, "fresh": -60.0 <= age <= keep}
 
 
 def safe_hours(config: dict | None) -> float:
@@ -557,7 +556,9 @@ class CrashGuard:
                 busy_pid = body.get("pid") if isinstance(body.get("pid"), int) else None
             except (OSError, ValueError, AttributeError, TypeError):
                 at = now
-            if planned is not None and (planned["pid"] is None or busy_pid is None or planned["pid"] == busy_pid):
+            # 番号が合えば古さを見ない（次の起動が遅れても印は本物）。番号が分からないときは新しい印だけ使う
+            if planned is not None and (planned["pid"] == busy_pid if planned["pid"] is not None and busy_pid is not None
+                                        else planned["fresh"]):
                 self.planned += 1
                 self.log("前の LifeLog PC は、入れ替え・起動し直しの手順が止めたものです（「終わります」の印あり）。"
                          "GPU で落ちた数には入れません")

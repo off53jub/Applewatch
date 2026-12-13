@@ -255,14 +255,15 @@ def parse_names(text: str | None, pattern: re.Pattern | None = None, limit: int 
 
 
 def have_names(queue, names: list[str]) -> list[str]:
-    """預かっている（失敗していない）・受け取っている途中の名前だけ"""
+    """預かっている（失敗していない）名前だけ。受け取っている途中の名前は「無い」と答える（2026-12-14 のレビュー:
+    途中で切れると、時計は届いたと覚えたままになるため。重なって送られても、PC は同じ名前を 2 回文字にしない）"""
     if queue is None:
         return []
     out = []
     with queue.lock:
         for name in names:
             meta = queue.jobs.get(name)
-            if (meta is not None and meta.get("status") != "failed") or name in queue.receiving:
+            if meta is not None and meta.get("status") != "failed":
                 out.append(name)
     return out
 
@@ -357,8 +358,8 @@ def alive_patrol(now: float, config: dict | None, send, home: Path | None = None
         return None
     minutes = int((now - float(last["at"])) // 60)
     stamp = time.strftime("%Y-%m-%d-%H", time.localtime(float(last["at"])))
-    request = {"key": f"watch-alive-{stamp}", "title": "時計の知らせが途切れています",
-               "body": f"録音中の時計から {minutes} 分、何も届いていません。時計の画面を確かめてください"}
+    request = {"key": f"watch-alive-{stamp}", "title": "時計の録音が届いていません（家の PC）",
+               "body": f"録音中の時計から {minutes} 分、家の PC に何も届いていません。時計で LifeLog が録音中かを見てください。"}
     try:
         result = send(request)
     except Exception as error:  # noqa: BLE001 — 知らせられなくても見回りは続ける

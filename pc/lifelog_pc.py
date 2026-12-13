@@ -2959,10 +2959,15 @@ def start_records() -> None:
 
 
 def restart_later() -> None:
-    """見守りの画面の「再起動」。文字にしている最中のものを（60 秒まで）待ってから、終わって起動し直す。"""
+    """見守りの画面の「再起動」。文字にしている最中のものを（入れ替えと同じ drain の秒まで）待ってから、終わって起動し直す。
+    2026-12-14 のレビュー: 前は 60 秒だけで、区切りの途中で終わることが多かった（1 区切りの 95% は 266 秒）"""
     def run() -> None:
         pause_work()
-        deadline = time.time() + 60
+        try:
+            wait = float(App.updater.settings().get("drain_seconds", updater.DRAIN_SECONDS)) if App.updater else 60.0
+        except Exception:  # noqa: BLE001 — 読めなければ前と同じ 60 秒
+            wait = 60.0
+        deadline = time.time() + wait
         while busy() and time.time() < deadline:
             time.sleep(1)
         try:

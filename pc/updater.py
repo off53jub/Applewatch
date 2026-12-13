@@ -88,7 +88,8 @@ DRAIN_LIMITS = (30, 3600)
 DRAIN_POLL = 2.0             # pause のあと、終わったかを見る間（秒）
 # s79 33-23（2026-12-13）: 既定をオン（300 個・仮）にした。12/12 と 12/13 の 2 晩、手が空かず夜の窓を逃したため。
 # config.json の "update_backlog_jobs": 0 で前と同じ（夜の窓だけ）
-BACKLOG_JOBS = 300           # 仮: 待ちがこの数以上なら夜の窓の外でも入れ替える（"update_backlog_jobs"。0 でオフ）
+BACKLOG_JOBS = 0             # s76 案 A・33-23 は本人の決定待ち（2026-12-14 のレビューで既定オフに戻した）。
+                             # 待ちがこの数以上なら夜の窓の外でも入れ替える。config.json の "update_backlog_jobs": 300（仮）でオン
 # s79 33-16: 入れ替え・起動し直しの手順が前の LifeLog PC を止めるときに置く印（gpu.PLANNED_FILE と同じ名前。
 # 次の起動で「GPU で落ちた」に数えない）
 PLANNED_FILE = "planned-exit.txt"

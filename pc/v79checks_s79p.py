@@ -8,7 +8,7 @@
          入れ替えの .cmd は、止める前に印を置く。
 - 33-17: 大きい whisper が載らない間は小さい型を載せる・空いたら載せ替える・載せ替えられなければ小さい型に戻す・設定で止まる。
 - 33-18: whisper が GPU の空きを待っている間は、この PC の Ollama を CPU だけにする（設定で止まる）。
-- 33-23: 自動の入れ替えの「遅れている時の形」の既定が 300 個。
+- 33-23: 自動の入れ替えの「遅れている時の形」は既定オフ（本人の決定待ち）。書けば 300 個で動く。
 - 33-13・14・19・20・21・24・26・27・32・37: s79pc.py の決まり（純粋な関数）と、受け口の形。
 - 33-34・33-36: 機械の正解の点数（場面ごと・固有名詞・途中から続ける・Whisper の票の効き目）。
 - 33-7: 1 日を超える数の日は比べない・新しい版が 2 日そろうまで言わない。
@@ -97,7 +97,7 @@ def check_planned_exit() -> int:
         guard.startup()
         failed += say(len(guard.crashes) == 1, "33-16: 印の番号が止まった LifeLog PC と違えば数える")
         (home / "gpu-crashes.json").unlink()
-        # 古い印 → 数える
+        # 古い印: 番号が合えば使う（次の起動が遅れても印は本物。2026-12-14 のレビュー）・番号の無い古い印は使わない
         busy()
         mark = home / gpu.PLANNED_FILE
         mark.write_text("4321 cmd\n", encoding="utf-8")
@@ -105,7 +105,14 @@ def check_planned_exit() -> int:
         os.utime(mark, (old, old))
         guard = gpu.CrashGuard(home, logs.append)
         guard.startup()
-        failed += say(len(guard.crashes) == 1 and not mark.exists(), "33-16: 古い印（30 分より前・仮）は使わない")
+        failed += say(guard.crashes == [] and guard.planned == 1 and not mark.exists(),
+                      "33-16: 古い印（30 分より前・仮）でも、番号が止まった LifeLog PC と合えば数えない")
+        busy()
+        mark.write_text("cmd\n", encoding="utf-8")
+        os.utime(mark, (old, old))
+        guard = gpu.CrashGuard(home, logs.append)
+        guard.startup()
+        failed += say(len(guard.crashes) == 1 and not mark.exists(), "33-16: 番号の無い古い印は使わない（数える）")
         (home / "gpu-crashes.json").unlink()
         # 設定で止める
         busy()
@@ -119,7 +126,7 @@ def check_planned_exit() -> int:
 
         updater.mark_planned(home, "update")
         got = gpu.take_planned(home, time.time())
-        failed += say(updater.PLANNED_FILE == gpu.PLANNED_FILE and got == {"pid": os.getpid()},
+        failed += say(updater.PLANNED_FILE == gpu.PLANNED_FILE and got == {"pid": os.getpid(), "fresh": True},
                       f"33-16: 入れ替え・起動し直しの前に置く印を、次の起動が読める（{got}）")
         lines = updater._wait_lines(4321, home / "log.txt")
         kill = next(i for i, line in enumerate(lines) if "taskkill" in line)
@@ -168,7 +175,7 @@ def check_planned_exit() -> int:
         while time.time() < deadline and "exit" not in events:
             time.sleep(0.05)
         mark = gpu.take_planned(home, time.time())
-        ok = not nothing and asked and events == ["pause", "exit"] and work[0] <= 0 and mark == {"pid": os.getpid()} \
+        ok = not nothing and asked and events == ["pause", "exit"] and work[0] <= 0 and mark == {"pid": os.getpid(), "fresh": True} \
             and any("手順から頼まれたので、いったん終わります" in line for line in logs) and up.leave_if_asked()
         failed += say(ok, f"33-16: 頼まれたアプリは、列を止めて今の区切りを終え、印を置いて自分で終わる（{events}）")
         up2 = updater.Updater(home, 400, False, home / "in", lambda: False, busy, lambda: events.append("pause"),
@@ -425,9 +432,9 @@ def check_queue_rules() -> int:
     handler = Handler()
     s79pc.http_have(handler, queue, "names=20261213-101500-w.m4a,20261213-102000-w.m4a", jobqueue.WATCH_NAME)
     ok = names == ["20261213-101500-w.m4a", "20261213-102000-w.m4a"] \
-        and have == ["20261213-101500-w.m4a", "20261213-103000-w.m4a"] and len(many) == s79pc.HAVE_MAX \
+        and have == ["20261213-101500-w.m4a"] and len(many) == s79pc.HAVE_MAX \
         and handler.sent[0][:2] == (200, {"have": ["20261213-101500-w.m4a"], "asked": 2}) and s79pc.have_names(None, names) == []
-    failed += say(ok, "33-21: 「もう持っている？」は、預かっている（失敗していない）・受け取り途中の名前だけ返す（50 個まで・形の違う名前は捨てる）")
+    failed += say(ok, "33-21: 「もう持っている？」は、預かっている（失敗していない）名前だけ返す（受け取り途中は「無い」）（50 個まで・形の違う名前は捨てる）")
     # 33-24
     params = jobqueue.parse_params({"wcharge": ["1"]})
     ok = params.get("watch_charging") is True and "watch_charging" not in jobqueue.parse_params({}) \
@@ -677,9 +684,9 @@ def check_wiring() -> int:
     ok = "s79_minute(now, settings)" in ops and "s79_patrol(now, settings)" in ops and "build_small=None if fake else build_small_engine" in ops \
         and "s79pc.note_done()" in ops and "## s79 の数" in ops
     failed += say(ok, "見回り: 1 分ごと・10 分ごとの s79 の仕事と、summary.md の節")
-    ok = updater.BACKLOG_JOBS == 300 and updater.read_settings({})["backlog_jobs"] == 300 \
-        and updater.read_settings({"update_backlog_jobs": 0})["backlog_jobs"] == 0 and dict(apns.LIMITS["wake"])[86400] == 20
-    failed += say(ok, "33-23: 自動の入れ替えの「遅れている時の形」は既定 300 個（0 で止まる）・33-14: wake は 1 日 20 回まで")
+    ok = updater.BACKLOG_JOBS == 0 and updater.read_settings({})["backlog_jobs"] == 0 \
+        and updater.read_settings({"update_backlog_jobs": 300})["backlog_jobs"] == 300 and dict(apns.LIMITS["wake"])[86400] == 20
+    failed += say(ok, "33-23: 自動の入れ替えの「遅れている時の形」は既定オフ（本人の決定待ち・300 を書けば動く）・33-14: wake は 1 日 20 回まで")
     names = set(re.findall(r'"([a-z_0-9]+)"', (here / "s79pc.py").read_text(encoding="utf-8")))
     wanted = {"queue_light_over", "queue_retry_after", "queue_retry_cap", "watch_alive", "wake_idle_minutes", "wake_idle_per_day",
               "asr_priority", "room_voice_per_hour", "whisper_daytime"}

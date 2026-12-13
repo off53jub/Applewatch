@@ -168,7 +168,9 @@ def tick(moment: datetime.datetime | None = None) -> dict:
     if heavy_now(moment) and config.get("goldset") is not False:
         done["goldset"] = run_goldset()
         # s79 33-34: 機械の正解（HOME/goldset-machine）でも版ごとの点数を出す（止める: "goldset_machine": false）
-        if done["goldset"] is None and config.get("goldset_machine") is not False and not jobfirst.busy():
+        # 昼の重い時間（8:30〜18:00）には回さない（2026-12-14 のレビュー: 1 回最大 900 秒の Whisper が昼に動いていた）
+        if done["goldset"] is None and config.get("goldset_machine") is not False and not jobfirst.busy() \
+                and moment.hour < 5:
             done["goldset_machine"] = run_goldset_machine()
     return done
 
