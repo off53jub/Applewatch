@@ -57,8 +57,8 @@ struct S79NoticeSection: View {
             }
             Toggle(isOn: $gapKinds) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("「時計の録音が届いていません」は、録れていないらしいときだけ鳴らす")
-                    Text("時計が溜めている・家の PC が預かっている・アプリの入れ替え中らしいときは、音を出さずに届けます。")
+                    Text("「時計の録音が届いていません」は、録れていないらしいときだけすぐ知らせる")
+                    Text("時計が溜めているらしいあいだは \(Int(S79WatchGap.holdingWait / 60)) 分（仮）、アプリの入れ替え中らしいあいだは \(Int(S79WatchGap.swappingWait / 60)) 分（仮）、便りが無いときだけ知らせます。")
                         .font(.caption).foregroundStyle(LL.dim)
                 }
             }

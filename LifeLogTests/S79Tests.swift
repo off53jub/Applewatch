@@ -142,14 +142,18 @@ final class S79Tests: XCTestCase {
         XCTAssertEqual(S79WatchGap.kind(holding: true, pcHolds: false, swapping: false), .holding)
         XCTAssertEqual(S79WatchGap.kind(holding: nil, pcHolds: true, swapping: false), .holding)
         XCTAssertEqual(S79WatchGap.kind(holding: true, pcHolds: true, swapping: true), .swapping)
-        // 鳴らすのは 1 つ目だけ
+        // いつもの待ちで鳴らすのは 1 つ目だけ
         XCTAssertEqual(S79WatchGap.Kind.allCases.filter { S79WatchGap.rings($0) }, [.notRecording])
-        // 1 つ目の題と文は、前と同じ
-        XCTAssertEqual(S79WatchGap.title(.notRecording), "時計の録音が届いていません")
-        XCTAssertEqual(S79WatchGap.body(.notRecording, wait: 600), S78WatchHold.body(wait: 600))
-        XCTAssertTrue(S79WatchGap.body(.holding, wait: 1800).hasPrefix("30分以上、"))
-        XCTAssertTrue(S79WatchGap.body(.swapping, wait: 600).hasPrefix("10分以上、"))
-        XCTAssertEqual(Set(S79WatchGap.Kind.allCases.map { S79WatchGap.title($0) }).count, 3)
+        // 1 つ目の待ちは、前と同じ（10 分。溜めているあいだは s78 の 30 分）
+        XCTAssertEqual(S79WatchGap.wait(.notRecording, base: 600), 600)
+        XCTAssertEqual(S79WatchGap.wait(.notRecording, base: 1800), 1800)
+        // 2 つ目・3 つ目は長い待ちのあとでだけ（まったく出さないにはしない）
+        XCTAssertEqual(S79WatchGap.wait(.holding, base: 1800), 120 * 60)
+        XCTAssertEqual(S79WatchGap.wait(.swapping, base: 600), 60 * 60)
+        XCTAssertEqual(S79WatchGap.wait(.swapping, base: 2 * 3600), 2 * 3600, "いつもの待ちより短くはしない")
+        for kind in S79WatchGap.Kind.allCases where !S79WatchGap.rings(kind) {
+            XCTAssertGreaterThan(S79WatchGap.wait(kind, base: S78WatchHold.holdingQuiet), S78WatchHold.holdingQuiet, kind.rawValue)
+        }
     }
 
     func testSwappingWindow() {
@@ -453,6 +457,22 @@ final class S79Tests: XCTestCase {
         let kept = S79Stitch.pruned(marks)
         XCTAssertEqual(kept.keys.sorted().first, "2026-12-03")
         XCTAssertEqual(kept.count, 7)
+    }
+
+    // MARK: - 自己点検に出す数
+
+    func testReportRowsOnlyWhenThereAreNumbers() {
+        XCTAssertTrue(S79Report.rows([:]).isEmpty)
+        XCTAssertTrue(S79Report.rows(["notice.shown.tasks": 5]).isEmpty)
+        let rows = S79Report.rows(["s79.ask.inApp.s23count": 3, "s79.ask.inApp.knowYesNo": 1, "s79.autoQuiet.held.night-mood": 2,
+                                   "s79.wake.asked": 2, "s79.wake.ok": 2, "s79.wake.recovered": 1,
+                                   "s79.riskStandby.min": 95, "s79.riskStandby.dropPct": 4])
+        XCTAssertEqual(rows.map { $0.label }, ["出さなかった知らせ（s79）", "時計を iPhone から起こす（試し）", "電池優先のまま待機させた（危ない時間）"])
+        XCTAssertEqual(rows[0].value, "問い 4・便りへ下げた 2・時計の電池 0")
+        XCTAssertEqual(rows[1].value, "起こした 2 回・頼めた 2・頼めなかった 0・録音に戻った 1")
+        XCTAssertEqual(rows[2].value, "95 分・そのあいだの iPhone の電池の減り 4%")
+        // 効き目の一覧（Tally.report）にも出る
+        XCTAssertTrue(Tally.report(["s79.long.split": 3, "s79.long.pieceFailed": 1]).contains { $0.label == "長い会話を分けて頼んだ" })
     }
 
     // MARK: - 33-42 長い会話は分けて頼む

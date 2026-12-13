@@ -434,7 +434,7 @@ struct S22SettingEntry: Identifiable {
                  after: { p in _ = Task { await p.scheduleMorningBriefNotice() } }),
         defaults(S79Settings.askInAppKey, "問いは知らせで出さず、アプリの中の 1 問に", "知らせ", true),
         defaults(S79Settings.watchBatteryNoticeKey, "「時計の電池が切れそう」を知らせる", "知らせ", false),
-        defaults(S79Settings.gapKindsKey, "「時計の録音が届いていません」は、録れていないらしいときだけ鳴らす", "知らせ", true),
+        defaults(S79Settings.gapKindsKey, "「時計の録音が届いていません」は、録れていないらしいときだけすぐ知らせる", "知らせ", true),
         defaults(S79Settings.wakeWatchKey, "時計のアプリが終わっていたら iPhone から起こす（試し）", "時計", false),
         defaults(S79Settings.riskStandbyKey, "電池優先でも、危ない時間だけ iPhone を待機させる", "録音", true,
                  after: { $0.s79RefreshStandby() }),

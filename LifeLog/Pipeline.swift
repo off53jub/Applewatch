@@ -621,22 +621,19 @@ final class Pipeline {
     }
 
     private static func scheduleWatchAlert(after date: Date) {
-        let wait = date.timeIntervalSinceNow
+        // 「届いていません」を 3 つに分ける: 録るはずなのに録っていない（かもしれない）・溜めている／家の PC が預かっている・
+        // 版の入れ替え中。いつもの待ちで鳴らすのは 1 つ目だけ。2 つ目は 120 分（仮）・3 つ目は 60 分（仮）便りが無いときだけ出す
+        // （まったく出さないと、時計のアプリが落ちたときに気づけない）。設定を切れば、前と同じ待ち
+        // （2026-12-13。s79 の 33-6。S79Rules.swift）
+        let total = S79WatchGap.wait(S79WatchGapBook.kindNow(), base: watchSilence)
+        let wait = date.timeIntervalSinceNow + (total - watchSilence)
         guard wait > 0 else { return }
         let content = UNMutableNotificationContent()
-        // 「届いていません」を 3 つに分ける: 録るはずなのに録っていない（かもしれない）・溜めている／家の PC が預かっている・
-        // 版の入れ替え中。音を出して即時にするのは 1 つ目だけ（ほかは静かに届ける。待ちの長さは s78 のまま。
-        // 設定を切れば、前と同じ題・文・音。2026-12-13。s79 の 33-6。S79Rules.swift）
-        let kind = S79WatchGapBook.kindNow()
-        content.title = S79WatchGap.title(kind)
-        content.body = S79WatchGap.body(kind, wait: watchSilence)  // 溜めているあいだは「30分以上」（2026-12-13。s78）
+        content.title = "時計の録音が届いていません"
+        content.body = S78WatchHold.body(wait: total)  // 溜めているあいだは「30分以上」（2026-12-13。s78）。s79 で待ちを延ばしたときは、その分
         S23Notices.decorate(content, id: watchAlertID)  // 押すとどうなるかを文に（2026-11-23。s23 の 知8）
-        if S79WatchGap.rings(kind) {
-            content.sound = .default
-            content.interruptionLevel = UrgentNotice.level(for: watchAlertID)  // 即時（集中モードでも出る。2026-11-07）
-        } else {
-            content.interruptionLevel = .passive
-        }
+        content.sound = .default
+        content.interruptionLevel = UrgentNotice.level(for: watchAlertID)  // 即時（集中モードでも出る。2026-11-07）
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: watchAlertID, content: content,
             trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)))

@@ -9,7 +9,7 @@ import Foundation
 // - 33-2  朝の知らせを 1 通に（朝の便りを「昨日と今日」に混ぜる）
 // - 33-3  問いは知らせで出さず、アプリを開いたときの 1 問だけに
 // - 33-5  「時計の電池が切れそう」の知らせをやめる
-// - 33-6  「時計の録音が届いていません」を 3 つに分け、鳴らすのは「録るはずなのに録っていない」だけ
+// - 33-6  「時計の録音が届いていません」を 3 つに分け、いつもの待ちで鳴らすのは「録るはずなのに録っていない」だけ
 // - 33-12 時計のアプリが終わっていたら iPhone から起こす（初めはオフ）
 // - 33-15 電池優先のままでも、危ない時間だけ iPhone を待機させる
 // - 33-28 遅れて届いた日は、届ききってから 1 日のまとめを作り直す（1 日 1 回まで）
@@ -185,26 +185,22 @@ enum S79WatchGap {
         return .notRecording
     }
 
-    /// 音を出して、集中モードでも出すか
+    /// いつもの待ちで鳴らすか（1 つ目だけ）
     static func rings(_ kind: Kind) -> Bool { kind == .notRecording }
 
-    static func title(_ kind: Kind) -> String {
-        switch kind {
-        case .notRecording: "時計の録音が届いていません"
-        case .holding: "時計は録音を溜めているようです"
-        case .swapping: "時計のアプリを入れ替えているところかもしれません"
-        }
-    }
+    /// 溜めている・預かっているらしいときに、知らせるまで待つ長さ（仮）。これだけ便りが無ければ、溜めているだけとは言えない
+    static let holdingWait: TimeInterval = 120 * 60
+    /// 入れ替え中らしいときに、知らせるまで待つ長さ（仮）
+    static let swappingWait: TimeInterval = 60 * 60
 
-    static func body(_ kind: Kind, wait: TimeInterval) -> String {
-        let minutes = Int((wait / 60).rounded())
+    /// 便りが途切れてから知らせるまでの待ち。base はいつもの待ち（10 分。溜めているあいだは s78 の 30 分）。
+    /// 2 つ目・3 つ目は、いつもの待ちでは鳴らさず、長い待ちのあとでだけ出す
+    /// （まったく出さないと、時計のアプリが落ちて便りそのものが無くなったときに気づけないため）
+    static func wait(_ kind: Kind, base: TimeInterval) -> TimeInterval {
         switch kind {
-        case .notRecording:
-            return S78WatchHold.body(wait: wait)
-        case .holding:
-            return "\(minutes)分以上、時計の LifeLog から知らせがありません。溜めているあいだは、あとでまとめて届きます。気になるときだけ、時計の LifeLog を確かめてください。"
-        case .swapping:
-            return "\(minutes)分以上、時計の LifeLog から知らせがありません。アプリを新しくした直後は、時計の LifeLog を一度開くと録音が戻ります。"
+        case .notRecording: base
+        case .holding: max(base, holdingWait)
+        case .swapping: max(base, swappingWait)
         }
     }
 }
@@ -499,5 +495,45 @@ enum S79LongTalk {
             out = picked
         }
         return out
+    }
+}
+
+// MARK: - 自己点検に出す数（7 日の合計。数があるものだけ）
+
+enum S79Report {
+    static func rows(_ s: [String: Int]) -> [(label: String, value: String, ok: Bool?)] {
+        func n(_ k: String) -> Int { s[k] ?? 0 }
+        func total(_ prefix: String) -> Int {
+            var sum = 0
+            for (k, v) in s where k.hasPrefix(prefix) { sum += v }
+            return sum
+        }
+        var rows: [(label: String, value: String, ok: Bool?)] = []
+        let asks = total("s79.ask.inApp."), held = total("s79.autoQuiet.held."), battery = n("s79.watchBattery.skipped")
+        if asks + held + battery > 0 {
+            rows.append(("出さなかった知らせ（s79）", "問い \(asks)・便りへ下げた \(held)・時計の電池 \(battery)", nil))
+        }
+        if n("s79.wake.asked") > 0 {
+            rows.append(("時計を iPhone から起こす（試し）",
+                         "起こした \(n("s79.wake.asked")) 回・頼めた \(n("s79.wake.ok"))・頼めなかった \(n("s79.wake.failed"))・録音に戻った \(n("s79.wake.recovered"))",
+                         nil))
+        }
+        if n("s79.riskStandby.min") > 0 {
+            rows.append(("電池優先のまま待機させた（危ない時間）",
+                         "\(n("s79.riskStandby.min")) 分・そのあいだの iPhone の電池の減り \(n("s79.riskStandby.dropPct"))%", nil))
+        }
+        if n("s79.probe.started") + n("s79.probe.refused") > 0 {
+            rows.append(("開いたら 3 分だけ iPhone も録る（試し）",
+                         "始めた \(n("s79.probe.started"))・終えた \(n("s79.probe.done"))・始められなかった \(n("s79.probe.refused"))", nil))
+        }
+        if n("s79.stitch.joined") + n("s79.lateDay.redo") + n("s79.peerMergedPhone") > 0 {
+            rows.append(("遅れて届いた会話・人物N（s79）",
+                         "つないだ会話 \(n("s79.stitch.joined"))・まとめの作り直し \(n("s79.lateDay.redo"))・寄せた iPad の人物N \(n("s79.peerMergedPhone"))",
+                         nil))
+        }
+        if n("s79.long.split") > 0 {
+            rows.append(("長い会話を分けて頼んだ", "\(n("s79.long.split")) 本・失敗した区切り \(n("s79.long.pieceFailed"))", nil))
+        }
+        return rows
     }
 }
