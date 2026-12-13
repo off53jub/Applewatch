@@ -447,9 +447,16 @@ extension Pipeline {
                 return
             }
             Tally.add("s79.probe.started")
+            let began = Date.now
             try? await Task.sleep(for: .seconds(S79OpenProbe.seconds))
-            // 時計が途切れて iPhone が代わりに録っているところなら、止めない
-            guard self.isRecording, !S21State.shared.startedForWatch else { return }
+            // 時計が途切れて iPhone が代わりに録っているところなら、止めない。
+            // 試しのあいだに時計が止まると、守4 は「iPhone はもう録っている」で始めないので startedForWatch が立たない。
+            // 時計が試しを始めたあとも録っていると分かるときだけ止める（2026-12-14 のレビュー: 前は両方止まる道があった）
+            guard self.isRecording, !S21State.shared.startedForWatch,
+                  S79WatchSeen.recording == true, (S79WatchSeen.at ?? .distantPast) >= began else {
+                Tally.add("s79.probe.kept")
+                return
+            }
             await self.handle(.stopRecording)
             Tally.add("s79.probe.done")
         }

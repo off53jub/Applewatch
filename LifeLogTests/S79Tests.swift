@@ -14,11 +14,12 @@ final class S79Tests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }
-        for key in [S79Settings.wakeWatchKey, S79Settings.openProbeKey, S79Settings.watchBatteryNoticeKey] {
+        for key in [S79Settings.wakeWatchKey, S79Settings.openProbeKey, S79Settings.watchBatteryNoticeKey,
+                    S79Settings.riskStandbyKey] {   // 33-15 は先に 2 日測る（初めはオフ）
             XCTAssertFalse(S79Settings.isOn(key, defaults: defaults), key)
         }
         for key in [S79Settings.autoQuietKey, S79Settings.morningOneKey, S79Settings.askInAppKey, S79Settings.gapKindsKey,
-                    S79Settings.riskStandbyKey, S79Settings.lateSummaryKey, S79Settings.peerMergePhoneKey,
+                    S79Settings.lateSummaryKey, S79Settings.peerMergePhoneKey,
                     S79Settings.stitchLateKey, S79Settings.longSplitKey] {
             XCTAssertTrue(S79Settings.isOn(key, defaults: defaults), key)
         }
@@ -67,6 +68,14 @@ final class S79Tests: XCTestCase {
         var acted = sums
         acted["notice.acted.night-mood"] = 2
         XCTAssertEqual(S79AutoQuiet.candidates(sums: acted, kept: [], already: []), ["s23count"])
+        // 届いてから 15 分以内にアプリを開いた数（S38A）も「開いた」に数える（2026-12-14 のレビュー）
+        var openedApp = sums
+        openedApp[S38AOpened.appKindPrefix + "night-mood"] = 3
+        XCTAssertEqual(S79AutoQuiet.candidates(sums: openedApp, kept: [], already: []), ["s23count"])
+        // 門を通らない種類・出かける録音の問い・iPhone の録音が止まった知らせは、数が満たしても候補にしない
+        let others: [String: Int] = ["notice.shown.brief": 9, "notice.shown.placeAsk": 9, "notice.shown.knowGeo": 9,
+                                     "notice.shown.s23resumephone": 9]
+        XCTAssertEqual(S79AutoQuiet.candidates(sums: others, kept: [], already: []), [])
     }
 
     func testAutoQuietNeverTouchesRecordingAndDue() {
@@ -467,9 +476,9 @@ final class S79Tests: XCTestCase {
         let rows = S79Report.rows(["s79.ask.inApp.s23count": 3, "s79.ask.inApp.knowYesNo": 1, "s79.autoQuiet.held.night-mood": 2,
                                    "s79.wake.asked": 2, "s79.wake.ok": 2, "s79.wake.recovered": 1,
                                    "s79.riskStandby.min": 95, "s79.riskStandby.dropPct": 4])
-        XCTAssertEqual(rows.map { $0.label }, ["出さなかった知らせ（s79）", "時計を iPhone から起こす（試し）", "電池優先のまま待機させた（危ない時間）"])
-        XCTAssertEqual(rows[0].value, "問い 4・便りへ下げた 2・時計の電池 0")
-        XCTAssertEqual(rows[1].value, "起こした 2 回・頼めた 2・頼めなかった 0・録音に戻った 1")
+        XCTAssertEqual(rows.map { $0.label }, ["出さなかった知らせ", "時計を iPhone から起こす（試し）", "電池優先のまま待機させた（危ない時間）"])
+        XCTAssertEqual(rows[0].value, "問い 4 件・便りへ下げた 2 件・時計の電池 0 件")
+        XCTAssertEqual(rows[1].value, "起こした 2 回・頼めた 2 回・頼めなかった 0 回・録音に戻った 1 回")
         XCTAssertEqual(rows[2].value, "95 分・そのあいだの iPhone の電池の減り 4%")
         // 効き目の一覧（Tally.report）にも出る
         XCTAssertTrue(Tally.report(["s79.long.split": 3, "s79.long.pieceFailed": 1]).contains { $0.label == "長い会話を分けて頼んだ" })
@@ -481,8 +490,10 @@ final class S79Tests: XCTestCase {
         XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: nil, on: true), 4000, "まだ断られていなければ前のとおり")
         XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: 3000, on: true), 2100)
         XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: 8000, on: true), 4000)
-        XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: 1000, on: true), 800, "下限")
-        XCTAssertEqual(S79LongTalk.pieceLimit(base: 600, pcMax: 1000, on: true), 600, "もとの長さより長くはしない")
+        XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: 1700, on: true), 800, "PC の上限から余白を引いた長さ")
+        XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: 1000, on: true), 100,
+                       "PC の上限が下限より小さいときは、PC の上限に合わせる（下限に戻すと毎回断られる）")
+        XCTAssertEqual(S79LongTalk.pieceLimit(base: 600, pcMax: 2000, on: true), 600, "もとの長さより長くはしない")
         XCTAssertEqual(S79LongTalk.pieceLimit(base: 4000, pcMax: 3000, on: false), 4000, "設定を切れば前のとおり")
     }
 

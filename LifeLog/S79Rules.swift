@@ -38,11 +38,12 @@ enum S79Settings {
     /// 初めの値（ここに無い鍵はオフ）
     static func defaultOn(_ key: String) -> Bool {
         switch key {
-        case autoQuietKey, morningOneKey, askInAppKey, gapKindsKey, riskStandbyKey, lateSummaryKey,
+        case autoQuietKey, morningOneKey, askInAppKey, gapKindsKey, lateSummaryKey,
              peerMergePhoneKey, stitchLateKey, longSplitKey:
             true
         default:
-            // 時計を起こす（33-12）・開いたら 3 分録る（33-35）・電池の知らせ（33-5）は初めはオフ
+            // 時計を起こす（33-12）・開いたら 3 分録る（33-35）・電池の知らせ（33-5）は初めはオフ。
+            // 危ない時間だけ待機（33-15）も iPhone の電池を使うので初めはオフ（案のとおり先に 2 日測る。2026-12-14 のレビュー）
             false
         }
     }
@@ -66,7 +67,13 @@ enum S79AutoQuiet {
     static let protectedKinds: Set<String> = [
         "fresh", "taskDue", "signExpiry", "urgent", "remote", "bundle", "digest-morning", "digest-evening",
         "morning-brief", "taskFound", "promise", "home-pc", "other",
+        // 「出かけますか？録音を始めますか」・iPhone の録音が止まった（2026-12-14 のレビュー）
+        "knowGeo", "s23resumephone",
     ]
+
+    /// 門（NoticeGate）を通らずに直に頼んでいる種類。下げても止まらないので候補にしない（2026-12-14 のレビュー。
+    /// 前は「下げました」と画面に出るのに、知らせは出続けていた）
+    static let ungated: Set<String> = ["brief", "review-nudge", "askQuestions", "know-weekly-talk", "placeAsk", "payments-monthly"]
 
     /// 下げてはいけない種類か
     static func isProtected(_ kind: String) -> Bool {
@@ -84,8 +91,11 @@ enum S79AutoQuiet {
         var out: [String] = []
         for (name, shown) in sums where name.hasPrefix(prefix) {
             let kind = String(name.dropFirst(prefix.count))
-            guard !kind.isEmpty, shown >= minShown, !kept.contains(kind), !already.contains(kind), !isProtected(kind) else { continue }
+            guard !kind.isEmpty, shown >= minShown, !kept.contains(kind), !already.contains(kind), !isProtected(kind),
+                  !ungated.contains(kind) else { continue }
+            // ロック画面で読んでから 15 分以内にアプリを開いた分（S38A）も「開いた」に数える（2026-12-14 のレビュー）
             let opened = (sums["notice.opened." + kind] ?? 0) + (sums["notice.acted." + kind] ?? 0)
+                + (sums[S38AOpened.appKindPrefix + kind] ?? 0)
             if opened <= maxOpened { out.append(kind) }
         }
         return out.sorted()
@@ -249,7 +259,7 @@ enum S79RiskStandby {
 // MARK: - 33-30 電池優先のスイッチの横の 1 行
 
 enum S79BatteryFirstNote {
-    static let text = "オンのあいだは iPhone が待機しないので、時計が止まったときの代わりの録音が、裏からは始まらなくなります（時計の版が違う・時計が充電中・時計の電池が少ないあいだだけは、待機させます）。"
+    static let text = "そのかわり、時計が止まっても iPhone が裏から代わりに録り始めません（「危ない時間だけ待機」をオンにすると、時計の版が違う・充電中・電池が少ないあいだだけは録り始めます）。"
 }
 
 // MARK: - 33-28 遅れて届いた日のまとめ
@@ -452,7 +462,9 @@ enum S79LongTalk {
     /// 区切りの長さ。家の PC が受ける長さ（pcMax。まだ断られていなければ nil）に収まるように短くする
     static func pieceLimit(base: Int, pcMax: Int?, on: Bool) -> Int {
         guard on, let pcMax, pcMax > 0 else { return base }
-        return max(min(minPiece, base), min(base, pcMax - overhead))
+        // 下限（minPiece）より PC の上限が小さいときは、PC の上限を優先する（前は下限に戻って毎回断られた。2026-12-14 のレビュー）
+        let fit = pcMax - overhead
+        return fit < minPiece ? max(1, min(base, fit)) : max(min(minPiece, base), min(base, fit))
     }
 
     /// 1 行が長すぎる区切りを、文字の数で切り直す（行の途中でも切る）
@@ -511,11 +523,11 @@ enum S79Report {
         var rows: [(label: String, value: String, ok: Bool?)] = []
         let asks = total("s79.ask.inApp."), held = total("s79.autoQuiet.held."), battery = n("s79.watchBattery.skipped")
         if asks + held + battery > 0 {
-            rows.append(("出さなかった知らせ（s79）", "問い \(asks)・便りへ下げた \(held)・時計の電池 \(battery)", nil))
+            rows.append(("出さなかった知らせ", "問い \(asks) 件・便りへ下げた \(held) 件・時計の電池 \(battery) 件", nil))
         }
         if n("s79.wake.asked") > 0 {
             rows.append(("時計を iPhone から起こす（試し）",
-                         "起こした \(n("s79.wake.asked")) 回・頼めた \(n("s79.wake.ok"))・頼めなかった \(n("s79.wake.failed"))・録音に戻った \(n("s79.wake.recovered"))",
+                         "起こした \(n("s79.wake.asked")) 回・頼めた \(n("s79.wake.ok")) 回・頼めなかった \(n("s79.wake.failed")) 回・録音に戻った \(n("s79.wake.recovered")) 回",
                          nil))
         }
         if n("s79.riskStandby.min") > 0 {
@@ -524,11 +536,11 @@ enum S79Report {
         }
         if n("s79.probe.started") + n("s79.probe.refused") > 0 {
             rows.append(("開いたら 3 分だけ iPhone も録る（試し）",
-                         "始めた \(n("s79.probe.started"))・終えた \(n("s79.probe.done"))・始められなかった \(n("s79.probe.refused"))", nil))
+                         "始めた \(n("s79.probe.started")) 回・終えた \(n("s79.probe.done")) 回・始められなかった \(n("s79.probe.refused")) 回", nil))
         }
         if n("s79.stitch.joined") + n("s79.lateDay.redo") + n("s79.peerMergedPhone") > 0 {
-            rows.append(("遅れて届いた会話・人物N（s79）",
-                         "つないだ会話 \(n("s79.stitch.joined"))・まとめの作り直し \(n("s79.lateDay.redo"))・寄せた iPad の人物N \(n("s79.peerMergedPhone"))",
+            rows.append(("遅れて届いた会話・人物N",
+                         "つないだ会話 \(n("s79.stitch.joined")) 件・まとめの作り直し \(n("s79.lateDay.redo")) 回・寄せた iPad の人物N \(n("s79.peerMergedPhone")) 人",
                          nil))
         }
         if n("s79.long.split") > 0 {
