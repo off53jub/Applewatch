@@ -292,7 +292,7 @@ extension Pipeline {
         guard wanted, stopAlertsOn, !S23WatchQuiet.watchSendsDirect() else { return }
         let seen = state.at
         // 時計が区切りを溜めているあいだは 30 分（仮）待つ（2026-12-13。s78。S78WatchHold.swift）
-        let quiet = S78WatchHold.silence(holding: state.awayHolding)
+        let quiet = S78WatchHold.silence(holding: state.awayHolding ?? S78WatchHold.holdingNow())
         s.quietTask = Task { [weak self] in
             let wait = max(5, quiet - Date.now.timeIntervalSince(seen))
             try? await Task.sleep(for: .seconds(wait))

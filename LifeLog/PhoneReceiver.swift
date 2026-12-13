@@ -364,6 +364,7 @@ final class PhoneReceiver: NSObject, WCSessionDelegate {
         state.batteryAt = (context[HolidayRules.batteryAtKey] as? [[Double]])
             ?? (context[HolidayRules.batteryAtKey] as? [[NSNumber]])?.map { $0.map(\.doubleValue) }
         state.awayHolding = context[HolidayRules.awayHoldingKey] as? Bool
+        S78WatchHold.note(state.awayHolding)  // 知らせの予約と守4 で同じ値を読む（2026-12-14 のレビュー。s78）
         state.crowd = context[HolidayRules.crowdKey] as? Bool
         state.recordedToday = context[S21Watch.recordedTodayKey] as? Int
         state.exits = context[S21Watch.exitsKey] as? Int

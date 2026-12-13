@@ -21,13 +21,28 @@ enum S78WatchHold {
         holding == true ? holdingQuiet : S21Rules.watchQuiet
     }
 
-    /// 知らせの本文（待ちの分を入れる）
-    static func body(wait: TimeInterval) -> String {
-        "\(Int((wait / 60).rounded()))分以上、時計の LifeLog から知らせがありません。時計の電池や LifeLog を確かめてください（iPhone から離れているだけなら、そのままで大丈夫です）。"
+    /// 知らせの本文（待ちの分を入れる）。溜めているあいだは、わざと送っていないことを踏まえた文にする（2026-12-14 のレビュー）
+    static func body(wait: TimeInterval, holding: Bool? = nil) -> String {
+        let m = Int((wait / 60).rounded())
+        if holding == true {
+            return "\(m)分以上、時計から何も届いていません。時計はあとでまとめて送るあいだですが、長すぎます。時計で LifeLog が録音中かを見てください。"
+        }
+        return "\(m)分以上、時計の LifeLog から知らせがありません。時計の電池や LifeLog を確かめてください（iPhone から離れているだけなら、そのままで大丈夫です）。"
+    }
+
+    /// いま届いた様子の「溜めている」を覚える鍵（2026-12-14 のレビュー）。
+    /// 守4 は届いた様子（PhoneReceiver の state.awayHolding）を、知らせの予約は applicationContext を読んでいて、
+    /// 外出中に context が間引かれると 2 つの待ちがずれた。届いた様子を覚えて、どちらもそれを読む。
+    static let lastKey = "s78.holding.last"
+
+    /// 届いた様子を覚える（PhoneReceiver.readContext から。鍵が無い古い時計は false＝前と同じ 10 分）
+    static func note(_ holding: Bool?, defaults: UserDefaults = .standard) {
+        defaults.set(holding ?? false, forKey: lastKey)
     }
 
     /// 時計から最後に届いた様子で、いま溜めているか（分からなければ nil）
-    static func holdingNow() -> Bool? {
+    static func holdingNow(defaults: UserDefaults = .standard) -> Bool? {
+        if let saved = defaults.object(forKey: lastKey) as? Bool { return saved }
         guard WCSession.isSupported() else { return nil }
         return WCSession.default.receivedApplicationContext[HolidayRules.awayHoldingKey] as? Bool
     }

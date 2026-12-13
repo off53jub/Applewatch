@@ -175,7 +175,7 @@ final class S25CFlows: XCTestCase {
 
     /// (S25CUIHooks の名前, 開くはずの画面の題, ほかに見えるはずの文字)
     private static let taps: [(String, String, String?)] = [
-        ("watch-silent", "いまの様子", "時計から 10 分以上、録音が届いていません。"),
+        ("watch-silent", "いまの様子", "時計から、しばらく録音が届いていません。"),
         ("phone-stopped", "いまの様子", "iPhone の録音が止まっています。"),
         ("taskFound", "タスク", nil),
         ("promise", "約束", nil),
