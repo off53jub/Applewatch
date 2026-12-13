@@ -617,6 +617,8 @@ extension Pipeline {
         // 時計の外出中の省電力（外出中か・マイクの束・変換しなかった数・省いた回数。2026-11-29。s39。どれも省ける）
         if WCSession.isSupported() {
             for (key, value) in S39WatchPower.phoneDetail(WCSession.default.receivedApplicationContext) { detail[key] = value }
+            // 時計の「録音を始める」の試みの記録（道・結果・失敗の番号。2026-12-13。s77。省ける）
+            for (key, value) in S77WatchStart.phoneDetail(WCSession.default.receivedApplicationContext) { detail[key] = value }
             // 時計の抜けの原因の記録（止まりと戻り・捨てた区間・休み・届いていない区間。2026-11-29。s41。どれも省ける）
             for (key, value) in S41GapTrail.phoneDetail(WCSession.default.receivedApplicationContext) { detail[key] = value }
             // 録音を始めた・止めた・録音していない間の電池の点（2026-12-12。s74。どれも省ける）

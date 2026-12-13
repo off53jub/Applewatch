@@ -118,6 +118,8 @@ final class WatchRecorder: NSObject {
         let quietWriter = writer
         S39WatchPowerSide.quiet = { quietWriter.s39Quiet }
         sender.activate()
+        // アプリが起きた時刻を決めておく（「始める」の試みの記録に、起きてからの秒を添える。2026-12-13。s77）
+        _ = S77WatchStartSide.launchedAt
         refreshStatus()
         // 録音が止まらない（「録音を戻す」の分類・毎日の見回り・iPhone からの頼み。2026-11-23。s23。S23WatchRec.swift）
         S23WatchRec.setUp(self)
@@ -128,7 +130,7 @@ final class WatchRecorder: NSObject {
             // （watchOS には落ちた記録を読む道が無いので、次の起動で残す。2026-11-22。s21 の 守2）
             sender.noteRelaunch()
             Task { @MainActor in
-                await self.start()
+                await self.start(way: "launch")
                 if self.isRecording {
                     self.message = "途中で止まっていた録音を再開しました"
                 } else {
@@ -222,7 +224,7 @@ final class WatchRecorder: NSObject {
     /// ショートカットから始める（録音中なら何もしない。2026-12-01。s45。S45WatchShortcuts.swift）
     func startFromShortcut() async {
         guard !isRecording else { return }
-        await start()
+        await start(way: "shortcut")
         if isRecording { LLHaptic.started.play() }
     }
 
@@ -231,7 +233,7 @@ final class WatchRecorder: NSObject {
     func startFromPhone() async {
         guard !isRecording, !starting else { return }
         UserDefaults.standard.set(true, forKey: Self.wasRecordingKey)
-        await start()
+        await start(way: "phone")
         if isRecording {
             LLHaptic.started.play()
         } else {
@@ -262,29 +264,58 @@ final class WatchRecorder: NSObject {
             stopByUser()
             LLHaptic.stopped.play()
         } else {
-            await start()
+            await start(way: "button")
             if isRecording { LLHaptic.started.play() }
         }
     }
 
-    /// 始めている途中（起動したときの再開と、画面を開いたときの再開が重なっても1回だけ始める。2026-11-20）
-    @ObservationIgnored private var starting = false
+    /// 始めている途中（起動したときの再開と、画面を開いたときの再開が重なっても1回だけ始める。2026-11-20）。
+    /// 2026-12-13（s77）: Bool 1 つの印をやめ、券つきの印にした（S77WatchStart.Flow）。途中の待ちが戻らないと印が立ったままになり、
+    /// ボタンを押しても・開いても黙って何もしなくなり得た。時間がたてば、次の頼みが取って代わる
+    private var starting: Bool { s77Flow.isStarting }
+    @ObservationIgnored private var s77Flow = S77WatchStart.Flow()
 
-    private func start() async {
-        guard !isRecording, !starting else { return }
-        starting = true
-        defer { starting = false }
+    /// 録音を始める。way は頼んだ道（launch 起動・open 開いた・button ボタン・shortcut・phone・cover・daily）。
+    ///
+    /// 2026-12-13（s77）: 12/9・12/12 に、時計のアプリが裏で起こされた回は、そのあと開いても・押しても録音が始まらず、
+    /// アプリを起こし直すまで戻らなかった（家の PC に届いた記録。前で起こし直した回はすぐ始まっていた）。
+    /// 前の「始める」の残りを次に持ち越さないようにした（どれが効くかは仮説。実機では未確認）:
+    /// - マイクを流す部品は、始めるたびに新しく作る（前は起動したときの 1 つを使い回していた。中断のあとは 11/23 から作り直している）
+    /// - 始められなかったら、部品・知らせの受け口・音を使う許可を片付けてから終わる
+    /// - 「始めている途中」のまま固まっていたら、次の頼みが取って代わる
+    /// - 試みごとに、道・結果・失敗の番号を残す（S77WatchStartSide。次に起きたとき、どこで止まるかが家の PC で分かる）
+    private func start(way: String = "other") async {
+        let began = Date.now
+        let begun = s77Flow.begin(way: way, recording: isRecording, now: began)
+        // 前の「始める」が途中のまま固まっていた: 記録だけ残して、この頼みで始め直す
+        if let stuck = begun.stuck {
+            S77WatchStartSide.note(way: stuck.way, result: .stuck, step: stuck.step, seconds: stuck.seconds)
+        }
+        guard let ticket = begun.ticket else { return }
+        defer { s77Flow.finish(ticket) }
         guard await AVAudioApplication.requestRecordPermission() else {
+            guard s77Flow.isCurrent(ticket) else { return }
             message = "マイクが許可されていません"
+            S77WatchStartSide.note(way: way, result: .permission, seconds: Date.now.timeIntervalSince(began))
+            sender.isRecording = false
             return
         }
+        guard s77Flow.advance(ticket, to: .notice), !isRecording else { return }
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        guard s77Flow.advance(ticket, to: .session), !isRecording else { return }
+        // どこでだめだったか（音を使う許可か、マイクを流すところか）
+        var failedAt = S77WatchStart.Outcome.session
         do {
             let session = AVAudioSession.sharedInstance()
             // 試し（2026-12-11。s72。docs/s72-watch-record-only.md）: 「録って鳴らす」から「録るだけ」へ。
             // 鳴らす側の道を開けない分、電池の減りが小さくなるかを比べる。効かなければこの 1 行を戻す
             try session.setCategory(.record, mode: .default)
             try await session.activate()
+            // 待っているあいだに取って代わられていたら、何も触らずにやめる
+            guard s77Flow.advance(ticket, to: .engine), !isRecording else { return }
+            failedAt = .engine
+            // 前の受け口が残っていても二重に付けない（始められなかった回の残り。s77）
+            NotificationCenter.default.removeObserver(self)
             NotificationCenter.default.addObserver(
                 self, selector: #selector(interrupted(_:)),
                 name: AVAudioSession.interruptionNotification, object: session)
@@ -298,10 +329,14 @@ final class WatchRecorder: NSObject {
             NotificationCenter.default.addObserver(
                 self, selector: #selector(routeChanged(_:)),
                 name: AVAudioSession.routeChangeNotification, object: session)
+            // マイクを流す部品は、許可を取れたあとで新しく作る（前の部品には触らない。s77）
+            freshEngine()
             try startEngine()
             isRecording = true
             // 録音を始めた時の電池の残りを残す（iPhone への知らせの前に。2026-12-12。s74。S74WatchSide.swift）
             S74WatchBatterySide.note(.started)
+            // 始められた道とかかった秒を残す（iPhone への知らせの前に。s77）
+            S77WatchStartSide.note(way: way, result: .ok, seconds: Date.now.timeIntervalSince(began))
             sender.isRecording = true
             UserDefaults.standard.set(true, forKey: Self.wasRecordingKey)
             sender.noteAlive()
@@ -311,9 +346,25 @@ final class WatchRecorder: NSObject {
             watchMicrophone()
             refreshStatus()
         } catch {
-            stopEngine()
+            // 取って代わられた古い試みは、戻ってきても何も触らない
+            guard s77Flow.isCurrent(ticket) else { return }
+            // 次の頼みに持ち越さないよう、片付けてから終わる（s77）。部品に触るのは、マイクを流すところまで進んだときだけ
+            if failedAt == .engine { stopEngine() }
+            freshEngine()
+            NotificationCenter.default.removeObserver(self)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             message = "録音を始められませんでした: \(error.localizedDescription)"
+            // どこで・何番の失敗でだめだったかを残し、iPhone に「録音していない」と知らせる（記録も一緒に届く）
+            S77WatchStartSide.note(way: way, result: failedAt, error: error, seconds: Date.now.timeIntervalSince(began))
+            sender.isRecording = false
         }
+    }
+
+    /// マイクを流す部品を、前のものに触らずに新しくする（2026-12-13。s77）。
+    /// 設定「前の動きに戻す」のときは作り直さない（中断のあとの作り直しと同じ扱い。s23 の 止16）
+    private func freshEngine() {
+        guard !S23Rec.isOn(S23Rec.legacyKey) else { return }
+        engine = AVAudioEngine()
     }
 
     /// 止めるボタンで止めたときだけ「録音中だった」を消す（自動再開しない）。
@@ -708,7 +759,7 @@ final class WatchRecorder: NSObject {
 
     /// 止めるボタンを押さずに録音が止まっていたら、始め直す（画面を開いたとき。2026-11-20）。
     /// 前はアプリが一から起動したときだけ再開していて、裏に残っていたアプリを開き直しても再開しなかった
-    func resumeIfWanted() async {
+    func resumeIfWanted(way: String = "open") async {
         // 止まりかけて試し直しているところなら、待たずにすぐ試す（画面を開いたときは戻りやすい。2026-11-22）
         if isRecording, stalled {
             if s23Way == "ended" { s23Way = "open" }
@@ -728,7 +779,7 @@ final class WatchRecorder: NSObject {
             return
         }
         guard !isRecording, UserDefaults.standard.bool(forKey: Self.wasRecordingKey) else { return }
-        await start()
+        await start(way: way)
         if isRecording { message = "止まっていた録音を再開しました" }
     }
 
@@ -920,7 +971,7 @@ final class WatchRecorder: NSObject {
     func s23Cover(_ on: Bool) async {
         if on {
             guard !isRecording, !UserDefaults.standard.bool(forKey: Self.wasRecordingKey) else { return }
-            await start()
+            await start(way: "cover")
             if isRecording {
                 coveringForPhone = true
                 message = "iPhone が戻れないあいだ、時計で録っています"
@@ -940,7 +991,7 @@ final class WatchRecorder: NSObject {
     func s23DailyCheck() async {
         guard isRecording || UserDefaults.standard.bool(forKey: Self.wasRecordingKey) else { return }
         if interruptionOpen || stalled { s23Way = "daily" }
-        await resumeIfWanted()
+        await resumeIfWanted(way: "daily")
     }
 
     /// 中断の練習（止15。iPhone から頼まれる）: マイクをわざと 1 回止め、2 秒後に流し直して、戻るかを見る（戻る道だけを試す）
