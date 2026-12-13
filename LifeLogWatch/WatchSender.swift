@@ -149,7 +149,18 @@ final class WatchSender: NSObject, WCSessionDelegate {
             lock.withLock { recordingNow = newValue }
             publish()
             if newValue { wakePhone(force: true) }
+            // 録音を止めた・止まったとき、家の PC にも 1 回知らせる（止めたのなら見張りをやめてもらう。s79 の 33-13）。
+            // 「録音しているつもり」の印は WatchRecorder がこのあと書くので、少し待ってから読む
+            if !newValue {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) { [weak self] in self?.s79Alive() }
+            }
         }
+    }
+
+    /// 家の PC に「生きている」を送る（30 分に 1 回・仮。溜めている間も送る。決まりは S79PCHandoff.aliveDue。s79 の 33-13）
+    func s79Alive(now: Date = .now) {
+        let wanted = isRecording || UserDefaults.standard.bool(forKey: Self.wantedKey)
+        pc.alive(wanted: wanted, holding: awayHolding, unsent: unsentCount(), battery: currentBattery()?.level, now: now)
     }
 
     /// iPhone の LifeLog を起こす（2026-11-06）。
@@ -195,8 +206,13 @@ final class WatchSender: NSObject, WCSessionDelegate {
             out["relayDone"] = WatchPC.relayDoneCount(now: now)
         }
         if WCSession.default.activationState == .activated {
-            out["outstanding"] = WCSession.default.outstandingFileTransfers.count
+            let transfers = WCSession.default.outstandingFileTransfers
+            out["outstanding"] = transfers.count
+            // 同じ区切りが列に 2 つ以上入っていないか見るための、名前の種類の数（12/13 は 693 個で全体より多かった。s79 の 33-21。省ける）
+            out["outstandingNames"] = Set(transfers.map { $0.file.fileURL.lastPathComponent }).count
         }
+        // s79（2026-12-13。S79WatchSide.swift）: PC がもう持っていたので送らなかった数・小分けで次に回した回数（今日）。省ける
+        for (key, value) in S79WatchSide.extraState(now: now) { out[key] = value }
         let unstuck = UserDefaults.standard.integer(forKey: Self.unstuckKey)
         if unstuck > 0 { out["unstuck"] = unstuck }
         let lastCut = UserDefaults.standard.double(forKey: Self.lastCutKey)
@@ -482,6 +498,8 @@ final class WatchSender: NSObject, WCSessionDelegate {
         s39Refresh()
         sampleBattery()
         noteAlive()
+        // 家の PC にも「生きている」を（30 分に 1 回・仮。溜めている間も。s79 の 33-13）
+        s79Alive()
         // 1 日を過ぎた返事待ちを片付ける（30 分に 1 回まで。2026-11-22。s21 の 速2）
         tidyKept()
         publish(urgent: false)
@@ -804,6 +822,8 @@ final class WatchSender: NSObject, WCSessionDelegate {
 
     /// 書き終わった区切りを送る。低電力モードなら、溜まるか、いちばん古いものが15分待つまで待ってからまとめて送る。
     func deliver(_ url: URL) {
+        // 充電中に録った区切りを覚える（手首に無いので、本人の声が入っていないかもしれない。家の PC に印を付けて送る。s79 の 33-24）
+        if currentBattery()?.charging == true { S79WatchSide.noteCharging(url.lastPathComponent) }
         // 外出モードで溜めているあいだは送らない（2026-11-21。s19 の 休8。家に戻るか充電を始めたら flushIfDue が送る）
         if awayHolding { return }
         if ProcessInfo.processInfo.isLowPowerModeEnabled {
@@ -832,29 +852,38 @@ final class WatchSender: NSObject, WCSessionDelegate {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
     }
 
-    /// held は、まとめて送るときに先に数えた「待つ区切り」（無ければここで数える）
-    func send(_ url: URL, held: Set<String>? = nil) {
+    /// held は、まとめて送るときに先に数えた「待つ区切り」（無ければここで数える）。
+    /// 送り始めたら true（iPhone への受け渡しの列に入れた・家の PC に送り始めた。まとめ送りの小分けが数える。s79 の 33-21）
+    @discardableResult
+    func send(_ url: URL, held: Set<String>? = nil) -> Bool {
         // 外出モードで溜めているあいだは、iPhone にも家の PC にも送らない（家に戻るか充電を始めたら送る。2026-11-21。s19 の 休8）
-        if awayHolding { return }
+        if awayHolding { return false }
         let active = WCSession.default.activationState == .activated
-        if active, WCSession.default.outstandingFileTransfers.contains(where: { $0.file.fileURL == url }) { return }
+        // URL どうしで比べると、同じファイルでも書き方（/private/var と /var など）が違って一致しないことがある（unsentFiles と同じ）。
+        // 名前で比べる（一致しないと、同じ区切りが列に何度も入る。12/13 に「送っている途中」が全体より多かった。s79 の 33-21）
+        let fileName = url.lastPathComponent
+        if active, WCSession.default.outstandingFileTransfers.contains(where: { $0.file.fileURL.lastPathComponent == fileName }) {
+            return false
+        }
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         // 家の Wi-Fi にいるときは、家の PC にも直接送る（電池の決まりは WatchDelivery.directAllowed。2026-11-07）
         let battery = lock.withLock { batteryInfo }
         let direct = pc.send(url, lowPower: lowPower, battery: battery?.level, charging: battery?.charging ?? false)
-        guard active else { return }
+        guard active else { return direct }
         // 家の PC に届いた（送っている途中の）区切りは、iPhone が PC から受け取るのを少し待つ（2026-11-15。強化案 64）。
         // 「受け取った」（gotPC）が来れば、iPhone には送らずに済む。来なければ、待つ時間が過ぎたあとの次の見回り
         // （区切るたびの heartbeat → resendPending）で、今までどおり iPhone に送る。PC に送れなかった区切りは待たない
         let name = url.lastPathComponent
-        if (WatchPC.relayOn || WatchPC.relayLater) && direct { return }
-        if (held ?? heldForRelay(unsentFiles().map(\.lastPathComponent), now: .now)).contains(name) { return }
+        if (WatchPC.relayOn || WatchPC.relayLater) && direct { return true }
+        if (held ?? heldForRelay(unsentFiles().map(\.lastPathComponent), now: .now)).contains(name) { return direct }
         // 名前の時刻は時計の時間帯。iPhone が自分の時間帯に直せるよう、時間帯も送る（2026-11-06）。
         // 区切った時刻と送り始めた時刻も添える（iPhone が「時計で待った」と「受け渡し」を分けて測る。2026-11-07）
         // 音の大きさの要約（確4）とその区切りの組（確24）も添える（2026-11-22。s22。無ければ付けない）
-        WCSession.default.transferFile(url, metadata: S22WatchSide.withExtras(WatchDelivery.metadata(
+        // 充電中に録った区切りの印も添える（s79 の 33-24。古い iPhone のアプリは読み飛ばす）
+        WCSession.default.transferFile(url, metadata: S79WatchSide.withCharge(S22WatchSide.withExtras(WatchDelivery.metadata(
             zone: .current, cut: Self.cutTime(url), sent: .now, lowPower: lowPower,
-            viaPC: direct || WatchPC.wasSent(url.lastPathComponent), sampleNoVoice: Self.isNoVoiceSample(name)), name: name))
+            viaPC: direct || WatchPC.wasSent(url.lastPathComponent), sampleNoVoice: Self.isNoVoiceSample(name)), name: name), name: name))
+        return true
     }
 
     /// 受け渡しの列に止まったままの区切りを取り消す（2026-11-20。WatchDelivery.stuckTransfers）。
@@ -893,18 +922,27 @@ final class WatchSender: NSObject, WCSessionDelegate {
     private static let unstuckKey = "unstuckTransfers"
 
     /// 前回送れなかった区切りを送り直す。書き込み中のファイルと、送っている途中のファイルは送らない。
-    func resendPending() {
+    /// s79 の 33-21（2026-12-13）: 古い順に、小分けで送る（列に入れておくのは 30 個まで・仮。残りは次の見回りで）。
+    /// その前に、家の PC がもう持っている区切りを聞く（10 分に 1 回まで。答えが来たら afterHave でもう一度ここへ）
+    func resendPending(afterHave: Bool = false) {
         let outstanding: Set<String> = WCSession.default.activationState == .activated
             ? Set(WCSession.default.outstandingFileTransfers.map { $0.file.fileURL.lastPathComponent }) : []
-        let files = unsentFiles()
+        // 名前は時刻なので、名前の順が古い順
+        let files = unsentFiles().sorted { $0.lastPathComponent < $1.lastPathComponent }
+        if !afterHave, !awayHolding, pc.askHave(files, done: { [weak self] in self?.resendPending(afterHave: true) }) { return }
         let held = heldForRelay(files.map(\.lastPathComponent))
+        var room = S79PCHandoff.room(window: S79WatchSide.window, outstanding: outstanding.count, sending: pc.sendingCount)
         for url in files where !outstanding.contains(url.lastPathComponent) {
+            guard room > 0 else {
+                S79WatchSide.countBatched()
+                break
+            }
             // 書いている途中でアプリが終わった区切りは開けない（iPhone でも読めない）ので消す
             guard (try? AVAudioFile(forReading: url)) != nil else {
                 try? FileManager.default.removeItem(at: url)
                 continue
             }
-            send(url, held: held)
+            if send(url, held: held) { room -= 1 }
         }
     }
 
@@ -1024,6 +1062,10 @@ final class WatchSender: NSObject, WCSessionDelegate {
             UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: Self.lastDeliveredKey)
             S22WatchSide.noteFinished()  // あと何分かの見込みに使う（2026-11-22。s22 の 楽6）
             keepSent(fileTransfer.file.fileURL)
+            // 小分けの続きを列に入れる（列が半分まで減ったら。見回りを待たずに続ける。s79 の 33-21）
+            if S79PCHandoff.refillDue(window: S79WatchSide.window, outstanding: session.outstandingFileTransfers.count) {
+                flushIfDue()
+            }
         }
         onChange?()
     }
