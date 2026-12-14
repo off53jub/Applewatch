@@ -73,6 +73,9 @@ final class R1214BTests: XCTestCase {
             XCTAssertEqual(R1214B.jobPlan(.working, waited: waited, canFront: true), .wait)
             XCTAssertEqual(R1214B.jobPlan(.working, waited: waited, canFront: false), .wait)
         }
+        // 処理中のまま止まった仕事は、受け付けから 6 時間（仮）で待つのをやめ、消さず頼み直さず端末の中で進む
+        XCTAssertEqual(R1214B.jobPlan(.working, waited: R1214B.workingGiveUpAfter - 1, canFront: true), .wait)
+        XCTAssertEqual(R1214B.jobPlan(.working, waited: R1214B.workingGiveUpAfter, canFront: true), R1214B.JobPlan.none)
         // 送っている途中（PC にまだ無い）は今までどおり 20 分で頼み直し・PC に無ければ今までどおり
         XCTAssertEqual(R1214B.jobPlan(.staged, waited: 19 * 60, canFront: true), .wait)
         XCTAssertEqual(R1214B.jobPlan(.staged, waited: 20 * 60, canFront: true), .takeOver)

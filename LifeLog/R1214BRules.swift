@@ -37,11 +37,14 @@ enum R1214B {
     static let takeOverAfter: TimeInterval = R1214.jobTakeOverAfter
     /// 先に回してもらってもまだ列で待っている（PC が止まっている・列が詰まっている）とき、頼み直しに切り替える長さ（仮）
     static let frontGiveUpAfter: TimeInterval = 60 * 60
+    /// 処理中のまま、受け付けからこれだけたった仕事は止まっているとみなし、待たずに端末の中の文字起こしで進む（仮）。
+    /// PC の仕事は消さず、頼み直しもしない（処理中で止まった 1 つが、iPhone の取り込みをずっと止めないように）
+    static let workingGiveUpAfter: TimeInterval = 6 * 60 * 60
 
     /// 20 分待った区切りの扱い。前は待ち（queued）と処理中（working）を同じに見て、20 分で消してから頼み直していた。
     /// - でき上がり → 使う
     /// - 20 分未満 → 待つ
-    /// - 処理中 → 何分でも待つ（消すと、でき上がる答えを捨てる）
+    /// - 処理中 → 待つ（消すと、でき上がる答えを捨てる）。受け付けから workingGiveUpAfter たったら、待たずに端末の中で進む
     /// - 待ち → PC が「先に回す」口（features の "jobfront"）を持てば先に回して待つ。持たない PC か、
     ///   先に回しても frontGiveUpAfter 待ったら、消せたときだけ頼み直す
     /// - 送っている途中（PC にまだ無い）→ 20 分で頼み直す（今までどおり）
@@ -49,7 +52,7 @@ enum R1214B {
         switch status {
         case .done: return .use
         case .missing: return .none
-        case .working: return .wait
+        case .working: return waited < workingGiveUpAfter ? .wait : .none
         case .queued:
             if waited < takeOverAfter { return .wait }
             if canFront, waited < frontGiveUpAfter { return .front }
