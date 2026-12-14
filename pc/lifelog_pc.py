@@ -2862,6 +2862,8 @@ def start_v6(threads: int) -> None:
         if App.records is not None:
             App.jobs.find_kept = App.records.audio_file
         App.jobs.on_pulled = lambda _name, _size: quality.add_today({"audio_pulled": 1}, HOME)
+        # s80（2026-12-14）: 遅れている昼の順の設定（"queue_today_first"・"queue_today_over"・"queue_old_every"）を読む口
+        jobqueue.ORDER_CONFIG = load_config
         App.jobs.start()
         counts = App.jobs.counts()
         if counts["queued"]:

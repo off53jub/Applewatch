@@ -167,6 +167,7 @@ def run_all() -> int:
     failed += __import__("v66checks_voiceends").run_all()  # s66（2026-12-08。終わりの無い行の終わりを補って声を測る）
     failed += __import__("v68checks_voicecands").run_all()  # s68（2026-12-08。GET /voice-cands。夜の声の影の候補をアプリへ）
     failed += __import__("v79checks_s79p").run_all()  # s79（2026-12-13。追記 33 の PC の分。docs/s79-pc.md）
+    failed += __import__("v80checks_s80q").run_all()  # s80（2026-12-14。遅れている昼の順。docs/s80-queue-order.md）
     return failed
 
 
