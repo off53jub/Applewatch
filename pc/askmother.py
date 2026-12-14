@@ -12,6 +12,7 @@ POST /ask-mothership {"question": "…"（500 文字まで）} → 母艦（D:\\
 決まり: 全部で DEADLINE（約 60 秒）まで。抜き出しは 1 件 SNIPPET_MAX 文字・全部で TOTAL_MAX 文字・SNIPPETS 件まで。
 答え: {"available": true, "found": bool, "answer": str,
        "sources": [{"n", "day"（YYYY-MM-DD。月のまとめは YYYY-MM）, "time", "source", "label", "text"}],
+       "related": [sources と同じ形]（2026-12-14。関連候補。下の追記）,
        "searched": {"queries": int, "snippets": int, "by_source": {系統: 件数}}, "seconds": float}
 Claude に頼めなければ、claude.py と同じ番号（402・403・429・502・503）と {"error"}。
 記録（log.txt）には数だけを書く（質問・答え・抜き出しの中身は書かない）。母艦の中身は職場のものも含むので work=True で頼む
@@ -39,6 +40,13 @@ Claude に頼めなければ、claude.py と同じ番号（402・403・429・502
 - Claude の purpose は "askmother.s36-work.plan"・"askmother.s36-work.answer"（"askmother" の前方一致の上限の中）。
   そのうえで、この中でも 1 日 WORK_DAILY_MAX 回（仮）まで。超えたら 409 {"error", "purpose_off": "daily_cap"}。
 - 職場の中身はこの PC と端末の中だけ（と、もとからの Claude）。記録（log.txt）には数だけ。
+
+2026-12-14（外部レビューの「先に直す 2」と「合わせて直す点」）:
+- "found" はいつも bool（答えあり＝true）。前は、出どころの音声を探した最後の結果（null か音声の場所）で上書きされていた。
+  音声の場所は今までどおり、出どころの 1 件ごとの省ける "audio"（audioclip.locate の答え）にだけ入る。
+- "sources"（もとにした記録）は、Claude が返した番号（used）を確かめられたものだけ。番号が無い・どれも範囲の外のときは空。
+- 新しいキー "related"（関連候補）: 答えがあるのに確かめられる番号が 1 つも無いとき、渡した抜き出しの先頭 RELATED_MAX 件
+  （前はこれが "sources" に入っていた）。形は "sources" の 1 件と同じ（省ける "audio" も付く）。ほかのときは空の配列。
 """
 
 from __future__ import annotations
@@ -106,6 +114,7 @@ SEMANTIC: Callable | None = None
 PLAN_PURPOSE = "askmother.plan"
 ANSWER_PURPOSE = "askmother.answer"
 NOT_FOUND = "母艦の記録（LINE・写真・予定・お金など）には、合うものが見つかりませんでした。"
+RELATED_MAX = 8                 # 2026-12-14: 番号を確かめられなかったときの「関連候補」の数（前は sources に入れていた数）
 
 # 2026-11-28（s36 K36-4）: 仕事の質問
 SCOPES = ("all", "work")
@@ -885,7 +894,7 @@ def ask(question: str, config: dict, log: Callable[[str], None] | None = None,
         searched["scope"] = "work"
         searched["work"] = sum(1 for s in snippets if s["source"] in WORK_SOURCES)
     if not snippets:
-        return {"available": True, "found": False, "answer": NOT_FOUND, "sources": [], "searched": searched,
+        return {"available": True, "found": False, "answer": NOT_FOUND, "sources": [], "related": [], "searched": searched,
                 "seconds": round(clock() - started, 1)}
     if left() < 3:
         raise AskError(504, "時間がかかりすぎました。言葉や期間をしぼって、もう一度聞いてください")
@@ -898,22 +907,35 @@ def ask(question: str, config: dict, log: Callable[[str], None] | None = None,
     answer = str(data.get("answer") or "").strip()[:1200]
     used = [n for n in data.get("used") or [] if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(snippets)]
     found = data.get("found") is True and bool(answer)
-    chosen = [snippets[n - 1] for n in dict.fromkeys(used)] if used else (snippets[:8] if found else [])
-    sources = [{"n": s["n"], "day": s["day"], "time": s["time"], "source": s["source"],
-                "label": LABELS.get(s["source"], s["source"]), "text": s["text"][:160],
-                **({"path": s["path"]} if s.get("path") else {}),
-                **{k: s[k] for k in ("who", "via", "ref") if s.get(k)}} for s in chosen]  # s36 K36-4: 足すだけ
-    # 2026-11-16（強化案 130）: 会話の出どころには、元の音声の所（PC に残っていれば）を付ける
-    if store is not None:
-        for entry in sources:
-            try:
-                found = audioclip.locate(store, entry["day"], entry["time"], entry["text"], entry["source"])
-            except Exception:  # noqa: BLE001 — 音声を探せなくても、答えは返す
-                found = None
-            if found:
-                entry["audio"] = found
+    sources, related = pick_sources(snippets, used, found, store)
     return {"available": True, "found": found, "answer": answer or NOT_FOUND, "sources": sources,
-            "searched": searched, "seconds": round(clock() - started, 1)}
+            "related": related, "searched": searched, "seconds": round(clock() - started, 1)}
+
+
+def source_row(s: dict) -> dict:
+    return {"n": s["n"], "day": s["day"], "time": s["time"], "source": s["source"],
+            "label": LABELS.get(s["source"], s["source"]), "text": s["text"][:160],
+            **({"path": s["path"]} if s.get("path") else {}),
+            **{k: s[k] for k in ("who", "via", "ref") if s.get(k)}}  # s36 K36-4: 足すだけ
+
+
+def pick_sources(snippets: list[dict], used: list[int], found: bool, store=None) -> tuple[list[dict], list[dict]]:
+    """(sources, related)。sources は確かめられた番号（1〜len(snippets)）の抜き出しだけ。
+    答えがあるのに確かめられる番号が無いときだけ、先頭 RELATED_MAX 件を related（関連候補。根拠ではない）に。
+    2026-11-16（強化案 130）: 会話の出どころには、元の音声の所（PC に残っていれば）を "audio" に付ける。
+    2026-12-14: 音声を探した結果は clip に入れる（前は found を上書きしていた）"""
+    valid = [n for n in dict.fromkeys(used) if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(snippets)]
+    sources = [source_row(snippets[n - 1]) for n in valid]
+    related = [source_row(s) for s in snippets[:RELATED_MAX]] if found and not valid else []
+    if store is not None:
+        for entry in sources + related:
+            try:
+                clip = audioclip.locate(store, entry["day"], entry["time"], entry["text"], entry["source"])
+            except Exception:  # noqa: BLE001 — 音声を探せなくても、答えは返す
+                clip = None
+            if clip:
+                entry["audio"] = clip
+    return sources, related
 
 
 # MARK: - 受け口
