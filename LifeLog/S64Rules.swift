@@ -171,9 +171,16 @@ enum S64Layout {
                      calendar: Calendar = .current) -> S64DeepPlan {
         let picks = top(days: days, toc: toc, today: today, calendar: calendar)
         let shown = Set(picks.compactMap(\.front))
+        let fronts = S64Front.allCases.filter { !shown.contains($0) }
         let folded = fold(days: days, toc: toc, firstSeen: firstSeen, today: today, calendar: calendar)
-        return S64DeepPlan(top: picks, fronts: S64Front.allCases.filter { !shown.contains($0) },
-                           groups: folded.groups, rest: folded.rest)
+        // 同じ一覧の中では 1 回だけ（2026-12-14 の 2 回目のレビュー）: よく開くもの・前の入口に出した行は、目次と「ほか」から外す。
+        // 前は前の入口からだけ外していて、「直す」「ふり返り」などが目次や「ほか」にもう一度出ていた（消してはいない。探すでは出る）
+        let above = Set(picks.map(\.id)).union(fronts.map(\.tocId))
+        let groups = folded.groups.compactMap { g -> S33AWhereGroup? in
+            let rows = g.entries.filter { !above.contains($0.id) }
+            return rows.isEmpty ? nil : S33AWhereGroup(place: g.place, entries: rows)
+        }
+        return S64DeepPlan(top: picks, fronts: fronts, groups: groups, rest: folded.rest.filter { !above.contains($0.id) })
     }
 
     /// 初めて見えた日の帳に、まだ無い id を今日で足す（あるものは変えない）

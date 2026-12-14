@@ -312,8 +312,9 @@ final class S34ATests: XCTestCase {
         }
         XCTAssertEqual(S33AWhere.search("自動で直した数").first?.id, "s34Fixed")
         XCTAssertEqual(S33AWhere.search("写真 仕事").first?.id, "s34WorkPhoto")
-        XCTAssertTrue(S33AWhere.search("テスト").map(\.id).contains("s34Tests"))
-        XCTAssertTrue(S33AWhere.search("催促").map(\.id).contains("s34Nudges"))
+        // 仕事タブへ飛ぶだけの行は「仕事」の 1 行にまとめ、名前は探す語に残す（2026-12-14 の 2 回目のレビュー）
+        XCTAssertTrue(S33AWhere.search("テスト").map(\.id).contains("work"))
+        XCTAssertTrue(S33AWhere.search("催促").map(\.id).contains("work"))
         // s33 の探し方は前のまま
         XCTAssertEqual(S33AWhere.search("仕事 頼み方").map(\.id), ["workDigest"])
     }

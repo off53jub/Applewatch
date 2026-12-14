@@ -30,6 +30,11 @@ final class Merger {
         var lastStart: Date?
         var lastEnd: Date?
         var lastFromWatch: Bool?
+        /// 書き出した行の時刻と文の頭（MergerLate.keepFor の 12 時間分。遅れて届いた行が、同じ枠のもう書いた発言と同じかを比べるため。2026-12-14 の 2 回目のレビュー）。
+        /// 前の版の merge.json には無いので省ける形（無ければ空）
+        var spans: [MergerLate.Span]?
+        /// spans を覚え始めた枠の番号。これより前の枠は中身を覚えていないので、前のとおり遅れて届いた行を捨てる
+        var spansSince: Int?
     }
 
     private var state: State
@@ -37,10 +42,13 @@ final class Merger {
 
     init() {
         try? FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
-        if let data = try? Data(contentsOf: Self.url), let saved = try? JSONDecoder().decode(State.self, from: data) {
+        if let data = try? Data(contentsOf: Self.url), var saved = try? JSONDecoder().decode(State.self, from: data) {
+            // 前の版から上げた端末: いまより前に書いた枠は中身を覚えていない
+            if saved.spansSince == nil { saved.spansSince = Self.index(.now) }
             state = saved
         } else {
             state = State()
+            state.spansSince = Int.min
         }
     }
 
@@ -75,9 +83,19 @@ final class Merger {
         let windows = Dictionary(grouping: ready) { Self.index($0.line.time) }
         for w in windows.keys.sorted() {
             guard let items = windows[w] else { continue }
-            // 先に書いた枠に、もう片方が遅れて届いたら捨てる（もう書いてあるので）
+            // 先に書いた枠に遅れて届いた行は、その枠でもう書いた発言と時刻・中身を比べ、別の発言だけ足す
+            // （前は枠ごと捨てていて、先の発言が冒頭 2 秒だけでも、同じ枠の 25 秒の別の発言が落ちていた。2026-12-14 の 2 回目のレビュー）。
+            // 中身を覚えていない古い枠（この版より前に書いた枠）は前のとおり捨てる
             guard !isWritten(w) else {
-                late += Set(items.filter(\.fromWatch).compactMap(\.line.audio))
+                let keep = w >= max(state.spansSince ?? Int.max, Self.index(.now.addingTimeInterval(-MergerLate.keepFor)))
+                    ? MergerLate.keep(items, written: state.spans ?? [], spokenEnd: Self.spokenEnd) : []
+                let picked = keep.contains(where: \.fromWatch) && keep.contains(where: { !$0.fromWatch }) ? choose(keep) : keep
+                for heard in picked {
+                    out.append(heard.line)
+                    remember(heard)
+                }
+                let used = Set(picked.compactMap(\.line.audio))
+                late += Set(items.filter(\.fromWatch).compactMap(\.line.audio)).subtracting(used)
                 continue
             }
             let phone = items.filter { !$0.fromWatch }
@@ -91,6 +109,7 @@ final class Merger {
                     continue
                 }
                 out.append(heard.line)
+                remember(heard)
                 state.lastStart = heard.line.time
                 state.lastEnd = Self.spokenEnd(heard)
                 state.lastFromWatch = heard.fromWatch
@@ -102,8 +121,16 @@ final class Merger {
         // 2日より前の枠は覚えておかなくてよい
         let old = Self.index(.now.addingTimeInterval(-2 * 24 * 3600))
         state.written.removeAll { $0[1] < old }
+        let spanOld = Date.now.addingTimeInterval(-MergerLate.keepFor)
+        state.spans?.removeAll { $0.start < spanOld }
         save()
         return late
+    }
+
+    /// 書き出した行の時刻と中身を覚える（遅れて届いた行と比べる）
+    private func remember(_ heard: Heard) {
+        state.spans = (state.spans ?? []) + [MergerLate.Span(start: heard.line.time, end: Self.spokenEnd(heard),
+                                                                text: String(heard.line.text.prefix(MergerLate.headChars)))]
     }
 
     /// 同じ枠の iPhone と時計の行から、発言ごとに良いほうを選ぶ（時刻順に返す）。
@@ -143,7 +170,7 @@ final class Merger {
     private static let overlapSlack: TimeInterval = 2
 
     /// 行を言い終わったころ。end は次の行の始まりまでなので、黙っていた時間を含まないよう文字数から見積もる。
-    private static func spokenEnd(_ heard: Heard) -> Date {
+    nonisolated static func spokenEnd(_ heard: Heard) -> Date {
         min(heard.end, heard.line.time.addingTimeInterval(max(1.5, Double(heard.line.text.count) * 0.2)))
     }
 
@@ -173,5 +200,66 @@ final class Merger {
     private func save() {
         guard let data = try? JSONEncoder().encode(state) else { return }
         try? data.write(to: Self.url, options: .atomic)
+    }
+}
+
+/// 書き出し済みの 30 秒枠に遅れて届いた行のうち、まだ書いていない発言だけを残す（2026-12-14 の 2 回目のレビュー。テストは LifeLogTests/R1214cTests.swift）。
+/// 同じ発言とみなすのは「時刻が重なり（前後 2 秒まで）、中身が似ている」とき。時刻が重ならない・中身が違う行は別の発言として足す。
+enum MergerLate {
+    /// 書き出した 1 行（始まり・言い終わったころ・文）
+    struct Span: Codable, Equatable, Sendable {
+        let start: Date
+        let end: Date
+        let text: String
+    }
+
+    /// 時刻のずれ（Merger の overlapSlack と同じ 2 秒）
+    static let slack: TimeInterval = 2
+    /// 覚えておく長さ（時計が外出中に溜めて、あとでまとめて送る 1 日の分を見込む。merge.json を大きくしないよう文は頭だけ。仮）
+    static let keepFor: TimeInterval = 12 * 3600
+    /// 覚えておく文の頭の文字数（比べるときも両方この長さにそろえる。仮）
+    static let headChars = 24
+    /// 中身が似ているとみなす近さ（2 文字ずつの組の重なり。0〜1。仮）
+    static let similar = 0.3
+
+    static func keep(_ items: [Merger.Heard], written: [Span], spokenEnd: (Merger.Heard) -> Date) -> [Merger.Heard] {
+        items.filter { heard in
+            let end = spokenEnd(heard)
+            return !written.contains { span in
+                heard.line.time < span.end.addingTimeInterval(slack) && end.addingTimeInterval(slack) > span.start
+                    && same(heard.line.text, span.text)
+            }
+        }
+    }
+
+    /// 同じ発言の聞き取り違いか（空白・句読点を外して、片方がもう片方に入る・2 文字ずつの組が similar 以上重なる）
+    static func same(_ a: String, _ b: String) -> Bool {
+        let x = String(normalize(a).prefix(headChars)), y = String(normalize(b).prefix(headChars))
+        if x.isEmpty || y.isEmpty { return x == y }
+        if x.contains(y) || y.contains(x) { return true }
+        return dice(x, y) >= similar
+    }
+
+    static func normalize(_ s: String) -> String {
+        String(s.lowercased().filter { !$0.isWhitespace && !$0.isPunctuation && !$0.isSymbol })
+    }
+
+    /// 2 文字ずつの組の重なり（Dice 係数）
+    static func dice(_ a: String, _ b: String) -> Double {
+        func pairs(_ s: String) -> [String] {
+            let c = Array(s)
+            guard c.count >= 2 else { return [s] }
+            return (0..<(c.count - 1)).map { String(c[$0...($0 + 1)]) }
+        }
+        let pa = pairs(a)
+        var pb = pairs(b)
+        var hit = 0
+        for p in pa {
+            if let i = pb.firstIndex(of: p) {
+                hit += 1
+                pb.remove(at: i)
+            }
+        }
+        return Double(2 * hit) / Double(pa.count + pairs(b).count)
     }
 }

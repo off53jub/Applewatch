@@ -659,15 +659,17 @@ struct S36AWhereScreen: View {
 
     var body: some View {
         switch key {
-        case "s36Prompt", "s36Numbers":
+        // 頼み方は設定の「職場の Claude への頼み方」へ、数は仕事タブへ直接（2026-12-14 の 2 回目のレビュー。前はどちらも「頼み方と数」の
+        // 同じ画面だった）。数の行は目次では仕事タブへ飛ぶ（S36ARules.swift）。ここは前の版のリンクから来たときだけ
+        case "s36Prompt": S47WorkPromptScreen()
+        case "s36Numbers":
             LLList {
-                S36APromptSection()
                 S36ANumbersSection()
-                if !s36.hasPromptPlace && S36ARules.casesLine(s36.feed?.cases) == nil {
+                if S36ARules.casesLine(s36.feed?.cases) == nil {
                     Section { LLEmpty(title: "家の PC からまだ届いていません", symbol: "tray", detail: "届くと、仕事タブにも出ます。") }
                 }
             }
-            .navigationTitle("頼み方と数")
+            .navigationTitle("テストと不具合の数")
             .navigationBarTitleDisplayMode(.inline)
         case "s36AskWork": AskView(scope: "work")
         case "s36Stop": S36AStopView()

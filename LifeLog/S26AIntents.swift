@@ -12,7 +12,7 @@ enum S26APresetChoice: String, AppEnum {
 
     static let typeDisplayRepresentation: TypeDisplayRepresentation = TypeDisplayRepresentation(name: "録り方の組")
     static let caseDisplayRepresentations: [S26APresetChoice: DisplayRepresentation] = [
-        .battery: DisplayRepresentation(title: "電池優先"),
+        .battery: DisplayRepresentation(title: "省電力"),
         .speed: DisplayRepresentation(title: "早さ優先"),
         .accuracy: DisplayRepresentation(title: "精度優先"),
     ]
@@ -115,7 +115,7 @@ struct S26ASetPresetIntent: AppIntent {
     static let title: LocalizedStringResource = "録り方を替える"
     // s46（2026-12-01）: ショートカットの一覧に出さない（本人が使うのは録音のオン・オフと自動化の分だけ）。ボタン・Siri 以外の呼び出しは今までどおり
     static let isDiscoverable = false
-    static let description: IntentDescription? = IntentDescription("LifeLog の録り方を、電池優先・早さ優先・精度優先のどれかにまとめて切り替えます。")
+    static let description: IntentDescription? = IntentDescription("LifeLog の録り方を、省電力・早さ優先・精度優先のどれかにまとめて切り替えます。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
 
     @Parameter(title: "録り方の組", default: .battery)

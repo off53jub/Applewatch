@@ -30,8 +30,10 @@ enum S26UQuick {
 
     /// よく変える 3 つ（数の多い順・同じなら候補の順。preset・scene・スイッチの順で候補を並べる）。
     /// 3 つに足りなければ初めの並び（組・場面・s24 の初めの 3 つ）で埋め、そのときは provisional（仮）
-    static func top(switches: [String], sums: [String: Int], count limit: Int = 3) -> (ids: [String], provisional: Bool) {
-        let candidates = [preset, scene] + switches
+    /// excluding: 同じ画面に固定で出しているスイッチ（同じスイッチを 2 回出さない。2026-12-14 の 2 回目のレビュー）
+    static func top(switches: [String], sums: [String: Int], count limit: Int = 3,
+                    excluding: Set<String> = []) -> (ids: [String], provisional: Bool) {
+        let candidates = ([preset, scene] + switches).filter { !excluding.contains($0) }
         var rows: [(id: String, n: Int, index: Int)] = []
         for (index, id) in candidates.enumerated() {
             let n = count(id, sums: sums)

@@ -23,7 +23,7 @@ enum S26UControlActions {
 
 struct S26UNextPresetIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "録り方の組を替える"
-    static let description: IntentDescription? = IntentDescription("電池優先・早さ優先・精度優先を順に替えます。LifeLog を開かずに動きます。")
+    static let description: IntentDescription? = IntentDescription("省電力・早さ優先・精度優先を順に替えます。LifeLog を開かずに動きます。")
     static let isDiscoverable = false
     /// 設定を変えるので、ロックを外してから動く
     static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication

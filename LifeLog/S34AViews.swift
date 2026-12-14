@@ -17,17 +17,29 @@ import UIKit
 struct S34ATestsSection: View {
     var body: some View {
         let book = S34ABook.shared
-        if book.offered, let line = S34ARules.testsLine(book.feed?.tests) {
+        let tests = book.feed?.tests
+        // 下の「テストと不具合の数」（S36A）と全体・済が同じなら、件数はそちらだけに出す。違えば並べる理由を 1 文
+        // （2026-12-14 の 2 回目のレビュー。R1214cRules.swift）
+        let cases: S36ACases? = S36ABook.shared.offered ? S36ABook.shared.feed?.cases : nil
+        let line = R1214cWorkCounts.testsLine(tests, cases: cases)
+        let finish = S34ARules.finishLine(tests)
+        if book.offered, S34ARules.testsLine(tests) != nil, line != nil || finish != nil {
             Section {
                 VStack(alignment: .leading, spacing: LL.Space.xs) {
-                    Text(line).font(LL.TypeScale.cardTitle).foregroundStyle(LL.text).monospacedDigit()
-                    if let finish = S34ARules.finishLine(book.feed?.tests) {
+                    if let line {
+                        Text(line).font(LL.TypeScale.cardTitle).foregroundStyle(LL.text).monospacedDigit()
+                    }
+                    if let finish {
                         Text(finish).font(LL.TypeScale.note).foregroundStyle(LL.dim)
+                    }
+                    if let note = R1214cWorkCounts.note(tests, cases: cases) {
+                        Text(note).font(LL.TypeScale.note).foregroundStyle(LL.dim)
                     }
                 }
                 .accessibilityIdentifier("s34a.tests")
             } header: {
-                LLHeader(title: "テストの進み", symbol: "checklist.checked", trailing: S34ARules.left(book.feed?.tests).map { "残り \($0)" })
+                LLHeader(title: "テストの進み", symbol: "checklist.checked",
+                         trailing: R1214cWorkCounts.left(tests, cases: cases).map { "残り \($0)" })
             }
         }
     }

@@ -80,7 +80,7 @@ final class S64Tests: XCTestCase {
         XCTAssertFalse(restIds.contains("vocabulary"), "3 回は元の組のまま")
         XCTAssertFalse(restIds.contains("workDigest"))
         // 消さない: 元の組と「ほか」を合わせると目次の全部
-        XCTAssertEqual(groups.reduce(0) { $0 + $1.entries.count } + rest.count, S33AWhere.entries.count)
+        XCTAssertEqual(groups.reduce(0) { $0 + $1.entries.count } + rest.count, S33AWhere.shown.count)
         XCTAssertTrue(groups.allSatisfy { !$0.entries.isEmpty }, "空の組は出さない")
         // 探すではこれまでどおり当たる
         XCTAssertTrue(S33AWhere.search("聞き間違い").contains { $0.id == "misheard" })

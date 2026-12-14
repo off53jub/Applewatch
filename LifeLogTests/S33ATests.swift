@@ -49,7 +49,8 @@ final class S33ATests: XCTestCase {
     func testWhereTocKeepsPlaceOrder() {
         let toc = S33AWhere.toc()
         XCTAssertEqual(toc.map(\.place), S33AWhere.places.filter { p in S33AWhere.entries.contains { $0.place == p } })
-        XCTAssertEqual(toc.reduce(0) { $0 + $1.entries.count }, S33AWhere.entries.count)
+        // 同じ仕事タブへ飛ぶだけの行は 1 行にまとめる（2026-12-14 の 2 回目のレビュー）ので、目次の行の数は shown の数
+        XCTAssertEqual(toc.reduce(0) { $0 + $1.entries.count }, S33AWhere.shown.count)
     }
 
     // MARK: - 強5 feature_seen
