@@ -149,8 +149,17 @@ final class HomePC {
         struct Hello: Decodable {
             let model: String; let provider: String; let version: Int?; let features: [String]?
             let speaker_model: String?
+            /// 列の残りと終わる見込み（2026-12-13。s79 の 33-27。古い PC は返さない）
+            let queue: S79PCHandoff.Queue?
         }
         let hello = try JSONDecoder().decode(Hello.self, from: data)
+        // 「いまの様子」の 1 行に出す（S79PCHandoff.queueLine。無ければ消す＝出さない）
+        if let queue = hello.queue, let stored = try? JSONEncoder().encode(queue) {
+            UserDefaults.standard.set(stored, forKey: S79PCHandoff.queueKey)
+            UserDefaults.standard.set(Date.now.timeIntervalSince1970, forKey: S79PCHandoff.queueAtKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: S79PCHandoff.queueKey)
+        }
         version = hello.version ?? 1
         features = Set(hello.features ?? [])
         UserDefaults.standard.set(features.contains("jobs"), forKey: "homePCJobs")
@@ -649,6 +658,12 @@ final class HomePC {
     func enqueueJob(_ url: URL, hints: [String], car: Bool = false, sampleNoVoice: Bool = false, extras: [URLQueryItem] = [],
                     mic: String? = nil) {
         guard isConfigured, Self.acceptsJobs, var req = try? request("jobs") else { return }
+        // 家の PC が満杯で「何秒後に来て」と言ったあいだは送らない（上限 10 分・仮。断られては送り直すのをやめる。
+        // 送らなかった区切りは、今までの「PC に無い」と同じ道で文字になる。2026-12-13。s79 の 33-20。S79PCHandoff）
+        if S79PCHandoff.holding(until: UserDefaults.standard.double(forKey: S79PCHandoff.fullUntilKey), now: .now) {
+            Tally.add("jobs.heldFull")
+            return
+        }
         let name = url.lastPathComponent
         var components = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)
         var items = [URLQueryItem(name: "name", value: name)]
@@ -1265,8 +1280,15 @@ final class PCJobUploader: NSObject, URLSessionDataDelegate, @unchecked Sendable
         if let name = task.taskDescription {
             try? FileManager.default.removeItem(at: Self.stage.appendingPathComponent(name))
         }
-        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = task.response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
         if error != nil || status != 200 { Tally.add("jobs.failed") }
+        // 満杯（503）で「何秒後に来て」が付いていたら、それまで /jobs に送らない（2026-12-13。s79 の 33-20）
+        if let until = S79PCHandoff.fullUntil(status: status, header: http?.value(forHTTPHeaderField: "Retry-After"),
+                                              body: received, now: .now) {
+            UserDefaults.standard.set(until.timeIntervalSince1970, forKey: S79PCHandoff.fullUntilKey)
+            Tally.add("jobs.full")
+        }
         if error == nil, status == 200 { PCSilence.noteContact() }  // 裏で送った区切りが届いた（2026-11-15）
         // 待ち合わせの返事ででき上がりが届いたら、端末の中に置いて取り込みを進めてもらう
         guard error == nil, status == 200, let name = task.taskDescription, let body = received, PCResults.isDone(body) else { return }

@@ -549,6 +549,11 @@ private struct TodayView: View {
             }
         }
         LabeledContent("文字起こし待ち", value: LLNumber.count(pipeline.pendingCount) + " 件")
+        // 家の PC の列の残りと終わる見込み（最後に PC に聞いたときの答え。1 時間より古ければ出さない。2026-12-13。s79 の 33-27）
+        if let line = S79PCHandoff.queueLine(stored: UserDefaults.standard.data(forKey: S79PCHandoff.queueKey),
+                                             at: UserDefaults.standard.double(forKey: S79PCHandoff.queueAtKey), now: .now) {
+            LabeledContent("家の PC の列", value: line)
+        }
         NavigationLink {
             RecordingMapView()
         } label: {

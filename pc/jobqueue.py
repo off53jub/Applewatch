@@ -58,6 +58,16 @@ from typing import Callable
 
 import diag  # 版 8: 日時の読み書き（ISO 8601。ミリ秒なし・時差つきも読める）
 
+
+def _planned_exit() -> bool:
+    """前の LifeLog PC は「終わります」の印を置いて止まったか（gpu.start_guard が起動のときに読んだ結果。無ければ False）"""
+    try:
+        import gpu
+        return gpu.GUARD is not None and gpu.GUARD.planned > 0
+    except Exception:  # noqa: BLE001 — 分からなければ前と同じに数える
+        return False
+
+
 NAME = re.compile(r"[0-9A-Za-z._-]{1,80}")
 QUEUE_LIMIT = 500            # 待っている（queued・working）ものがこれだけあれば、断る（503）
 LIST_LIMIT = 500             # GET /jobs で返す数の上限
@@ -313,8 +323,10 @@ class JobQueue:
                 continue
             known.add(path.stem)
             if meta.get("status") == "working":
-                # 文字にしている最中に止まった（落ちた・電源が切れた）回数。入れ替えのときは、仕事が終わるのを待ってから止まる
-                stops = int(meta.get("interrupted") or 0) + 1
+                # 文字にしている最中に止まった（落ちた・電源が切れた）回数。入れ替えのときは、仕事が終わるのを待ってから止まる。
+                # 入れ替え・起動し直しの手順が「終わります」の印を置いて止めたときは数えない（2026-12-14 のレビュー。
+                # 前は GPU の数には入らないのに、こちらで 2 回で CPU だけ・3 回で飛ばしになっていた。s79 33-16 と同じ決まり）
+                stops = int(meta.get("interrupted") or 0) + (0 if _planned_exit() else 1)
                 meta["interrupted"] = stops
                 meta.pop("started_at", None)
                 meta.pop("draft_at", None)  # 版 8: 下書きも作り直す
@@ -846,6 +858,30 @@ def wait_and_answer(handler, queue: JobQueue, name: str, entered: bool = False) 
         queue.leave_wait(name, handed)
 
 
+# s79 33-20（2026-12-13。docs/s79-pc.md）: 満杯で断るときに「何秒後に来て」を決める口（s79pc.start が入れる。無ければ前と同じ答え）
+RETRY_AFTER = None
+
+
+def _send_full(handler, queue) -> None:
+    """満杯の答え（503）。s79 33-20: 分かれば "retry_after"（秒）と Retry-After の見出しを付ける（送り手はそれまで送らない）"""
+    body = {"error": f"待っているものが多すぎます（{queue.limit} 個まで）。少し待ってから送ってください"}
+    seconds = None
+    hook = RETRY_AFTER
+    if hook is not None:
+        try:
+            seconds = hook(queue)
+        except Exception:  # noqa: BLE001 — 決められなくても、前と同じ答えで断る
+            seconds = None
+    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
+        body["retry_after"] = int(seconds)
+        try:
+            handler.send_json(503, body, {"Retry-After": str(int(seconds))})
+            return
+        except TypeError:   # 見出しを足せない受け口（古い作り物など）には、中身だけ
+            pass
+    handler.send_json(503, body)
+
+
 def parse_params(query: dict) -> dict:
     """POST /jobs の hints・noisy・enhance・weights（/transcribe と同じ形）"""
     def flag(name: str) -> bool | None:
@@ -883,6 +919,9 @@ def parse_params(query: dict) -> dict:
     mic = (query.get("mic") or [""])[0]
     if mic in ("builtin", "external", "airpods", "bluetooth"):
         params["mic"] = mic
+    # s79 33-24（2026-12-13）: 省ける wcharge=1（時計が充電中に録った区切り＝手首に無い。部屋の音かもしれない印）
+    if flag("wcharge"):
+        params["watch_charging"] = True
     return params
 
 
@@ -928,7 +967,7 @@ def http_post(handler, queue: JobQueue | None, query_text: str, length: int, ori
         return "exists"
     if state == "full":
         handler.discard_body()
-        handler.send_json(503, {"error": f"待っているものが多すぎます（{queue.limit} 個まで）。少し待ってから送ってください"})
+        _send_full(handler, queue)
         return None
     entered = False
     try:
@@ -949,7 +988,15 @@ def http_post(handler, queue: JobQueue | None, query_text: str, length: int, ori
             # 預けてすぐ終わっても「待っている人がいる」と分かるよう、預ける前から待ち合わせに入る
             queue.enter_wait(name)
             entered = True
-        reply = queue.commit(name, parse_params(query), length, parse_times(query), origin=origin, wait=wait)
+        params = parse_params(query)
+        reply = queue.commit(name, params, length, parse_times(query), origin=origin, wait=wait)
+        if params.get("watch_charging"):
+            try:  # s79 33-24: 時計が充電中に録った区切りを、日ごとの数に足す（足せなくても預かる）
+                import s79pc
+
+                s79pc.note_params(params)
+            except Exception:  # noqa: BLE001
+                pass
     except Exception as error:  # noqa: BLE001 — 何があっても受け付けは続ける
         if entered:
             queue.leave_wait(name, False)

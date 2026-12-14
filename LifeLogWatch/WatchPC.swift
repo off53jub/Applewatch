@@ -39,6 +39,8 @@ final class WatchPC: @unchecked Sendable {
     private var lastFailure: Date?
     /// 外の道で「しばらく受け付けない」と言われてから15分
     private var publicBusyUntil: Date?
+    /// 家の PC が満杯で「何秒後に来て」と言われた（それまで送らない。2026-12-13。s79 の 33-20。S79PCHandoff）
+    private var fullUntil: Date?
     private var sending: Set<String> = []
     /// PC が受け付けなかった区切り（名前・大きさ）。この起動のあいだは送らない
     private var rejected: Set<String> = []
@@ -252,6 +254,11 @@ final class WatchPC: @unchecked Sendable {
         let publicKey = WatchKeychain.read(account: WatchKeychain.publicAccount)
         let homeKey = WatchKeychain.read()
         let busy = lock.withLock { publicBusyUntil.map { now < $0 } ?? false }
+        // 家の PC が満杯と言ったあいだは送らない（PC が言った秒数だけ。上限 10 分・仮。s79 の 33-20）
+        if lock.withLock({ fullUntil.map { now < $0 } ?? false }) {
+            Self.remember(Self.skipKey, "家の PC が満杯（少し待つ）")
+            return false
+        }
         // 直接送るがオフでも、溜まり続けて時計が自分で送り直したあとの 30 分（仮）は試す（2026-11-24。s24 の 急6。S24WatchRescue）
         let direct = S24Watch.directNow(stored: defaults.object(forKey: WatchDelivery.directKey) as? Bool ?? false,
                                         rescueOn: S24Watch.rescueOn,
@@ -318,6 +325,8 @@ final class WatchPC: @unchecked Sendable {
                                                         sampleNoVoice: WatchSender.isNoVoiceSample(fileName))
             // 音の大きさの要約（確4）とその区切りの組（確24）（2026-11-22。s22。無ければ付けない）
             + S22WatchSide.queryExtras(fileName)
+            // 時計が充電中に録った区切りの印（手首に無いので、本人の声が入っていないかもしれない。s79 の 33-24）
+            + (S79WatchSide.wasCharging(fileName) ? [URLQueryItem(name: S79PCHandoff.chargeKey, value: "1")] : [])
         guard let target = components?.url else {
             release(fileName)
             return false
@@ -326,18 +335,25 @@ final class WatchPC: @unchecked Sendable {
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
-        let task = session.uploadTask(with: request, from: body) { [weak self] _, response, error in
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let task = session.uploadTask(with: request, from: body) { [weak self] data, response, error in
+            let http = response as? HTTPURLResponse
+            let status = http?.statusCode ?? 0
+            // 満杯（503）で「何秒後に来て」が付いていたら、それまで送らない（s79 の 33-20）
+            let full = S79PCHandoff.fullUntil(status: status, header: http?.value(forHTTPHeaderField: "Retry-After"),
+                                              body: data, now: .now)
             // 届かなかった理由を残す（2026-11-10）
             let code = error.map { ($0 as? URLError)?.code.rawValue ?? -1 }
             if let text = WatchDelivery.directFailText(status: status, urlErrorCode: code, isPublic: isPublic) {
                 Self.remember(Self.failKey, text, again: true)
             }
-            self?.finished(fileName, isPublic: isPublic, status: status, networkError: error != nil)
+            self?.finished(fileName, isPublic: isPublic, status: status, networkError: error != nil, fullUntil: full)
         }
         task.resume()
         return true
     }
+
+    /// いま PC に送っている途中の区切りの数（まとめ送りを小分けにするときに数える。s79 の 33-21）
+    var sendingCount: Int { lock.withLock { sending.count } }
 
     /// 送り始められなかった区切りを、送っている途中から外す
     private func release(_ fileName: String) {
@@ -347,7 +363,7 @@ final class WatchPC: @unchecked Sendable {
         }
     }
 
-    private func finished(_ fileName: String, isPublic: Bool, status: Int, networkError: Bool) {
+    private func finished(_ fileName: String, isPublic: Bool, status: Int, networkError: Bool, fullUntil full: Date? = nil) {
         let outcome = WatchDelivery.directOutcome(status: status, networkError: networkError, isPublic: isPublic)
         let wasCatchUp = lock.withLock { () -> Bool in
             sending.remove(fileName)
@@ -358,8 +374,9 @@ final class WatchPC: @unchecked Sendable {
                 lastFailure = nil
                 if mine { catchUpLeft = max(0, catchUpLeft - 1) }
             case .failed:
-                // 届かなかった（家の外・PC が止まっている・合言葉が違う・PC が混んでいる）ら、しばらく試さない
-                lastFailure = .now
+                // 届かなかった（家の外・PC が止まっている・合言葉が違う・PC が混んでいる）ら、しばらく試さない。
+                // 満杯で「何秒後に来て」と言われたときは、言われた時刻まで（10 分より短い。s79 の 33-20）
+                if let full { fullUntil = full } else { lastFailure = .now }
             case .busy:
                 publicBusyUntil = Date.now.addingTimeInterval(WatchDelivery.publicBusyWait)
             case .rejected:
@@ -402,6 +419,100 @@ final class WatchPC: @unchecked Sendable {
             guard let url = files.first(where: { $0.lastPathComponent == name }) else { continue }
             if send(url, lowPower: state.lowPower, battery: state.battery, charging: state.charging, catchUp: true) { return }
         }
+    }
+}
+
+// MARK: - s79（2026-12-13。追記 33。決まりは Shared/Audio/S79PCHandoff.swift・docs/s79-pc.md）
+
+extension WatchPC {
+    /// 「持っている？」「生きている」を聞く道と合言葉（区切りを送る道と同じ。always なら、直接送るがオフでも聞く）
+    private func s79Route(always: Bool, now: Date) -> (base: URL, isPublic: Bool, key: String)? {
+        let defaults = UserDefaults.standard
+        let publicKey = WatchKeychain.read(account: WatchKeychain.publicAccount)
+        let homeKey = WatchKeychain.read()
+        let busy = lock.withLock { publicBusyUntil.map { now < $0 } ?? false }
+        let direct = always || (defaults.object(forKey: WatchDelivery.directKey) as? Bool ?? false)
+        guard let route = WatchDelivery.directRoute(
+            direct: direct, publicURL: defaults.string(forKey: WatchDelivery.publicURLKey), hasPublicKey: publicKey != nil,
+            publicUsable: !busy && !Self.publicRefused,
+            homeAddress: defaults.string(forKey: WatchDelivery.addressKey), hasHomeKey: homeKey != nil) else { return nil }
+        switch route {
+        case .publicRoute(let base):
+            guard let publicKey else { return nil }
+            return (base: base, isPublic: true, key: publicKey)
+        case .home(let base):
+            guard let homeKey else { return nil }
+            return (base: base, isPublic: false, key: homeKey)
+        }
+    }
+
+    /// 33-21: まとめて送る前に、家の PC がもう持っている区切りを聞く（10 分に 1 回まで・3 つより少なければ聞かない。数は仮）。
+    /// 聞いたら true（done は、答えが来たとき・届かなかったときに 1 回だけ呼ぶ）。聞かなかったら false（done は呼ばない）。
+    /// PC が持っていた区切りは「PC に届いた」と同じに覚える（PC には送り直さない。iPhone は PC から受け取れる）
+    func askHave(_ files: [URL], done: @escaping @Sendable () -> Void) -> Bool {
+        let defaults = UserDefaults.standard
+        let now = Date.now
+        let state = power?()
+        guard WatchDelivery.directAllowed(lowPower: state?.lowPower ?? false, battery: state?.battery,
+                                          charging: state?.charging ?? false, lastFailure: nil, now: now) else { return false }
+        // 送っている途中の区切りは聞かない（「ある」と返ると、途中で切れたときに届いたと覚えてしまう。2026-12-14 のレビュー）
+        let skip = lock.withLock { rejected.union(sending) }.union(Self.sentNames())
+        let watchZone = TimeZone.current
+        let phoneZone = defaults.string(forKey: WatchDelivery.phoneZoneKey).flatMap(TimeZone.init(identifier:)) ?? watchZone
+        var names: [String: String] = [:]
+        for url in files where !skip.contains(url.lastPathComponent) {
+            names[WatchDelivery.phoneName(url.lastPathComponent, watchZone: watchZone, phoneZone: phoneZone)] = url.lastPathComponent
+        }
+        let byPhoneName = names
+        guard S79PCHandoff.haveDue(on: defaults.object(forKey: S79PCHandoff.haveOnKey) as? Bool ?? true, count: byPhoneName.count,
+                                   lastAsked: defaults.double(forKey: S79PCHandoff.haveAskedKey), now: now),
+              let found = s79Route(always: false, now: now) else { return false }
+        let asked = S79PCHandoff.haveNames(Array(byPhoneName.keys))
+        guard let url = S79PCHandoff.haveURL(base: found.base, isPublic: found.isPublic, names: asked) else { return false }
+        defaults.set(now.timeIntervalSince1970, forKey: S79PCHandoff.haveAskedKey)
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("Bearer \(found.key)", forHTTPHeaderField: "Authorization")
+        let isPublic = found.isPublic
+        session.dataTask(with: request) { [weak self] data, response, _ in
+            if (response as? HTTPURLResponse)?.statusCode == 200 {
+                let have = S79PCHandoff.parseHave(data, asked: asked)
+                for name in have {
+                    if let file = byPhoneName[name] { self?.noteSent(file, isPublic: isPublic) }
+                }
+                if !have.isEmpty { S79WatchSide.countHave(have.count) }
+            }
+            done()
+        }.resume()
+        return true
+    }
+
+    /// 33-13: 「生きている」を家の PC へ（30 分に 1 回・仮。溜めている間・直接送るがオフの間も送る。1 回 200 バイトほど）。
+    /// 録音を止めたときは、すぐ 1 回（PC に見張りをやめてもらう）。PC の答えで、小分けの数と「持っている？」を聞くかも受け取る
+    func alive(wanted: Bool, holding: Bool, unsent: Int, battery: Double?, now: Date = .now) {
+        let defaults = UserDefaults.standard
+        guard S79PCHandoff.aliveDue(wanted: wanted, lastWanted: defaults.object(forKey: S79PCHandoff.aliveStateKey) as? Bool,
+                                    lastSent: defaults.double(forKey: S79PCHandoff.aliveSentKey),
+                                    offUntil: defaults.double(forKey: S79PCHandoff.aliveOffUntilKey), now: now),
+              let found = s79Route(always: true, now: now),
+              let url = S79PCHandoff.aliveURL(base: found.base, isPublic: found.isPublic, wanted: wanted, holding: holding,
+                                              unsent: unsent, battery: battery) else { return }
+        // 送り始めた時刻を覚える（届かなくても、次は 25 分後。電池のため）
+        defaults.set(now.timeIntervalSince1970, forKey: S79PCHandoff.aliveSentKey)
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 12
+        request.setValue("Bearer \(found.key)", forHTTPHeaderField: "Authorization")
+        session.dataTask(with: request) { data, response, _ in
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            let defaults = UserDefaults.standard
+            defaults.set(wanted, forKey: S79PCHandoff.aliveStateKey)
+            let reply = S79PCHandoff.parseAlive(data)
+            if reply.watching == false {
+                defaults.set(Date.now.timeIntervalSince1970 + S79PCHandoff.aliveOffFor, forKey: S79PCHandoff.aliveOffUntilKey)
+            }
+            if let window = reply.window { defaults.set(window, forKey: S79PCHandoff.windowKey) }
+            if let have = reply.have { defaults.set(have, forKey: S79PCHandoff.haveOnKey) }
+        }.resume()
     }
 }
 
