@@ -257,12 +257,25 @@ enum ShopGuess {
             var why: [String] = []
             if let name = c.name {
                 let keys = nameKeys(name)
+                // 「昨日行った」「次に行こう」「行かない」のような、今いる話ではない言い方の近くだけに名前が出たら、点を弱める
+                // （+3 → +1・+2 → +0.5。幅と点は仮。2026-12-14 のレビュー。R1214Rules.swift）
                 if !said.isEmpty, let first = keys.first, !generic.contains(first), said.contains(first) {
-                    s += 3
-                    why.append("会話に名前")
+                    if R1214.mentionIsElsewhere(said: said, key: first) {
+                        s += 1
+                        why.append("会話に名前（別の時の話かも）")
+                    } else {
+                        s += 3
+                        why.append("会話に名前")
+                    }
                 } else if !said.isEmpty, keys.dropFirst().contains(where: { said.contains($0) }) {
-                    s += 2
-                    why.append("会話に名前の一部")
+                    let heard: [String] = keys.dropFirst().filter { said.contains($0) }
+                    if heard.allSatisfy({ R1214.mentionIsElsewhere(said: said, key: $0) }) {
+                        s += 0.5
+                        why.append("会話に名前の一部（別の時の話かも）")
+                    } else {
+                        s += 2
+                        why.append("会話に名前の一部")
+                    }
                 }
                 if known.contains(normalize(name)) {
                     s += 1

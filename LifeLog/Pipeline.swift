@@ -53,7 +53,8 @@ final class Pipeline {
         didSet { UserDefaults.standard.set(correctionOn, forKey: "correct") }
     }
     /// 直前の区切りの終わり（iPhone・時計それぞれ）。次の区切りの頭の文脈として使う。
-    @ObservationIgnored private var lastTranscript: [Bool: (end: Date, text: String)] = [:]
+    /// 録音の時刻で「直前」を選ぶため、最近の数区切りを覚える（2026-12-14 のレビュー。R1214Rules.swift）
+    @ObservationIgnored private var lastTranscript: [Bool: R1214Recent<String>] = [:]
     /// 両方で録っていたら、聞き取りの良いほうを選ぶ
     @ObservationIgnored private let merger = Merger()
     /// 時計が録音中か（時計が知らせてくる）
@@ -176,7 +177,7 @@ final class Pipeline {
     /// 登録した言葉の、最近の出方の点（聞き取りに渡す順を決める。2026-11-10。WordHeat.swift）
     let wordHeat = WordHeat()
     /// 直前の区切りで聞こえた、名前のある人（iPhone・時計それぞれ）。次の区切りのヒントに、その人の言葉を使う
-    @ObservationIgnored private var recentPeople: [Bool: (end: Date, names: [String])] = [:]
+    @ObservationIgnored private var recentPeople: [Bool: R1214Recent<[String]>] = [:]
     /// ほかのアプリ（AUDAY など）の音声の取り込み
     let importer = AudioImporter()
     /// 待機モード：アプリを裏で起こしておき、時計から届いた区切りをすぐ処理する
@@ -1832,6 +1833,20 @@ final class Pipeline {
         }
     }
 
+    /// 先頭の区切りが PC 待ちで止まったとき、後ろの区切り（数個まで）の答えがもうできていれば、端末の中に置いておく（r1214）
+    private func keepLaterPCResults(after url: URL, in ordered: [URL]) async {
+        guard homePC.shouldTry, HomePC.acceptsJobs else { return }
+        let names = R1214.laterNames(after: url.lastPathComponent, in: ordered.map(\.lastPathComponent),
+                                     has: { PCResults.has($0) }, skip: { self.ledger.isPCFirst($0) })
+        for name in names {
+            if Task.isCancelled { return }
+            if case .done(let data) = await homePC.peekJob(name) {
+                PCResults.save(data, name: name)
+                Tally.add("r1214.job.keptLater")
+            }
+        }
+    }
+
     /// 溜まっている区切りを処理する。失敗や中断で途中でやめたら false。
     private func drainQueue() async -> Bool {
         await conversations.repairBrokenLines()
@@ -1876,7 +1891,10 @@ final class Pipeline {
                 // PC から受け取って置いておいた答えと、その区切りの「仮」は、もう要らない（2026-11-07）
                 finishedChunk(url.lastPathComponent)
             } catch is PCJobDeferred {
-                // 家の PC がまだ文字にしている。次の機会（時計の合図・開いたとき）に続ける
+                // 家の PC がまだ文字にしている。次の機会（時計の合図・開いたとき）に続ける。
+                // PC は混んでいると新しい区切りから文字にするので、後ろの区切りの答えができていれば端末の中に置いておく
+                // （次の回に PC に聞かずに使う。記録に入れる順は今までどおり録音の順。2026-12-14 のレビュー）
+                await keepLaterPCResults(after: url, in: ordered)
                 return false
             } catch where Self.isBrokenAudio(error) {
                 // 開けても中身が途中で切れている区切り
@@ -3305,11 +3323,15 @@ final class Pipeline {
         // 20分たっても終わらない区切りは待たずに、今までどおりその場で頼む
         // 待ち合わせの返事などで、答えをもう受け取って端末の中に置いてあれば、PC に聞かずに使う（版 8。2026-11-07）
         var jobLines: [HomePC.Line]? = homePC.cachedJob(url.lastPathComponent)
+        /// PC の列で 20 分より長く待っている（その場で頼み直すときは、列に残った同じ仕事を先に消す。r1214）
+        var jobTakenOver = false
         if jobLines == nil, homePC.shouldTry, HomePC.acceptsJobs {
             switch await homePC.jobState(url.lastPathComponent) {
             case .done(let lines):
                 jobLines = lines
-            case .pending(let since) where Date.now.timeIntervalSince(since) < 20 * 60:
+            case .pending(let since) where Date.now.timeIntervalSince(since) >= R1214.jobTakeOverAfter:
+                jobTakenOver = true
+            case .pending(let since) where Date.now.timeIntervalSince(since) < R1214.jobTakeOverAfter:
                 if UIApplication.shared.applicationState == .active {
                     // 待った時間は、自己点検の「処理」の時間と分けて数える（2026-11-07。RunClock.swift）
                     let waitStart = Date.now
@@ -3351,7 +3373,10 @@ final class Pipeline {
         // 声がほとんど無い区切り：重い文字起こしはしない（端末内で聞き取れた文は、確かめたほうがよい行として残す）
         let silent = (voiceSeconds ?? 1) < 0.5
         // 端末内では何も聞き取れなくても、はっきり声がしていれば Haas-ja で聞き取る（小さな声の取りこぼしを減らす）
-        guard !local.isEmpty || (voiceSeconds ?? 0) >= 3 else {
+        // 家の PC の文字がもう届いていれば、短い「はい」などでも PC の文字を使う（前は PC の結果を見る前に空で終えていた。
+        // 声がほとんど無い区切りは今までどおり。2026-12-14 のレビュー。R1214Rules.swift）
+        let pcTextReady = R1214.pcHasText(jobLines?.map(\.text))
+        guard !R1214.endsAsQuiet(localEmpty: local.isEmpty, voiceSeconds: voiceSeconds, pcHasText: pcTextReady) else {
             // 声の無い夜の区切りも、いびき・せきだけ数える（充電中だけ。2026-11-25。s26 の 集3。S26ABook.swift）
             await S26ABodySounds.shared.quietChunk(url, start: start, night: sleep.inWindow(start))
             return []
@@ -3361,7 +3386,8 @@ final class Pipeline {
         var entryEnds: [TimeInterval?] = local.map { $0.end > $0.offset ? $0.end : nil }
         lastEngine = "端末内"
         // 同じ機器の直前の区切りから続いているなら、その終わりの文を文脈として渡す
-        let previous = lastTranscript[fromWatch].flatMap { start.timeIntervalSince($0.end) < 90 ? $0.text : nil }
+        // 録音の時刻で直前の区切りを選ぶ（あとの時刻の区切り・負の差は使わない。少しの重なりだけ許す。r1214）
+        let previous = lastTranscript[fromWatch]?.before(start, within: 90)
         // 聞こえた文から話題を見つけ、その話題の言葉も聞き取りと直しのヒントにする
         let topics = vocabulary.activeTopics(hearing: local.map(\.text).joined() + (previous ?? ""), at: start)
         // その時間の予定の名前と参加者も、聞き取りのヒントにする
@@ -3375,7 +3401,7 @@ final class Pipeline {
         // 「さいとうさん」のように呼ばれた名前は、読みが同じ連絡先の人の書き方（「齋藤」など）をヒントにする
         let contactWords = await contacts.mentioned(in: local.map(\.text) + [previous ?? ""])
         // 直前の区切りで聞こえた人と、よく話す言葉（「人ごとの言葉」）
-        let personWords = recentPeople[fromWatch].flatMap { start.timeIntervalSince($0.end) < 600 ? $0.names : nil }
+        let personWords: [String] = recentPeople[fromWatch]?.before(start, within: 600)
             .map { wordStats.hints(for: $0) } ?? []
         // 呼ばれた名前と話題の言葉は場所の言葉より具体的なので先に置く（Whisper のヒントは先頭の30語まで）
         var seenWords = Set<String>()
@@ -3396,6 +3422,12 @@ final class Pipeline {
                 asleep = await sleep.isAsleep(from: start, to: start.addingTimeInterval(duration), motion: motion)
             }
         }
+        // PC の文字だけで先へ進んだ区切りでも、寝ているあいだは今までどおり空で終える（PC の文字は使わず、いびき・せきだけ数える）
+        if asleep, local.isEmpty, (voiceSeconds ?? 0) < 3 {
+            await S26ABodySounds.shared.quietChunk(url, start: start, night: sleep.inWindow(start))
+            return []
+        }
+        if pcTextReady, local.isEmpty { Tally.add("r1214.pcTextOnly") }
         if asleep { lastEngine = "端末内（睡眠中）" }
         if silent, !asleep { lastEngine = "端末内（声がほとんど無い区切り）" }
         // Haas-ja に渡す区間：声のある区間（VAD が使えなければ、端末内で聞き取れた区間）
@@ -3427,6 +3459,12 @@ final class Pipeline {
             // PC が切れているときや届かないときは、この区切りはほかの方法で
             var fromJob: [HomePC.Line]? = jobLines
             if fromJob == nil {
+                // 20 分たっても PC の列で待っている区切りをその場で頼むときは、列の同じ仕事を先に消す
+                // （前は列にも残り、同じ音声を PC が 2 回文字にしていた。2026-12-14 のレビュー）
+                if jobTakenOver {
+                    await homePC.deleteJob(url.lastPathComponent)
+                    Tally.add("r1214.job.takeOver")
+                }
                 fromJob = try? await SpanClock.time("pc.transcribe") {
                     try await homePC.transcribe(url, segments: haasSegments, hints: keywords, previous: previous, noisy: noisy)
                 }
@@ -3649,8 +3687,8 @@ final class Pipeline {
         }
         if !heardTopics.isEmpty { lastEngine += "・話題: " + heardTopics.map(\.name).joined(separator: "、") }
         if fromWatch { lastEngine += "（時計）" }
-        lastTranscript[fromWatch] = (start.addingTimeInterval(duration),
-                                     String(entries.map { $0.text }.joined().suffix(200)))
+        lastTranscript[fromWatch, default: R1214Recent()].add(start: start, end: start.addingTimeInterval(duration),
+                                                             value: String(entries.map { $0.text }.joined().suffix(200)))
         // 行ごとの確からしさ（0〜1）。2つの聞き取りの合い方と、クラウドの自信の低いほう。分からなければ nil
         let confidence: [Double?] = entries.indices.map { i in
             // 声がほとんど無い区切りで書いた行は、確かめたほうがよい行にする
@@ -3700,7 +3738,7 @@ final class Pipeline {
             && !segment.name.hasPrefix("人物") && !heardPeople.contains(segment.name) {
             heardPeople.append(segment.name)
         }
-        recentPeople[fromWatch] = (start.addingTimeInterval(duration), heardPeople)
+        recentPeople[fromWatch, default: R1214Recent()].add(start: start, end: start.addingTimeInterval(duration), value: heardPeople)
         // 周りの人の声や、寝ているあいだの短い文・小さな声を外す（外した行は「消した行」に残す）
         let ends = entries.indices.map { i in i + 1 < offsets.count ? offsets[i + 1] : max(duration, offsets[i]) }
         let spans = entries.indices.map { (start: offsets[$0], end: ends[$0]) }
@@ -3799,7 +3837,7 @@ final class Pipeline {
         }
         // 聞き取りと直しのヒント（transcribe と同じ選び方。端末内の聞き取りの代わりに PC の文を使う）
         let texts = entries.map { $0.text }
-        let previous = lastTranscript[true].flatMap { start.timeIntervalSince($0.end) < 90 ? $0.text : nil }
+        let previous = lastTranscript[true]?.before(start, within: 90)
         let placeWords = keywords(for: context)
         let topics = vocabulary.activeTopics(hearing: texts.joined() + (previous ?? ""), at: start)
         let event = calendar.events(from: start, to: end).first
@@ -3808,7 +3846,7 @@ final class Pipeline {
         let todayWords = dayWords(at: start)
         let placeTalkWords = places.quickName(at: start).map { wordStats.hints(forPlace: $0) } ?? []
         let contactWords = await contacts.mentioned(in: texts + [previous ?? ""])
-        let personWords = recentPeople[true].flatMap { start.timeIntervalSince($0.end) < 600 ? $0.names : nil }
+        let personWords: [String] = recentPeople[true]?.before(start, within: 600)
             .map { wordStats.hints(for: $0) } ?? []
         var seenWords = Set<String>()
         let hintWords = (meetingWords + contactWords + topics.flatMap(\.words) + personWords + eventWords + todayWords
@@ -3871,7 +3909,8 @@ final class Pipeline {
             engine += "＋補正"
         }
         lastEngine = engine + "・音声より先に記録へ（時計）"
-        lastTranscript[true] = (end, String(entries.map { $0.text }.joined().suffix(200)))
+        lastTranscript[true, default: R1214Recent()].add(start: start, end: end,
+                                                        value: String(entries.map { $0.text }.joined().suffix(200)))
         // 仕事と仕事以外の行・登録した言葉の先回りを数える（数だけ。2026-11-10）
         tallyWritten(texts: entries.map { $0.text }, confidence: agreement,
                      fixedLines: rewrittenBy.filter { $0.contains("登録した書き方") }.count,
@@ -4151,7 +4190,7 @@ final class Pipeline {
     /// この区切りにいそうな人（名前のある人だけ。自分は除く）：直前10分の区切りで聞こえた人と、前後15分の予定の出席者
     private func expectedSpeakers(at start: Date, fromWatch: Bool) -> Set<String> {
         var names: [String] = []
-        if let recent = recentPeople[fromWatch], start.timeIntervalSince(recent.end) < 600 { names += recent.names }
+        if let recent = recentPeople[fromWatch]?.before(start, within: 600) { names += recent }
         names += calendar.events(from: start.addingTimeInterval(-900), to: start.addingTimeInterval(900)).flatMap(\.attendees)
         // 会議モードの会議の参加者
         names += MeetingMode.session(at: start)?.attendees ?? []

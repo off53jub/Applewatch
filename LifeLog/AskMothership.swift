@@ -56,25 +56,27 @@ struct MothershipAnswer: Decodable, Equatable {
 
     var found: Bool
     var answer: String
+    /// もとにした記録（新しい PC では、AI の番号を確かめられたものだけ）
     var sources: [Source]
+    /// 関連しそうな記録（新しい PC の "related"。答えがあって確かめられる番号が 1 つも無いときだけ入る。古い PC には無い）
+    var related: [Source]
     var snippets: Int
 
-    enum CodingKeys: String, CodingKey { case found, answer, sources, searched }
+    enum CodingKeys: String, CodingKey { case found, answer, sources, related, searched }
     private enum SearchedKeys: String, CodingKey { case snippets }
 
-    init(found: Bool, answer: String, sources: [Source], snippets: Int) {
+    init(found: Bool, answer: String, sources: [Source], related: [Source] = [], snippets: Int) {
         self.found = found
         self.answer = answer
         self.sources = sources
+        self.related = related
         self.snippets = snippets
     }
 
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        found = (try? c.decodeIfPresent(Bool.self, forKey: .found)) ?? false
-        answer = try c.decode(String.self, forKey: .answer)
+    /// 出典の並びを読む（読めない行は飛ばす。キーが無い・配列でなければ空）
+    private static func rows(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> [Source] {
         var list: [Source] = []
-        if var rows = try? c.nestedUnkeyedContainer(forKey: .sources) {
+        if var rows = try? c.nestedUnkeyedContainer(forKey: key) {
             while !rows.isAtEnd {
                 if let row = try? rows.decode(Source.self) {
                     list.append(row)
@@ -83,7 +85,18 @@ struct MothershipAnswer: Decodable, Equatable {
                 }
             }
         }
-        sources = list
+        return list
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        answer = try c.decode(String.self, forKey: .answer)
+        sources = Self.rows(c, .sources)
+        related = Self.rows(c, .related)
+        // found が bool でない（直す前の PC の null・オブジェクト）ときは、出典や答えの本文から読む（2026-12-14 のレビュー。R1214Rules.swift）。
+        // 出典の中の知らないキー（音声の場所 audio など）は読まずに飛ばす
+        let flag: Bool? = try? c.decodeIfPresent(Bool.self, forKey: .found)
+        found = R1214.mothershipFound(flag: flag, answer: answer, sourceCount: sources.count + related.count)
         let searched = try? c.nestedContainer(keyedBy: SearchedKeys.self, forKey: .searched)
         snippets = (try? searched?.decodeIfPresent(Int.self, forKey: .snippets)) ?? 0
     }
@@ -168,6 +181,21 @@ struct MothershipAnswerSections: View {
                         Text(source.text)
                     }
                 }
+            }
+        }
+        // AI の番号を確かめられなかったときの候補（答えの根拠とは分けて出す。2026-12-14 のレビュー）
+        if !answer.related.isEmpty {
+            Section {
+                ForEach(answer.related) { source in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(source.caption).font(.caption).foregroundStyle(LL.dim)
+                        Text(source.text)
+                    }
+                }
+            } header: {
+                Text("関連しそうな記録（家の PC）")
+            } footer: {
+                Text("答えがどの記録をもとにしたかは確かめられませんでした。近い記録を並べています。")
             }
         }
     }
