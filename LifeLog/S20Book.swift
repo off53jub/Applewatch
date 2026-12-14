@@ -76,7 +76,9 @@ final class S20Book {
     /// いま見せるもの
     /// 「同じ人か」は設定でだけ出す（取り決め C4）・答えで直る行の多い順（2026-11-24。s24 の 当1・減2。S24Rules.swift）
     func openItems(now: Date = .now) -> [ReviewItem] {
-        let visible = ReviewRules.visible(review?.items ?? [], answered: Set(answered.keys), later: later, now: now)
+        // 2 人が混ざった声を分けたら、元の声の問いを外し、分けた 2 つの声の問いを足す（2026-12-15。R1215VSplit.swift）
+        let all = R1215VBook.shared.merged(review?.items ?? [])
+        let visible = ReviewRules.visible(all, answered: Set(answered.keys), later: later, now: now)
         // 母艦の daily_max があれば、母艦の順のまま・1 日にその数まで（今日答えた・「あとで」にした分は引く。2026-11-28。s37 の K37-2）
         if let cap = S37AReview.dailyMax(review) {
             let today = ReviewRules.dayKey(now)
@@ -92,6 +94,23 @@ final class S20Book {
         return S33ACap.take(.review, S26VVoice.order(kept))
     }
 
+    /// 名前の無い声の「この声は誰？」で、まだ答えていないもの（1 日の上限なし。人の画面から開く。2026-12-15）
+    func openVoiceAsks(now: Date = .now) -> [ReviewItem] {
+        let all = R1215VBook.shared.merged(review?.items ?? [])
+        return ReviewRules.visible(all, answered: Set(answered.keys), later: later, now: now).filter(S26VVoice.isVoiceAsk)
+    }
+
+    /// id の問い（母艦の列か、端末の中で作った問い）
+    func item(_ id: String) -> ReviewItem? {
+        review?.items?.first { $0.id == id } ?? R1215VBook.shared.local(id)
+    }
+
+    /// 答えずに列から外す・戻す（「2 人以上が混ざっている」を押したとき。母艦へは送らない。2026-12-15）
+    func setHandledLocally(_ id: String, _ on: Bool, now: Date = .now) {
+        answered[id] = on ? ReviewRules.dayKey(now) : nil
+        UserDefaults.standard.set(answered, forKey: Self.answeredKey)
+    }
+
     /// 確かめ待ちの数（「今日」・時計の文字盤に出す）
     var waitingCount: Int { openItems().count }
 
@@ -100,7 +119,10 @@ final class S20Book {
     /// 答える（yes・no・選んだもの・文）。答えは母艦へ送る列にためる
     func answer(_ item: ReviewItem, _ value: String, now: Date = .now) {
         guard let body = ReviewRules.answerBody(id: item.id, answer: value, at: now) else { return }
-        MothershipOutbox.enqueue(path: "feedback", body: body, now: now)
+        // 端末の中で作った問い（分けた声。2026-12-15）は母艦が知らないので送らない
+        if !item.id.hasPrefix(R1215VRules.localPrefix) {
+            MothershipOutbox.enqueue(path: "feedback", body: body, now: now)
+        }
         answered[item.id] = ReviewRules.dayKey(now)
         later[item.id] = nil
         trimAnswered(now: now)
@@ -200,6 +222,8 @@ final class S20Book {
     nonisolated static let feedNames = ["reviewq", "featcheck", "devchecks", "holidaytags"]
 
     func refresh(_ pc: HomePC, force: Bool = false) async {
+        // 2 人が混ざった声を分ける案（家の PC の GET /voice-split。10 分に 1 回まで。2026-12-15）
+        if let pipeline = PushWake.pipeline { await R1215VBook.shared.refresh(pipeline, force: force) }
         guard !fetching else { return }
         guard Self.feedNames.contains(where: { pc.features.contains($0) }) else { return }
         if !force, let fetchedAt, Date.now.timeIntervalSince(fetchedAt) < Self.every { return }

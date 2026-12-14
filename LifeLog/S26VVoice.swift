@@ -241,6 +241,8 @@ struct S26VVoiceBlock: View {
             ForEach(Array(S26VVoice.notes(item).enumerated()), id: \.offset) { _, note in
                 Text(note).font(.caption2).foregroundStyle(LL.dim)
             }
+            // 2026-12-15: 「2 人以上が混ざっている」（家の PC に分けてもらう。R1215VViews.swift）
+            R1215VMixedButton(item: item)
         }
         .task(id: item.id) {
             local = []

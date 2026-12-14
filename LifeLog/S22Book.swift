@@ -154,7 +154,7 @@ enum S22Book {
         guard HomeFeeds.isID(id), ["yes", "no", "unsure"].contains(value) else { return }
         let book = S20Book.shared
         guard book.answered[id] == nil else { return }
-        let known: ReviewItem? = book.review?.items?.first(where: { $0.id == id })
+        let known: ReviewItem? = book.item(id)  // 端末の中で作った問い（分けた声。2026-12-15）も
         let item = known ?? ReviewItem(id: id, kind: "", question: "", answer: "yesno")
         book.answer(item, value)
         Tally.add("s22.review." + source)
