@@ -5,6 +5,8 @@ import SwiftUI
 /// 1日の正本（2026-11-15。強化案 57）。母艦が PLAUD の文を土台に、アプリの行から話し手と時刻を重ねて1本にしたもの
 /// （母艦の scripts/Build-Canonical.py。形の正本は母艦の docs/scripts.md）。家の PC の GET /canonical?day=（features の "canonical"）で
 /// 読み、1日の画面（DayView）の「正本で見る」で見せる。読むだけ（アプリの記録は変えない）。日ごとに端末に写しを置く（同期しない）。
+/// 2026-12-14（外部レビュー 2 回目）: 母艦の印（食い違い・補足候補・話し手の保留・票の数）も読む。正本の行は見せるだけで、
+/// 約束・TODO を作る道（iPhone・家の PC）はこの行を使っていない（使うようにするときは、食い違いの印のある行を確定にしない）。
 
 struct CanonicalLine: Codable, Equatable, Identifiable {
     /// 並びの番号（同じ時刻の行もあるので）
@@ -18,16 +20,31 @@ struct CanonicalLine: Codable, Equatable, Identifiable {
     var speakerHow: String? = nil
     var plaudSpeaker: String? = nil
     var text: String
+    /// 母艦の印（2026-12-14 外部レビュー 2 回目。どれも無ければ nil）。
+    /// 要の言葉（時刻・日付・数字・否定・人）が食い違う相手の行の時刻（conflict_with）とわけ（conflict_why）。
+    /// 印のある行は、どちらが正しいか決めていない（約束・TODO の確定に使わない）
+    var conflictWith: [String]? = nil
+    var conflictWhy: [String]? = nil
+    /// PLAUD の発話の近くでアプリだけが拾った別の文（補足の候補。near_plaud）
+    var nearPlaud: Bool? = nil
+    /// 確かさの低い 1 票だけなので、話し手を付けなかった（speaker_held）
+    var speakerHeld: Bool? = nil
+    /// 話し手を支えた行の数（speaker_votes）
+    var speakerVotes: Int? = nil
 
     var isPlaud: Bool { source == "plaud" }
 
-    /// 話し手の出し方（推定は「?」をつける）
+    /// 食い違いの印があるか
+    var hasConflict: Bool { !(conflictWith ?? []).isEmpty }
+
+    /// 話し手の出し方（推定は「?」をつける。話し手を保留した行はそう書く）
     var who: String {
         if let speaker {
             return speakerHow == "turn" ? speaker + "?" : speaker
         }
-        if let plaudSpeaker { return "PLAUD " + plaudSpeaker }
-        return "話し手不明"
+        let held = speakerHeld == true
+        if let plaudSpeaker { return "PLAUD " + plaudSpeaker + (held ? "（保留）" : "") }
+        return held ? "話し手は保留" : "話し手不明"
     }
 }
 
@@ -69,7 +86,18 @@ enum CanonicalRules {
         var speaker_how: LossyRow<String>?
         var plaud_speaker: LossyRow<String>?
         var text: String?
+        // 2026-12-14: 母艦の印（省けるキー。形が違えば読まない）
+        var conflict_with: LossyRow<[LossyRow<String>]>?
+        var conflict_why: LossyRow<[LossyRow<String>]>?
+        var near_plaud: LossyRow<Bool>?
+        var speaker_held: LossyRow<Bool>?
+        var speaker_votes: LossyRow<Int>?
     }
+
+    /// 食い違いの相手の時刻・わけの数の上限（PC の canonical.CONFLICT_MAX と同じ）
+    static let conflictLimit = 6
+    /// 食い違いの印の、正本の行に出す短い 1 行
+    static let conflictMark = "時刻に別の記録あり"
 
     private struct RawDay: Decodable {
         var available: Bool?
@@ -104,10 +132,45 @@ enum CanonicalRules {
             line.speaker = MothershipFeeds.cut(r.speaker?.value, 20)
             if let how = r.speaker_how?.value, hows.contains(how), line.speaker != nil { line.speakerHow = how }
             line.plaudSpeaker = MothershipFeeds.cut(r.plaud_speaker?.value, 20)
+            readMarks(r, into: &line)
             lines.append(line)
             if lines.count >= lineLimit { break }
         }
         return CanonicalDay(day: day, generated_at: raw.generated_at, lines: sortedByTime(lines))
+    }
+
+    /// 母艦の印を読む（形の合うものだけ）
+    private static func readMarks(_ r: RawLine, into line: inout CanonicalLine) {
+        var others: [String] = []
+        for t in r.conflict_with?.value ?? [] {
+            if let t = t.value, isClock(t), t != line.time, !others.contains(t) { others.append(t) }
+        }
+        if !others.isEmpty {
+            line.conflictWith = Array(others.prefix(conflictLimit))
+            var whys: [String] = []
+            for w in r.conflict_why?.value ?? [] {
+                if let w = MothershipFeeds.cut(w.value, 8), !whys.contains(w) { whys.append(w) }
+            }
+            if !whys.isEmpty { line.conflictWhy = Array(whys.prefix(conflictLimit)) }
+        }
+        if r.near_plaud?.value == true { line.nearPlaud = true }
+        if r.speaker_held?.value == true, line.speaker == nil { line.speakerHeld = true }
+        if let votes = r.speaker_votes?.value, votes > 0, line.speaker != nil { line.speakerVotes = votes }
+    }
+
+    /// 食い違いの印のある行の相手（印の時刻の行。その中にこちらの時刻を印に持つ行があれば、それだけ）
+    static func partners(of line: CanonicalLine, in lines: [CanonicalLine]) -> [CanonicalLine] {
+        guard let times = line.conflictWith, !times.isEmpty else { return [] }
+        let at = lines.filter { $0.id != line.id && times.contains($0.time) }
+        let mutual = at.filter { ($0.conflictWith ?? []).contains(line.time) }
+        return mutual.isEmpty ? at : mutual
+    }
+
+    /// 正本の行に出す短い 1 行（印が無ければ nil）
+    static func conflictLabel(_ line: CanonicalLine) -> String? {
+        guard line.hasConflict else { return nil }
+        let why = (line.conflictWhy ?? []).joined(separator: "・")
+        return why.isEmpty ? conflictMark : conflictMark + "（" + why + "）"
     }
 
     /// 時刻の順（同じ時刻は元の並びのまま）。番号は並べたあとの順に振り直す
@@ -216,6 +279,8 @@ final class CanonicalBook {
 /// 1日の正本の1行
 struct CanonicalLineRow: View {
     let line: CanonicalLine
+    /// 食い違いの印の相手の行（印が無ければ空）
+    var partners: [CanonicalLine] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -223,11 +288,28 @@ struct CanonicalLineRow: View {
                 Text(line.time).font(.caption.monospacedDigit()).foregroundStyle(LL.dim)
                 Text(line.who).font(.caption.bold())
                 Spacer(minLength: 0)
+                if line.nearPlaud == true {
+                    Text("補足候補").font(.caption2).foregroundStyle(LL.dim)
+                }
                 Text(line.isPlaud ? "PLAUD" : "アプリ")
                     .font(.caption2)
                     .foregroundStyle(line.isPlaud ? LL.accent : LL.dim)
             }
             Text(line.text).font(.callout)
+            // 2026-12-14: 食い違う記録がある行は短い 1 行だけ。開くと 2 つの候補を並べる（どちらが正しいかは決めない）
+            if let label = CanonicalRules.conflictLabel(line) {
+                DisclosureGroup {
+                    ForEach([line] + partners) { candidate in
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(candidate.time + "　" + candidate.who + "　" + (candidate.isPlaud ? "PLAUD" : "アプリ"))
+                                .font(.caption2.monospacedDigit()).foregroundStyle(LL.dim)
+                            Text(candidate.text).font(.caption)
+                        }
+                    }
+                } label: {
+                    Text(label).font(.caption).foregroundStyle(LL.dim)
+                }
+            }
         }
         .padding(.vertical, 1)
     }
@@ -258,7 +340,7 @@ struct CanonicalDayView: View {
             ForEach(groups) { group in
                 Section(group.id + ":00") {
                     ForEach(group.lines) { line in
-                        CanonicalLineRow(line: line)
+                        CanonicalLineRow(line: line, partners: CanonicalRules.partners(of: line, in: value?.lines ?? []))
                     }
                 }
             }

@@ -3320,18 +3320,28 @@ final class Pipeline {
         let duration = Self.duration(of: url)
         // 裏で家の PC に送っておいた区切りなら、その結果を使う（2026-11-07）。PC がまだ文字にしている最中なら、
         // アプリを開いていれば2分まで待ち、裏にいるときは次の機会に回す（同じ区切りを PC に二重に頼まない）。
-        // 20分たっても終わらない区切りは待たずに、今までどおりその場で頼む
+        // 20分たっても PC の列で待っている区切りは、先に回してもらって待つ（PC が処理中なら待ち続ける。
+        // 頼み直すのは、先に回す口の無い古い PC か、先に回しても 1 時間（仮）待ったとき。2026-12-14 のレビュー 2 回目）
         // 待ち合わせの返事などで、答えをもう受け取って端末の中に置いてあれば、PC に聞かずに使う（版 8。2026-11-07）
         var jobLines: [HomePC.Line]? = homePC.cachedJob(url.lastPathComponent)
         /// PC の列で 20 分より長く待っている（その場で頼み直すときは、列に残った同じ仕事を先に消す。r1214）
         var jobTakenOver = false
         if jobLines == nil, homePC.shouldTry, HomePC.acceptsJobs {
-            switch await homePC.jobState(url.lastPathComponent) {
-            case .done(let lines):
-                jobLines = lines
-            case .pending(let since) where Date.now.timeIntervalSince(since) >= R1214.jobTakeOverAfter:
+            // 2026-12-14 のレビュー 2 回目: 待ち（queued）と処理中（working）を分けて見る。処理中は何分でも待ち、
+            // 待ちは PC に先に回してもらって待つ。頼み直すのは、PC の列から消せたと確かめられたときだけ（R1214BRules.swift）
+            let state = await homePC.jobState(url.lastPathComponent)
+            var plan = R1214B.jobPlan(state.status, waited: state.waited(now: .now),
+                                      canFront: homePC.features.contains("jobfront"))
+            if plan == .front {
+                if await homePC.frontJob(url.lastPathComponent) { Tally.add("r1214b.job.front") }
+                plan = .wait
+            }
+            switch plan {
+            case .use:
+                if case .done(let lines) = state { jobLines = lines }
+            case .takeOver:
                 jobTakenOver = true
-            case .pending(let since) where Date.now.timeIntervalSince(since) < R1214.jobTakeOverAfter:
+            case .wait:
                 if UIApplication.shared.applicationState == .active {
                     // 待った時間は、自己点検の「処理」の時間と分けて数える（2026-11-07。RunClock.swift）
                     let waitStart = Date.now
@@ -3461,16 +3471,34 @@ final class Pipeline {
             if fromJob == nil {
                 // 20 分たっても PC の列で待っている区切りをその場で頼むときは、列の同じ仕事を先に消す
                 // （前は列にも残り、同じ音声を PC が 2 回文字にしていた。2026-12-14 のレビュー）
+                // 2026-12-14 のレビュー 2 回目: 消すのは「待ち」のときだけ（?if=queued）。そのあいだに仕上がっていたら受け取り、
+                // 文字にし始めていたら待つ。消せたと確かめられない（通信が切れた）ときは頼み直さない
                 if jobTakenOver {
-                    await homePC.deleteJob(url.lastPathComponent)
-                    Tally.add("r1214.job.takeOver")
+                    let name = url.lastPathComponent
+                    let outcome = await homePC.deleteQueuedJob(name)
+                    Tally.add("r1214b.job.delete." + String(describing: outcome))
+                    if !R1214B.mayRequestAgain(outcome) {
+                        // 仕上がっていた答えを受け取る（jobState が端末の中に置く）。受け取れなければ次の機会に
+                        guard outcome == .done, case .done(let lines) = await homePC.jobState(name) else { throw PCJobDeferred() }
+                        fromJob = lines
+                        if R1214B.mayDeleteAfterUse(received: true, savedOnDevice: PCResults.has(name)) {
+                            Task { await homePC.deleteJob(name) }
+                        }
+                    } else {
+                        Tally.add("r1214.job.takeOver")
+                    }
                 }
-                fromJob = try? await SpanClock.time("pc.transcribe") {
-                    try await homePC.transcribe(url, segments: haasSegments, hints: keywords, previous: previous, noisy: noisy)
+                if fromJob == nil {
+                    fromJob = try? await SpanClock.time("pc.transcribe") {
+                        try await homePC.transcribe(url, segments: haasSegments, hints: keywords, previous: previous, noisy: noisy)
+                    }
                 }
             } else {
                 Tally.add("jobs.used")
-                Task { await homePC.deleteJob(url.lastPathComponent) }
+                // 使い終わった PC の答えは、受け取って端末の中に置けたときだけ PC から消す（2026-12-14 のレビュー 2 回目）
+                if R1214B.mayDeleteAfterUse(received: true, savedOnDevice: PCResults.has(url.lastPathComponent)) {
+                    Task { await homePC.deleteJob(url.lastPathComponent) }
+                }
             }
             if var lines = fromJob {
                 let ensemble = homePC.engineCount > 1

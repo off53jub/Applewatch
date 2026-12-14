@@ -334,6 +334,28 @@ def check_canonical() -> int:
                       f"GET /canonical: 形を確かめ、おかしな行（時刻・出どころ・空の文）を落とす（{len(got.get('lines', []))}）")
         failed += say(got["lines"][1]["speaker"] is None and got["lines"][1]["speaker_how"] is None,
                       "話し手の無い行は speaker_how も空")
+        plain = got["lines"][0]
+        failed += say(not any(k in plain for k in ("conflict_with", "conflict_why", "near_plaud", "speaker_held", "speaker_votes")),
+                      "母艦の印が無い行には印の項目を付けない")
+        marked = dict(data, lines=[
+            canonical_line(time="10:00:00", speaker=None, speaker_id=None, speaker_how=None, conflict_with=["10:00:08", "bad", "10:00:00"],
+                           conflict_why=["数字", "数字", 3], speaker_held=True),
+            canonical_line(time="10:00:08", speaker_votes=2, conflict_with=["10:00:00"], conflict_why=["数字"]),
+            canonical_line(time="10:00:20", source="app", clock="app", rec=None, speaker=None, speaker_id=None, speaker_how=None,
+                           plaud_speaker=None, near_plaud=True, speaker_votes=3),
+            canonical_line(time="10:00:30", conflict_with=[], conflict_why=["数字"], near_plaud="yes", speaker_held=True,
+                           speaker_votes=True)])
+        (base / canonical.FOLDER / f"{DAY2}.json").write_text(json.dumps(marked, ensure_ascii=False), encoding="utf-8")
+        rows = canonical.read_canonical(base, DAY2, today)["lines"]
+        a, b, c, d = rows
+        failed += say(a.get("conflict_with") == ["10:00:08"] and a.get("conflict_why") == ["数字"] and a.get("speaker_held") is True
+                      and b.get("conflict_with") == ["10:00:00"] and b.get("speaker_votes") == 2,
+                      f"母艦の食い違いの印（相手の時刻・わけ）・話し手の保留・票の数を通す（{a} / {b}）")
+        failed += say(c.get("near_plaud") is True and "speaker_votes" not in c,
+                      "補足の候補の印を通す・話し手の無い行に票の数は付けない")
+        failed += say(not any(k in d for k in ("conflict_with", "conflict_why", "near_plaud", "speaker_held", "speaker_votes")),
+                      f"形の違う印（空の相手・文字の真偽・話し手のある行の保留・真偽の票）は落とす（{d}）")
+        (base / canonical.FOLDER / f"{DAY2}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         far = canonical.read_canonical(base, "2025-12-01", today)
         none = canonical.read_canonical(base, DAY1, today)
         (base / canonical.FOLDER / f"{DAY1}.json").write_text(json.dumps(dict(data, day=DAY2)), encoding="utf-8")

@@ -716,10 +716,25 @@ final class HomePC {
     enum JobState {
         /// 結果が出ている
         case done([Line])
-        /// PC が受け付けて、まだ文字にしている（いつ受け付けたか）
-        case pending(Date)
+        /// PC が受け付けて、まだ文字にしている（いつ受け付けたか・待ちか処理中か送っている途中か。
+        /// 2026-12-14 のレビュー 2 回目: 前は待ちと処理中を同じに見ていた）
+        case pending(Date, R1214B.JobStatus)
         /// PC に無い（まだ届いていない・失敗した・消えた）
         case missing
+
+        var status: R1214B.JobStatus {
+            switch self {
+            case .done: return .done
+            case .pending(_, let status): return status
+            case .missing: return .missing
+            }
+        }
+
+        /// PC の列で待った長さ（待ちでなければ 0）
+        func waited(now: Date) -> TimeInterval {
+            if case .pending(let since, _) = self { return now.timeIntervalSince(since) }
+            return 0
+        }
     }
 
     /// 裏で送った区切りの様子（数秒で諦める）。
@@ -734,17 +749,20 @@ final class HomePC {
         let status = (got.1 as? HTTPURLResponse)?.statusCode ?? 0
         if status == 200 || status == 404 { PCSilence.noteContact() }  // 家の PC からの答え（2026-11-15）
         if status == 404, let since = PCJobUploader.stagedSince(name), Date.now.timeIntervalSince(since) < 30 * 60 {
-            return .pending(since)
+            return .pending(since, .staged)
         }
         guard status == 200, let reply = JobReply.decode(data) else { return .missing }
         if let timing = reply.timing { Latency.notePC(name, timing: timing) }
         switch reply.status {
         case "done":
             guard let result = reply.result else { return .missing }
+            // 受け取った答えは、まず端末の中に置く（PC から消すのは、ここに置けたあとだけ。2026-12-14 のレビュー 2 回目）
+            PCResults.save(data, name: name)
             let voiced = result.lines.reduce(0) { $0 + max(0, $1.end - $1.start) }
             return .done(accept(result, voiced: voiced))
         case "queued", "working":
-            return .pending(reply.queued_at.map { Date(timeIntervalSince1970: $0) } ?? .now)
+            return .pending(reply.queued_at.map { Date(timeIntervalSince1970: $0) } ?? .now,
+                            reply.status == "working" ? .working : .queued)
         default:
             return .missing
         }
@@ -807,6 +825,36 @@ final class HomePC {
               (got.1 as? HTTPURLResponse)?.statusCode == 200, !got.0.isEmpty else { return nil }
         PCSilence.noteContact()  // 家の PC からの答え
         return got.0
+    }
+
+    /// PC の列で待っている仕事を先に回してもらう（POST /jobs/<名前>/first。PC の "jobfront"。2026-12-14 のレビュー 2 回目）。
+    /// 印が付いたら true（待ち以外・知らない名前・つながらないときは false。どちらでも、このあとは待つ）
+    func frontJob(_ name: String) async -> Bool {
+        guard shouldTry, Self.acceptsJobs, var req = try? request("jobs/" + name + "/first") else { return false }
+        req.httpMethod = "POST"
+        let session = makeSession(timeout: 8)
+        defer { session.finishTasksAndInvalidate() }
+        guard let got = try? await session.data(for: req), (got.1 as? HTTPURLResponse)?.statusCode == 200 else { return false }
+        PCSilence.noteContact()
+        struct Reply: Decodable { let first: Bool? }
+        return (try? JSONDecoder().decode(Reply.self, from: got.0))?.first == true
+    }
+
+    /// 頼み直す前に、PC の列で待っている同じ仕事を消す（DELETE /jobs/<名前>?if=queued。2026-12-14 のレビュー 2 回目）。
+    /// PC は待ち・失敗だけを消し、処理中・でき上がりは 409 で残す（"if" を知らない古い PC は今までどおり消す）。
+    /// 通信が切れたら .failed（そのときは頼み直さない）
+    func deleteQueuedJob(_ name: String) async -> R1214B.DeleteOutcome {
+        guard var req = try? request("jobs/" + name), let url = req.url,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return .failed }
+        components.queryItems = [URLQueryItem(name: "if", value: "queued")]
+        req.url = components.url
+        req.httpMethod = "DELETE"
+        let session = makeSession(timeout: 8)
+        defer { session.finishTasksAndInvalidate() }
+        guard let got = try? await session.data(for: req) else { return R1214B.deleteOutcome(statusCode: nil, body: nil) }
+        let status = (got.1 as? HTTPURLResponse)?.statusCode
+        if status == 200 || status == 404 || status == 409 { PCSilence.noteContact() }
+        return R1214B.deleteOutcome(statusCode: status, body: got.0)
     }
 
     /// 使い終わった結果を PC から消す（失敗してもよい。PC は7日で消す）

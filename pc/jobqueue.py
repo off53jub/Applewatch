@@ -47,6 +47,13 @@ iPhone は録音の区切りを1つずつ裏で送っておき、PC が文字に
 - 古い区切りがいつまでも残らないよう、その間も OLD_EVERY（5・仮）回に 1 回は、いちばん前に受けた古い区切りを文字にする。
   夜（1〜6 時）と、待ちが少ないあいだは、今までどおりの順（古い区切りは 3 時間待ったら先）。
 - 待ち合わせで待っている人がいる仕事を先にする決まりは変えない。config.json の "queue_today_first": false で前と同じ順。
+
+2026-12-14（外部レビュー 2 回目。features の "jobfront"）: iPhone が 20 分待った仕事を消してから頼み直していたのをやめる口。
+- POST /jobs/<名前>/first: 待っている（queued）仕事を「先に回す」印（"first_at"）を付ける（状態のファイルにも残す）。
+  次に文字にするのは「待ち合わせで待っている人がいる仕事 → 先に回す印の付いた仕事（印の古い順）→ 今までの順」。
+  答えは GET /jobs/<名前> と同じ形に "first": true|false（印が付いているか）。working・done にはなにもしない。知らない名前は 404。
+- DELETE /jobs/<名前>?if=queued: 待っている（queued）・失敗した（failed）仕事だけ消す。文字にしている最中・でき上がりは消さずに
+  409 {"id", "status", "deleted": false}（iPhone は消さずに待つか、でき上がりを受け取る）。if の無い DELETE は今までどおり。
 """
 
 from __future__ import annotations
@@ -537,6 +544,34 @@ class JobQueue:
             self._remove_files(name)
             return True
 
+    def delete_if_queued(self, name: str) -> tuple[bool, dict | None]:
+        """2026-12-14: 待っている・失敗した仕事だけ消す。(消したか, 消さなかったときの今の状態（知らない名前なら None）)"""
+        with self.lock:
+            meta = self.jobs.get(name)
+            if meta is None:
+                return False, None
+            if meta.get("status") in ("working", "done"):
+                return False, self.public(meta)
+            self.jobs.pop(name, None)
+            self._keep_audio(name, meta)
+            self._remove_files(name)
+            return True, None
+
+    def front(self, name: str) -> dict | None:
+        """2026-12-14: 待っている仕事に「先に回す」印を付ける（もう付いていれば最初の時刻のまま）。
+        GET /jobs/<名前> の形（短い形）に "first" を足した答え。知らない名前なら None"""
+        with self.lock:
+            meta = self.jobs.get(name)
+            if meta is None:
+                return None
+            if meta.get("status") == "queued" and not meta.get("first_at"):
+                meta["first_at"] = round(time.time(), 3)
+                _write_json(self.meta_path(name), meta)
+                self.changed.notify_all()
+            out = self.public(meta)
+            out["first"] = bool(meta.get("first_at")) and meta.get("status") == "queued"
+            return out
+
     def purge(self, name: str) -> bool:
         """s20 次11: 音声も答えも、残さずに全部消す（delete と違い、音声を残す先へは移さない。forget.py が控えを取ったあとに呼ぶ）"""
         with self.lock:
@@ -706,6 +741,11 @@ class JobQueue:
         self.pick_kind = "wait"
         if waited:
             meta = newest(waited)
+            return meta["id"], meta
+        # 2026-12-14: iPhone が「先に回して」と頼んだ仕事（POST /jobs/<名前>/first）。頼まれた順に
+        first = [m for m in waiting if m.get("first_at")]
+        if first:
+            meta = min(first, key=lambda m: (float(m.get("first_at") or 0), int(m.get("seq") or 0)))
             return meta["id"], meta
         fresh = [m for m in waiting if now - recorded_at(m) <= FRESH_AGE]
         backlog = [m for m in waiting if now - recorded_at(m) > FRESH_AGE]
@@ -1183,11 +1223,50 @@ def http_get(handler, queue: JobQueue | None, path: str, query_text: str = "") -
     handler.send_json(200, got)
 
 
-def http_delete(handler, queue: JobQueue | None, path: str) -> None:
+FIRST_SUFFIX = "/first"
+
+
+def first_name_from(path: str) -> str | None:
+    """POST /jobs/<名前>/first の名前（この形でなければ None）"""
+    from urllib.parse import unquote
+
+    rest = path[len("/jobs/"):] if path.startswith("/jobs/") else ""
+    if not rest.endswith(FIRST_SUFFIX):
+        return None
+    return unquote(rest[:-len(FIRST_SUFFIX)])
+
+
+def http_front(handler, queue: JobQueue | None, path: str) -> None:
+    """2026-12-14: POST /jobs/<名前>/first（待っている仕事を先に回す）"""
+    if queue is None:
+        handler.send_json(503, {"error": "後で受け取る文字起こしは今は使えません"})
+        return
+    name = first_name_from(path) or ""
+    got = queue.front(name) if valid_name(name) else None
+    if got is None:
+        handler.send_json(404, {"error": "その名前のものは預かっていません", "id": name})
+        return
+    handler.send_json(200, got)
+
+
+def http_delete(handler, queue: JobQueue | None, path: str, query_text: str = "") -> None:
+    from urllib.parse import parse_qs
+
     if queue is None:
         handler.send_json(503, {"error": "後で受け取る文字起こしは今は使えません"})
         return
     name = _name_from(path)
+    if (parse_qs(query_text).get("if") or [""])[0] == "queued" and valid_name(name):
+        # 2026-12-14: 待っている・失敗した仕事だけ消す。文字にしている最中・でき上がりは 409（iPhone は待つか受け取る）
+        deleted, current = queue.delete_if_queued(name)
+        if not deleted and current is not None:
+            handler.send_json(409, {"id": name, "status": current.get("status"), "deleted": False})
+            return
+        if deleted:
+            handler.send_json(200, {"id": name, "deleted": True})
+            return
+        handler.send_json(404, {"error": "その名前のものは預かっていません", "id": name})
+        return
     if not valid_name(name) or not queue.delete(name):
         handler.send_json(404, {"error": "その名前のものは預かっていません", "id": name})
         return
