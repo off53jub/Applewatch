@@ -13,7 +13,9 @@ summary.md の「## s26 の数」の節は ops.write_summary が summary_lines(.
     聞3 全部聞く "s26p_full_listen"（オン・影）・聞15 小さい声を持ち上げる "s26p_boost"（オン・影）・
     聞6 重なりを分ける "s26p_separate"（オフ。数えるのはいつも）・集3 せき・いびき "s26p_sounds"（オン・数だけ）・
     結1 場面の見込みを声で "s26p_talk_guess"（オン・たぶんだけ）・聞5 予定の相手の声 "s26p_calendar_voice"（オン・問いは 3 問の中）・
-    聞4 1 日まるごとの話し手分け "s26p_day_diar"（オフ）・聞11 毎週の学び直しを候補に（"s26p_weekly_swap"・"s26p_promote"・
+    聞4 1 日まるごとの話し手分け "s26p_day_diar"（オフ）・
+    2026-12-15 行になっていない短い返事の聞き直し "short_recheck"（オン。r1215short.py。2 つ以上のモデルがそろったものだけ
+    HOME/short-replies に。記録は変えない）・聞11 毎週の学び直しを候補に（"s26p_weekly_swap"・"s26p_promote"・
     "s26p_auto_rollback" はどれもオフ）・結4 顔のまとまり "s26p_faces"（オフ）
 """
 
@@ -26,6 +28,7 @@ import time
 from pathlib import Path
 
 import jobfirst
+import r1215short
 import s26pface
 import s26pfeeds
 import s26pnight
@@ -171,6 +174,35 @@ def _asr(audio, segments):
     return engine.transcribe(audio, segments, hints=[])
 
 
+def _asr_votes(audio, segments):
+    """2026-12-15（r1215short）: モデルごとの票（votes）も付けて文字にする（ヒントは渡さない）"""
+    engine = getattr(getattr(S.main, "Handler", None), "engine", None)
+    if engine is None:
+        raise RuntimeError("文字にするモデルがまだ読み込まれていません")
+    return engine.transcribe(audio, segments, hints=[], votes=True)
+
+
+def _short_replies(home: Path, store, config: dict, today: datetime.date, deadline: float | None, load_audio,
+                   asr_votes=None, find_voice=None) -> dict:
+    """2026-12-15: 行になっていない短い返事の聞き直し（r1215short.py）。テレビの印・PC の再生中・言いよどみは今の決まりを使う"""
+    marks: list = []
+    try:
+        import s58sound
+
+        marks = s58sound.merged_feed(home, config).get("items") or []
+    except Exception:  # noqa: BLE001 — 印が読めなければ、印の無い行だけで見る（ほかの見張りは残る）
+        marks = []
+    media_near = None
+    if config.get("media_watch") is not False:
+        import s22media
+
+        media_near = lambda ms: s22media.near(home, ms)  # noqa: E731
+    strip = getattr(S.main, "strip_fillers", None)
+    return r1215short.run(home, store, today, asr_votes or _asr_votes, load_audio,
+                          find_voice or (lambda audio: S.main.find_voice(audio)), config, deadline=deadline,
+                          busy=jobfirst.busy, strip=strip, media_near=media_near, marks=marks, log=_log)
+
+
 def _tagger(audio, ranges):
     return S.main.extra_model("scene", 2).tag(audio, ranges)
 
@@ -215,6 +247,9 @@ def night(home: Path, base: Path | None, store, config: dict, today: datetime.da
                               for d in [(today - datetime.timedelta(days=1)).isoformat()]},
          enabled=on(config, "s26p_day_diar"))
     step("train", lambda: s26ptrain.nightly(home, base, config, today, reload=_reload_mine))
+    # 2026-12-15: 行になっていない短い返事（1 晩 r1215short.NIGHT_MAX 区間まで。重い測りより先に）
+    step("short_replies", lambda: _short_replies(home, store, config, today, deadline, load_audio),
+         enabled=r1215short.on(config), needs_asr=True)
     step("full_listen", lambda: s26pnight.full_listen(home, base, today, asr, load_audio, deadline),
          enabled=on(config, "s26p_full_listen"), needs_asr=True)
     step("boost", lambda: s26pnight.boost(home, base, store, today, asr, load_audio, deadline),

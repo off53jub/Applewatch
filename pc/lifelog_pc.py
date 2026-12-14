@@ -230,6 +230,7 @@ import s34pwork  # s34（2026-11-27。担当 p）: GET /s34・s34p_status.json�
 import s32pwork  # s32（2026-11-27。担当 p）: 知7・知8・知9（仕事の言葉のヒント・番号の候補・会議の出席者。s32pwork.py・s32pnumbers.py）
 import s79pc  # s79（2026-12-13）: 追記 33 の PC の分（列の見込み・あとで来て・時計の生きている など。s79pc.py・docs/s79-pc.md）
 import s68cands  # s68（2026-12-08）: GET /voice-cands（夜の声の影の候補をアプリへ。読むだけ。s68cands.py）
+import r1215short  # 2026-12-15: GET /short-replies（夜に拾い直した短い返事。置き場所を読むだけ。r1215short.py）
 import s29pc  # s29（2026-11-27。担当 P）: 声を分ける・当てる（声2・3・5・6・7・9・12・13・17・19・22・25・26。中身は s29p*.py）
 
 VERSION = 10
@@ -2442,6 +2443,7 @@ def features(engines: list | None = None) -> list[str]:
     # s29: s29groups・s29answers・s29gates・s29canonical（声を分ける・当てる。s29pc.py）
     found.extend(s29pc.features())
     found.extend(s68cands.features())  # s68: "voicecands"（GET /voice-cands）
+    found.extend(r1215short.features(load_config()))  # 2026-12-15: "shortreplies"（GET /short-replies）
     # s79: queueinfo（/hello の "queue"）・retryafter（満杯の "retry_after"）・jobshave（GET /jobs-have）・watchalive・wcharge
     found.extend(s79pc.FEATURES)
     # 版 10: 時計の外の道（GET /watch-route）。別の受け口が動いているときだけ
@@ -3394,6 +3396,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in s68cands.GETS:  # s68: GET /voice-cands?day=（夜の声の影の候補。置き場所を読むだけ。s68cands.py）
             if self.authorized():
                 s68cands.http_get(self, url.query, HOME, App.records)
+            return
+        if path in r1215short.GETS:  # 2026-12-15: GET /short-replies?day=（夜に拾い直した短い返事。読むだけ。r1215short.py）
+            if self.authorized():
+                r1215short.http_get(self, url.query, HOME)
             return
         if path in s23pc.GETS:  # s23 試4: GET /s23/checks（s22 の 7 つを新しい版で 1 回ずつ呼んだ結果）
             if self.authorized():
