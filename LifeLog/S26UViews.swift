@@ -146,10 +146,12 @@ struct S26UQuickSection: View {
     @State private var pending: (id: String, on: Bool)?
     /// 出す数（「今日」は 3・設定のいちばん上は 5。s62）
     var limit = 3
+    /// 同じ画面に固定で出しているスイッチ（候補から外す）
+    var pinned: Set<String> = []
 
     var body: some View {
         let entries = S22SettingEntry.all
-        let pick = S26UQuick.top(switches: entries.map(\.id), sums: Tally.sums(days: S26UQuick.days), count: limit)
+        let pick = S26UQuick.top(switches: entries.map(\.id), sums: Tally.sums(days: S26UQuick.days), count: limit, excluding: pinned)
         Section {
             ForEach(pick.ids, id: \.self) { id in
                 row(id, entries: entries)
@@ -195,7 +197,7 @@ struct S26UQuickSection: View {
                 Button {
                     let count = pipeline.applyPreset(preset)
                     LLHaptic.done.play()
-                    note = "「\(preset.label)」にしました（\(count) 個のスイッチ）"
+                    note = "\(preset.title)しました（\(count) 個のスイッチ）"
                     version += 1
                 } label: {
                     VStack(spacing: 2) {
@@ -206,7 +208,7 @@ struct S26UQuickSection: View {
                 }
                 .buttonStyle(.bordered)
                 .tint(current == preset ? LL.accent : LL.dim)
-                .accessibilityLabel(preset.label + (current == preset ? "（いまの組）" : ""))
+                .accessibilityLabel(preset.title + (current == preset ? "（いまの組）" : ""))
             }
         }
     }

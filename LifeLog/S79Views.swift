@@ -4,11 +4,11 @@ import SwiftUI
 
 /// 知らせの履歴の画面の 1 節（33-1・33-2・33-3・33-5・33-6）。ほかの s79 の設定は「設定を探す」の一覧から
 struct S79NoticeSection: View {
-    @AppStorage(S79Settings.autoQuietKey) private var autoQuiet = true
-    @AppStorage(S79Settings.morningOneKey) private var morningOne = true
-    @AppStorage(S79Settings.askInAppKey) private var askInApp = true
-    @AppStorage(S79Settings.gapKindsKey) private var gapKinds = true
-    @AppStorage(S79Settings.watchBatteryNoticeKey) private var watchBattery = false
+    @AppStorage(S79Settings.autoQuietKey) private var autoQuiet = S79Settings.defaultOn(S79Settings.autoQuietKey)
+    @AppStorage(S79Settings.morningOneKey) private var morningOne = S79Settings.defaultOn(S79Settings.morningOneKey)
+    @AppStorage(S79Settings.askInAppKey) private var askInApp = S79Settings.defaultOn(S79Settings.askInAppKey)
+    @AppStorage(S79Settings.gapKindsKey) private var gapKinds = S79Settings.defaultOn(S79Settings.gapKindsKey)
+    @AppStorage(S79Settings.watchBatteryNoticeKey) private var watchBattery = S79Settings.defaultOn(S79Settings.watchBatteryNoticeKey)
     /// 機械が便りへ下げた種類（戻すと、ここから消える）
     @State private var demoted: [String] = []
 

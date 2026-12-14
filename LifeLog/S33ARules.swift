@@ -1204,6 +1204,37 @@ enum S33AWhere {
     /// 目次（s33 の分の後ろに s34 の画面。長い並びに + を付けると Mac で型推論が遅くなるので分けて足す）
     static let entries: [S33AWhereEntry] = s33Entries + S34AWhere.entries + S36AWhere.entries  // s36 の画面（S36ARules.swift）
 
+    /// 目次と探すに出す並び。同じ組で同じタブ（いまは仕事タブ）へ飛ぶだけの行は、組の初めの 1 行にまとめ、
+    /// ほかの行の名前と言い換えはその行の言い換え（探す語）に残す（2026-12-14 の 2 回目のレビュー。前は「仕事」「AI の理解」
+    /// 「話のネタ」「次の一手」「テストの進み」「会議の前の 1 枚」が別々の行で、どれも同じ仕事タブを開いていた）。
+    /// entries（id・数える名前・初めて見えた日）はそのまま
+    static let shown: [S33AWhereEntry] = collapse(entries)
+
+    /// まとめるタブ（タブの中の見出しまで飛ぶ道ができたら外す）
+    static let collapseTabs: Set<AppTab> = [.work]
+
+    static func collapse(_ list: [S33AWhereEntry], tabs: Set<AppTab> = collapseTabs) -> [S33AWhereEntry] {
+        var out: [S33AWhereEntry] = []
+        var at: [String: Int] = [:]
+        for e in list {
+            guard case .tab(let tab) = e.target, tabs.contains(tab) else {
+                out.append(e)
+                continue
+            }
+            let key = e.place + "|" + tab.rawValue
+            guard let i = at[key] else {
+                at[key] = out.count
+                out.append(e)
+                continue
+            }
+            let head = out[i]
+            var words = head.aliases
+            for w in [e.name] + e.aliases where !words.contains(w) { words.append(w) }
+            out[i] = S33AWhereEntry(id: head.id, name: head.name, aliases: words, place: head.place, target: head.target)
+        }
+        return out
+    }
+
     private static let s33Entries: [S33AWhereEntry] = [
         S33AWhereEntry(id: "today", name: "今日", aliases: ["ホーム", "録音", "録る", "今日の三つ", "はじめ"], place: "今日", target: .tab(.today)),
         S33AWhereEntry(id: "ramen", name: "ラーメンの印", aliases: ["ラーメン食べた", "ラーメン帳", "杯数"], place: "今日",
@@ -1277,7 +1308,7 @@ enum S33AWhere {
 
     /// 探す。語を空白で分け、どの語も名前か言い換えのどれかに入っているもの。
     /// 並び: 名前の頭に合う → 名前に入る → 言い換えに入る（同じなら目次の順）。空なら空
-    static func search(_ query: String, in list: [S33AWhereEntry] = entries) -> [S33AWhereEntry] {
+    static func search(_ query: String, in list: [S33AWhereEntry] = shown) -> [S33AWhereEntry] {
         let words = query.split(whereSeparator: { $0 == " " || $0 == "　" }).map { normalize(String($0)) }.filter { !$0.isEmpty }
         guard !words.isEmpty else { return [] }
         var scored: [(entry: S33AWhereEntry, score: Int, index: Int)] = []
@@ -1304,7 +1335,7 @@ enum S33AWhere {
     }
 
     /// 目次（組ごと・元の順）
-    static func toc(_ list: [S33AWhereEntry] = entries) -> [S33AWhereGroup] {
+    static func toc(_ list: [S33AWhereEntry] = shown) -> [S33AWhereGroup] {
         var out: [S33AWhereGroup] = []
         for p in places {
             let rows = list.filter { $0.place == p }

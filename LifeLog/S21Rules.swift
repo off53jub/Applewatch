@@ -13,9 +13,20 @@ enum S21Preset: String, CaseIterable, Identifiable, Sendable {
 
     var label: String {
         switch self {
-        case .battery: "電池優先"
+        // 「電池優先」は設定のいちばん上の「転送を一時的に遅らせる（電池優先）」と名前が同じで紛らわしかったので「省電力」に
+        // （2026-12-14 の 2 回目のレビュー。保存のキー・rawValue は変えない）
+        case .battery: "省電力"
         case .speed: "早さ優先"
         case .accuracy: "精度優先"
+        }
+    }
+
+    /// 押すと何が起きるかの分かる名前（読み上げと「〜にしました」の文に使う）
+    var title: String {
+        switch self {
+        case .battery: "録音設定を省電力に変更"
+        case .speed: "録音設定を早さ優先に変更"
+        case .accuracy: "録音設定を精度優先に変更"
         }
     }
 

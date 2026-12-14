@@ -572,17 +572,14 @@ private struct TodayView: View {
 // 「今日」の使い方（前は画面の途中に長い説明として出していたもの）
 private struct TodayHelpView: View {
     let onClose: () -> Void
+    /// いまの下のタブ（4 つ＋奥 か 前の 5 つ）。案内をこれに合わせる（2026-12-14 の 2 回目のレビュー。前は前の 5 つのままの案内だった。R1214cRules.swift）
+    @AppStorage(S36ATabs.onKey) private var tabsOn = true
 
     var body: some View {
         NavigationStack {
             LLList {
                 Section("下のタブ") {
-                    Text("今日: いちばん上に今日の三つと提案。録る・印・会議・ライブ字幕は画面の下の1行です。今日の会話といまの状態は「今日の記録」を開くと出ます。困ったことがあるときだけ「気をつけること」が出ます。")
-                    Text("タスク: 仕事以外のやること・約束。タブの数字は仕事の分も入れた数です。")
-                    Text("仕事: 案件の状況・仕事のタスク。職場の Claude の答え（仕事のまとめ）もここから取り込みます。")
-                    Text("直す: AI からの質問・名前を付ける声・聞き間違いなど、答えると記録が正しくなるもの。タブの数字がたまっている数です。")
-                    Text("記録: 言葉や名前で探す・日ごとに読む。上の切り替えで、人・場所・お金と、ふり返り（数のグラフ・物語・いいこと帳・話し方など）も見られます。")
-                    Text("設定と点検は、どのタブでも右上の歯車から開きます。")
+                    ForEach(R1214cHelp.tabLines(fourPlusDeep: tabsOn), id: \.self) { Text($0) }
                 }
                 Section("印と会議モード") {
                     Text("時計で録音中は、時計の「★ 印」ボタン（またはダブルタップ）でも印を付けられます。会議モードは時計の「会議」ボタンでも始められます（予定の参加者と題名を聞き取りのヒントにし、時計の音質を上げ、終わったらすぐ議事録にします）。")
@@ -590,7 +587,7 @@ private struct TodayHelpView: View {
                 Section("ライブ字幕") {
                     Text("オンにしている間だけ、iPhone のマイクの声を話の切れ目ごとに iPhone 内の Haas-ja で文字にして流します（モデルを入れていなければ Groq）。字幕は仮で、記録にはいつも通り区切りごとの文字起こしが書かれます。アプリを閉じて10分たつと自動でオフになります。")
                 }
-                Section("直す") {
+                Section(R1214cHelp.fixTitle(fourPlusDeep: tabsOn)) {
                     Text("1日に上から5つまでで十分です（5分ほど）。残りは明日に回して大丈夫です。直すほど、聞き分けと聞き取りが正確になります。")
                 }
                 // 2026-11-15（強化案 48）: 迷ったときの早見
@@ -963,8 +960,9 @@ private struct SettingsView: View {
             LLList {
                 // よく変える設定（録り方の組・場面・よく触るスイッチを、設定のいちばん上でそのまま変えられる。2026-12-05。s62。
                 // 前は録り方の組が「ほかの設定」の奥、場面は「設定」側だけにあった。数は端末の 30 日の回数・無いうちは仮の並び）
-                S26UQuickSection(limit: 5).s64SettingsTap("quick")  // 押した数（s64。S64Views.swift）
-                S40BatteryFirstSection().s64SettingsTap("batteryFirst")  // 届くのは後でいい（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
+                // すぐ下に固定で出す「転送を一時的に遅らせる（電池優先）」は、よく変える設定の候補から外す（同じスイッチを 2 回出さない。2026-12-14）
+                S26UQuickSection(limit: 5, pinned: [S40BatteryFirst.key]).s64SettingsTap("quick")  // 押した数（s64。S64Views.swift）
+                S40BatteryFirstSection().s64SettingsTap("batteryFirst")  // 転送を一時的に遅らせる（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
                 S33ASettingsTopSection()  // どこ？（画面と機能を探す。2026-11-27。s33 の 強15。S33AViews.swift）
                 S36ASettingsTopSection()  // よく使う設定（K36-1 の nav.settings_top。無ければ出さない。2026-11-28。s36 の 大3。S36AViews.swift）
                 Section {

@@ -376,11 +376,24 @@ struct S22SettingEntry: Identifiable {
     static func defaults(_ key: String, _ label: String, _ group: String, _ defaultOn: Bool,
                          after: (@MainActor (Pipeline) -> Void)? = nil) -> S22SettingEntry {
         S22SettingEntry(id: key, label: label, group: group, defaultOn: defaultOn,
-                        get: { _ in UserDefaults.standard.object(forKey: key) as? Bool ?? defaultOn },
+                        get: { _ in shown(stored: UserDefaults.standard.object(forKey: key), defaultOn: defaultOn) },
                         set: { pipeline, on in
                             UserDefaults.standard.set(on, forKey: key)
                             after?(pipeline)
                         })
+    }
+
+    /// s79 の設定。初めの値は処理の側（S79Settings.defaultOn）の 1 か所から取る（画面だけ別の値を書かない。
+    /// 2026-12-14 の 2 回目のレビュー: 「危ない時間だけ待機」が、処理はオフ・画面はオンで逆になっていた）
+    @MainActor
+    static func s79(_ key: String, _ label: String, _ group: String,
+                    after: (@MainActor (Pipeline) -> Void)? = nil) -> S22SettingEntry {
+        defaults(key, label, group, S79Settings.defaultOn(key), after: after)
+    }
+
+    /// 画面に出すオン・オフ（保存した値が無ければ初めの値）。処理の側の isOn と同じ読み方
+    static func shown(stored: Any?, defaultOn: Bool) -> Bool {
+        (stored as? Bool) ?? defaultOn
     }
 
     /// 一覧（ここに無い設定は、今までどおり「くわしい設定」から）
@@ -429,25 +442,25 @@ struct S22SettingEntry: Identifiable {
         defaults(PromiseRules.hideKey, "通知に中身を出さない", "知らせ", false),
         defaults("morningCheck", "毎朝、前の日の点検を知らせる", "知らせ", true),
         // s79（2026-12-13。母艦の追記 33。どれも切れば前の動き。S79Rules.swift・docs/s79-app.md）
-        defaults(S79Settings.autoQuietKey, "開かれない知らせは機械が便りへ下げる", "知らせ", true),
-        defaults(S79Settings.morningOneKey, "朝の便りを「昨日と今日」に混ぜて 1 通に", "知らせ", true,
+        s79(S79Settings.autoQuietKey, "開かれない知らせは機械が便りへ下げる", "知らせ"),
+        s79(S79Settings.morningOneKey, "朝の便りを「昨日と今日」に混ぜて 1 通に", "知らせ",
                  after: { p in _ = Task { await p.scheduleMorningBriefNotice() } }),
-        defaults(S79Settings.askInAppKey, "問いは知らせで出さず、アプリの中の 1 問に", "知らせ", true),
-        defaults(S79Settings.watchBatteryNoticeKey, "「時計の電池が切れそう」を知らせる", "知らせ", false),
-        defaults(S79Settings.gapKindsKey, "「時計の録音が届いていません」は、録れていないらしいときだけすぐ知らせる", "知らせ", true),
-        defaults(S79Settings.wakeWatchKey, "時計のアプリが終わっていたら iPhone から起こす（試し。起こすと時計に運動中の印が少し出ます）", "時計", false),
-        defaults(S79Settings.riskStandbyKey, "電池優先でも、危ない時間だけ iPhone を待機させる", "録音", true,
+        s79(S79Settings.askInAppKey, "問いは知らせで出さず、アプリの中の 1 問に", "知らせ"),
+        s79(S79Settings.watchBatteryNoticeKey, "「時計の電池が切れそう」を知らせる", "知らせ"),
+        s79(S79Settings.gapKindsKey, "「時計の録音が届いていません」は、録れていないらしいときだけすぐ知らせる", "知らせ"),
+        s79(S79Settings.wakeWatchKey, "時計のアプリが終わっていたら iPhone から起こす（試し。起こすと時計に運動中の印が少し出ます）", "時計"),
+        s79(S79Settings.riskStandbyKey, "電池優先でも、危ない時間だけ iPhone を待機させる", "録音",
                  after: { $0.s79RefreshStandby() }),
-        defaults(S79Settings.openProbeKey, "アプリを開いたら 3 分だけ iPhone も録る（試し）", "録音", false),
-        defaults(S79Settings.lateSummaryKey, "遅れて届いた日は、届ききってから 1 日のまとめを作り直す", "文字", true),
-        defaults(S79Settings.stitchLateKey, "遅れて届いた区切りを、夜に元の会話へつなぐ", "文字", true),
-        defaults(S79Settings.longSplitKey, "長い会話は分けて見出しを頼む", "文字", true),
-        defaults(S79Settings.peerMergePhoneKey, "iPad の人物N を、同じ声の iPhone の人物N に夜に寄せる（iPhone で）", "端末", true),
+        s79(S79Settings.openProbeKey, "アプリを開いたら 3 分だけ iPhone も録る（試し）", "録音"),
+        s79(S79Settings.lateSummaryKey, "遅れて届いた日は、届ききってから 1 日のまとめを作り直す", "文字"),
+        s79(S79Settings.stitchLateKey, "遅れて届いた区切りを、夜に元の会話へつなぐ", "文字"),
+        s79(S79Settings.longSplitKey, "長い会話は分けて見出しを頼む", "文字"),
+        s79(S79Settings.peerMergePhoneKey, "iPad の人物N を、同じ声の iPhone の人物N に寄せる（iPhone で夜に実行）", "端末"),
         defaults("secondOpinion", "もう1つの言語モデルでも見比べる", "文字", false),
         defaults(S22Device.readerKey, "iPad は読むだけ（iPad のときだけ効く）", "端末", S22Rules.readerDefault(isPad: S22Device.isPad)),
         // iPhone と iPad で同じ人を同じ人物N に（2026-12-05。s58。初めはオン。S58PeerVoices.swift）
         defaults(S58PeerVoices.onKey, "名前の無い人の声を iPhone と iPad で分け合う", "端末", true),
-        defaults(S58PeerVoices.mergeKey, "iPad の人物N を、同じ声の iPhone の人物N に夜に寄せる", "端末", true),
+        defaults(S58PeerVoices.mergeKey, "iPad の人物N を、同じ声の iPhone の人物N に寄せる（iPad で夜に実行）", "端末", true),
         // 家の iPad は外出中は録音を止める・外出中の iPad の行に印（2026-12-05。s61。初めはオン。S61Away.swift）
         defaults(S61AwayRules.onKey, "外出中は家の iPad の録音を止める（iPhone は外出の印を書く）", "端末", true,
                  after: { $0.updateHold() }),

@@ -661,7 +661,7 @@ enum S36AWhere {
         S33AWhereEntry(id: "s36Prompt", name: "職場の Claude への頼み方（置く文・毎日の 1 語）",
                        aliases: ["頼み方", "置く文", "まとめ", "1 語", "済んだ番号", "プロジェクトの指示"], place: "仕事", target: .view("s36Prompt")),
         S33AWhereEntry(id: "s36Numbers", name: "テストケースと不具合の数", aliases: ["テストケース", "不具合", "残り", "見込み", "エビデンス", "台帳"],
-                       place: "仕事", target: .view("s36Numbers")),
+                       place: "仕事", target: .tab(.work)),  // 件数は仕事タブの「テストと不具合の数」へ直接（2026-12-14 の 2 回目のレビュー）
         S33AWhereEntry(id: "s36AskWork", name: "仕事のことを聞く", aliases: ["誰待ち", "質問", "決まったこと", "聞く"], place: "仕事",
                        target: .view("s36AskWork")),
         S33AWhereEntry(id: "s36Stop", name: "止める候補（止める・残す）", aliases: ["止める", "残す", "減らす", "やめる", "候補"],
