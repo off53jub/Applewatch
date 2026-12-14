@@ -130,6 +130,8 @@ enum S68VoiceCands {
         guard !media, let first = Self.top(cands) else { return nil }
         guard first.id != SpeakerLabeler.selfID, first.score >= minScore, first.id != current,
               let name = named(first.id) else { return nil }
+        // 1 位と 2 位が僅差なら出さずに保留する（決めた人が 1 位のときは出す。2026-12-14 のレビュー。R1214Rules.swift）
+        if R1214.voiceCandTooClose(cands, top: first) { return nil }
         return S68Hint(id: first.id, name: name, score: first.score, decided: first.decided == true)
     }
 
