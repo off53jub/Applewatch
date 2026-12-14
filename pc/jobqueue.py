@@ -40,6 +40,13 @@ iPhone は録音の区切りを1つずつ裏で送っておき、PC が文字に
   「送り手が途中で切った」として数え、切れたつながりに 500 を書こうとしない。
 - 精7: POST /jobs・/w/jobs の sampleNoVoice=1（時計が「声が無い」と捨てるはずの区切りに印を付けて送ったもの）を
   params["sample_no_voice"] に残す。でき上がったら on_result(名前, 状態) で知らせる（数えるのは s21pc.py）。
+
+2026-12-14（s80。docs/s80-queue-order.md）: 遅れている昼は「今日の分を先、古い分はあとでまとめて」。
+- 待ち（queued）が TODAY_FIRST_OVER（60 個・仮）以上で、夜（1〜6 時）の外のあいだだけ、上の「古い区切りも 3 時間待ったら先」を止める。
+  新しい区切りがあればそれを先に（中の順は今までどおり）、無ければ古い区切りのうち録った時刻の新しいもの（今日の分）から。
+- 古い区切りがいつまでも残らないよう、その間も OLD_EVERY（5・仮）回に 1 回は、いちばん前に受けた古い区切りを文字にする。
+  夜（1〜6 時）と、待ちが少ないあいだは、今までどおりの順（古い区切りは 3 時間待ったら先）。
+- 待ち合わせで待っている人がいる仕事を先にする決まりは変えない。config.json の "queue_today_first": false で前と同じ順。
 """
 
 from __future__ import annotations
@@ -82,6 +89,13 @@ CRASH_SKIP = 3
 # s21 速1・速3: 録ってからこれより新しい区切りを先にする（秒）。古い区切りも、これより長く待ったら先にする
 FRESH_AGE = 2 * 3600
 BACKLOG_STARVE = 3 * 3600
+# s80（2026-12-14）: 遅れている昼の順（どれも仮。config.json で変えられる）
+TODAY_FIRST_OVER = 60        # 待ちがこの数以上なら「遅れている」（"queue_today_over"。0 で止める）
+OLD_EVERY = 5                # 遅れている昼も、この回数に 1 回は古い区切りを文字にする（"queue_old_every"。0 で混ぜない）
+OLD_NIGHT = (1, 6)           # 今までどおりの順に戻す時間（この PC の時刻。GPU の夜の時間割と同じ 1〜6 時）
+ORDER_CACHE = 60.0           # config.json を読み直す間（秒）
+# config.json を返す口（lifelog_pc.start_v6 が load_config を入れる。無ければ既定の数）
+ORDER_CONFIG: Callable[[], dict] | None = None
 CHUNK_TIME = re.compile(r"(\d{8})-(\d{6})")
 # s21 速8: 失敗の理由の分け方（左から順に見て、最初に合ったもの）
 FAIL_REASONS = (("InvalidData", "音声を読めない"), ("音声がありません", "音声がない"), ("止まった", "PC が途中で止まった"),
@@ -273,6 +287,11 @@ class JobQueue:
         # s21 速8・精7: 失敗の理由（on_failed(理由)）と、でき上がり・失敗のたび（on_result(名前, 状態)）に呼ぶ口
         self.on_failed: Callable[[str], None] | None = None
         self.on_result: Callable[[str, dict], None] | None = None
+        # s80: 遅れている昼の順。読んだ設定（時刻, 値）・いまその順か・古い区切りを混ぜずに続けて選んだ数・直前に選んだ種類
+        self.order_read: tuple[float, dict] = (0.0, {})
+        self.today_mode = False
+        self.since_old = 0
+        self.pick_kind = ""
         self.load()
 
     # MARK: 置き場所（ファイルの名前は区切りの名前のハッシュ。Windows の決まった名前や大文字小文字の違いでぶつからないように）
@@ -684,17 +703,31 @@ class JobQueue:
             return now - float(meta.get("queued_at") or now) > limit
 
         waited = [m for m in waiting if self.waiters.get(m["id"], 0) > 0]
+        self.pick_kind = "wait"
         if waited:
             meta = newest(waited)
             return meta["id"], meta
         fresh = [m for m in waiting if now - recorded_at(m) <= FRESH_AGE]
+        backlog = [m for m in waiting if now - recorded_at(m) > FRESH_AGE]
+        # s80: 遅れている昼は、今日の分を先に（古い区切りは OLD_EVERY 回に 1 回と、夜・列が短くなってから）
+        every = self.today_first(len(waiting), now)
+        if every is not None and backlog:
+            if every > 0 and self.since_old >= every - 1:
+                self.pick_kind = "old"
+                stale = min(backlog, key=lambda m: int(m.get("seq") or 0))
+                return stale["id"], stale
+            if not fresh:
+                self.pick_kind = "today"
+                meta = max(backlog, key=lambda m: (recorded_at(m), int(m.get("seq") or 0)))
+                return meta["id"], meta
+        self.pick_kind = "fresh" if fresh else "old"
         pool = fresh
         if not fresh:
             pool = waiting  # 新しい区切りが無ければ、古い区切りどうしで今までの決まり
-        else:
-            backlog = [m for m in waiting if now - recorded_at(m) > FRESH_AGE]
+        elif every is None:
             stale = min(backlog, key=lambda m: int(m.get("seq") or 0)) if backlog else None
             if stale is not None and waited_long(stale, BACKLOG_STARVE):
+                self.pick_kind = "old"
                 return stale["id"], stale
         # 新しい区切りが次々来ても、古いものがずっと後回しにならないよう、15分より長く待ったものは先にする
         oldest = min(pool, key=lambda m: int(m.get("seq") or 0))
@@ -702,6 +735,54 @@ class JobQueue:
             return oldest["id"], oldest
         meta = newest(pool)
         return meta["id"], meta
+
+    def order_config(self, now: float) -> dict:
+        """s80: config.json の順の設定（ORDER_CACHE 秒は読み直さない。読めなければ空＝既定の数）"""
+        at, value = self.order_read
+        if ORDER_CONFIG is None:
+            return {}
+        if now - at < ORDER_CACHE and at > 0:
+            return value
+        try:
+            value = ORDER_CONFIG() or {}
+        except Exception:  # noqa: BLE001 — 読めなければ既定の数
+            value = {}
+        value = value if isinstance(value, dict) else {}
+        self.order_read = (now, value)
+        return value
+
+    def today_first(self, queued: int, now: float) -> int | None:
+        """s80: いま「今日の分を先」の順か。そうなら古い区切りを混ぜる間（OLD_EVERY。0 なら混ぜない）、違えば None。
+        待ちが TODAY_FIRST_OVER 以上で、夜（OLD_NIGHT）の外のとき。切り替わったときだけ記録に 1 行書く（self.lock を持って呼ぶ）"""
+        config = self.order_config(now)
+
+        def number(key: str, default: int) -> int:
+            value = config.get(key, default)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return default
+            return max(0, int(value))
+
+        over = 0 if config.get("queue_today_first", True) is False else number("queue_today_over", TODAY_FIRST_OVER)
+        hour = time.localtime(now).tm_hour
+        night = OLD_NIGHT[0] <= hour < OLD_NIGHT[1]
+        on = over > 0 and queued >= over and not night
+        if on != self.today_mode:
+            self.today_mode = on
+            self.since_old = 0
+            if on:
+                self.log(f"後で受け取る文字起こし: 待ちが {queued} 個なので、今日の分を先にします"
+                         "（古い区切りは何回かに 1 回と、夜 1〜6 時か待ちが減ってから）")
+            else:
+                why = "夜なので" if night and over > 0 and queued >= over else f"待ちが {queued} 個になったので"
+                self.log(f"後で受け取る文字起こし: {why}、いつもの順に戻します")
+        return number("queue_old_every", OLD_EVERY) if on else None
+
+    def note_pick(self, kind: str) -> None:
+        """s80: 選んだ種類を覚える（古い区切りを選んだら数え直す。「今日の分を先」の順のときだけ数える）"""
+        if kind == "old":
+            self.since_old = 0
+        elif self.today_mode and kind in ("fresh", "today"):
+            self.since_old += 1
 
     def loop(self) -> None:
         while True:
@@ -723,6 +804,7 @@ class JobQueue:
             if picked is None:
                 return False
             name, meta = picked
+            self.note_pick(self.pick_kind)  # s80: 古い区切りを何回かに 1 回混ぜるための数
             seq = meta.get("seq")
             meta["status"] = "working"
             meta["started_at"] = round(time.time(), 3)
