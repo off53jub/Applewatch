@@ -69,7 +69,8 @@ final class R1214BTests: XCTestCase {
     }
 
     func testWorkingJobKeepsWaiting() {
-        for waited in [0.0, 19 * 60 + 59, 20 * 60, 3 * 3600] {
+        let waits: [TimeInterval] = [0, 19 * 60 + 59, 20 * 60, 3 * 3600]
+        for waited in waits {
             XCTAssertEqual(R1214B.jobPlan(.working, waited: waited, canFront: true), .wait)
             XCTAssertEqual(R1214B.jobPlan(.working, waited: waited, canFront: false), .wait)
         }
