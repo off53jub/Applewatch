@@ -230,6 +230,7 @@ enum Tally {
         if n("learn.updated") > 0 {
             rows.append(("直した記録から学んだ", "値を合わせ直した \(n("learn.updated")) 回", nil))
         }
+        rows += S79Report.rows(s)  // 追記 33 の分（数があるものだけ。2026-12-13。s79。S79Rules.swift）
         rows += workRows(s)
         return rows
     }

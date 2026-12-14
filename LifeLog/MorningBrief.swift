@@ -378,6 +378,8 @@ extension Pipeline {
     func scheduleMorningBriefNotice() async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [MorningBrief.noticeID, ReviewNudge.noticeID])
+        // 朝の便りを混ぜる予定だった分を取り下げたので、便りの 1 通に戻す（下で頼めたら、また混ぜる。2026-12-13。s79 の 33-2。S79Book.swift）
+        S79MorningFold.dropPending()
         guard MorningBrief.isOn, UIDevice.current.userInterfaceIdiom != .pad,
               let record = MorningBriefStore.shared.current,
               let day = briefDayKey.date(from: record.day) else { return }
@@ -386,6 +388,8 @@ extension Pipeline {
         let content = UNMutableNotificationContent()
         content.title = "昨日と今日"
         content.body = record.text
+        // 朝の知らせを 1 通に: 朝の便りの題を、題と文の終わりに混ぜる（朝の便りの 1 通は取り下げる。s79 の 33-2）
+        S79MorningFold.fold(into: content, briefAt: at)
         S23Notices.decorate(content, id: "morning-brief")  // 押すとどうなるかを文に（2026-11-23。s23 の 知8）
         content.sound = .default
         let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)

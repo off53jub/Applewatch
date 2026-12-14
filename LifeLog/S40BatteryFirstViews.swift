@@ -14,6 +14,16 @@ struct S40BatteryFirstSection: View {
             Text(S40BatteryFirst.note)
                 .font(.caption)
                 .foregroundStyle(LL.dim)
+            // 代わりの録音が裏から始まらなくなることを 1 行で（2026-12-13。s79 の 33-30。S79Rules.swift）
+            Text(S79BatteryFirstNote.text)
+                .font(.caption)
+                .foregroundStyle(LL.dim)
+            // 電池優先のまま、危ない時間なので待機させているとき（s79 の 33-15）
+            if let line = S79RiskBook.statusLine(batteryFirst: pipeline.batteryFirst) {
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(LL.warn)
+            }
         }
     }
 }

@@ -120,18 +120,42 @@ enum Summarizer {
     static func conversation(_ transcript: String, timeRange: String, selfShare: Double,
                              event: String? = nil, apiKey: String) async throws -> Conversation {
         var material = transcript
-        let limit = pieceLimit(apiKey)
+        // 長い会話は、家の PC が受ける長さに収まるように分けて頼む（「長すぎて頼めない」で見出しが付かなかった。設定で戻せる。
+        // 2026-12-13。s79 の 33-42。S79Rules.swift）。家の PC が断った長さは、HomePC が UserDefaults に覚えている
+        let s79Long: Bool = S79Settings.isOn(S79Settings.longSplitKey)
+        let limit: Int = S79LongTalk.pieceLimit(base: pieceLimit(apiKey),
+                                                pcMax: UserDefaults.standard.object(forKey: "homePCLLMMaxChars") as? Int,
+                                                on: s79Long)
         if transcript.count > limit {
             // 長い会話は、区切りごとに要点メモにしてからまとめる
             var notes: [String] = []
-            for piece in pieces(of: transcript, length: limit) {
-                let json = try await chat(model: noteModel, apiKey: apiKey, job: .notes, prompt: """
-                    次は会話の文字起こしの一部です（[自分] は記録している本人）。
-                    要点を5つ以内の短い箇条書きにして、JSON {"notes": ["...", ...]} で返してください。
+            var parts: [String] = pieces(of: transcript, length: limit)
+            // 1 行が長すぎる区切りは、文字の数で切り直す
+            if s79Long { parts = S79LongTalk.hardSplit(parts, limit: limit) }
+            var failed = 0
+            var lastError: Error?
+            for piece in parts {
+                do {
+                    let json = try await chat(model: noteModel, apiKey: apiKey, job: .notes, prompt: """
+                        次は会話の文字起こしの一部です（[自分] は記録している本人）。
+                        要点を5つ以内の短い箇条書きにして、JSON {"notes": ["...", ...]} で返してください。
 
-                    \(piece)
-                    """)
-                notes += (json["notes"] as? [String]) ?? []
+                        \(piece)
+                        """)
+                    notes += (json["notes"] as? [String]) ?? []
+                } catch {
+                    // 区切りの一部が失敗しても、半分（仮）取れていれば見出しを作る（前は 1 つ失敗すると全部やめていた）
+                    guard s79Long else { throw error }
+                    failed += 1
+                    lastError = error
+                    Tally.add("s79.long.pieceFailed")
+                }
+            }
+            if let lastError, !S79LongTalk.enough(total: parts.count, failed: failed) { throw lastError }
+            if s79Long {
+                Tally.add("s79.long.split")
+                // 要点メモそのものが長すぎれば、前から後ろまで同じ間隔で減らす
+                notes = S79LongTalk.thin(notes, limit: limit)
             }
             material = "（長い会話のため、区切りごとの要点メモ）\n" + notes.map { "・" + $0 }.joined(separator: "\n")
         }

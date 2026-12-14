@@ -47,17 +47,48 @@ enum S20Notices {
         // 朝の 1 通の設定がオンで朝夕の便りがオフなら、上限を超えた分も朝の 1 通へ（s38 の 活3）
         let morningOnly: Bool = given ?? (!digestOn && S38AMorning.isOn)
         let previous = morningOnly ? S38AMorning.previousSlot(before: now) : NoticeDigestRules.previousSlot(before: now)
-        let titles: [String] = lock.withLock { () -> [String] in
+        let held: [(title: String, at: Double)] = lock.withLock { () -> [(title: String, at: Double)] in
             var rows = UserDefaults.standard.array(forKey: heldKey) as? [[String: Any]] ?? []
             rows = rows.filter { ($0["at"] as? Double ?? 0) > previous.timeIntervalSince1970 }
             rows.append(["t": String(title.prefix(40)), "at": now.timeIntervalSince1970])
             rows = Array(rows.suffix(NoticeDigestRules.keep))
             UserDefaults.standard.set(rows, forKey: heldKey)
-            return rows.compactMap { $0["t"] as? String }
+            return pairs(rows)
         }
         Tally.add("notice.digested")
+        arm(rows: held, previous: previous, morningOnly: morningOnly, now: now)
+        // 朝のまとめ（昨日と今日）がこれから出るなら、そちらに混ぜ直す（混ぜたら、いま頼んだ朝の便りは取り下げる。
+        // 2026-12-13。s79 の 33-2。S79Book.swift）
+        if morningOnly { S79MorningFold.refold() }
+    }
+
+    private static func pairs(_ rows: [[String: Any]]) -> [(title: String, at: Double)] {
+        var out: [(title: String, at: Double)] = []
+        for row in rows {
+            guard let t = row["t"] as? String else { continue }
+            out.append((title: t, at: row["at"] as? Double ?? 0))
+        }
+        return out
+    }
+
+    /// たまっている題で、次の便りの 1 通を頼み直す（朝のまとめに混ぜるのをやめたとき。s79 の 33-2）
+    static func rearm(now: Date = .now) {
+        let morningOnly: Bool = !digestOn && S38AMorning.isOn
+        let previous = morningOnly ? S38AMorning.previousSlot(before: now) : NoticeDigestRules.previousSlot(before: now)
+        let held: [(title: String, at: Double)] = lock.withLock { () -> [(title: String, at: Double)] in
+            let rows = UserDefaults.standard.array(forKey: heldKey) as? [[String: Any]] ?? []
+            return pairs(rows.filter { ($0["at"] as? Double ?? 0) > previous.timeIntervalSince1970 })
+        }
+        arm(rows: held, previous: previous, morningOnly: morningOnly, now: now)
+    }
+
+    /// 次の便りの 1 通を頼む（同じ名前で置き換える）。載せる題が無ければ頼まない
+    private static func arm(rows: [(title: String, at: Double)], previous: Date, morningOnly: Bool, now: Date) {
         let slot = morningOnly ? S38AMorning.nextSlot(after: now) : NoticeDigestRules.nextSlot(after: now)
         let morning = NoticeDigestRules.isMorning(slot)
+        // 朝のまとめ（昨日と今日）にもう載せた題は、朝の便りには載せない（s79 の 33-2）
+        let titles: [String] = morningOnly && morning ? S79MorningFold.left(rows: rows, previousSlot: previous) : rows.map { $0.title }
+        guard !titles.isEmpty else { return }
         let text = NoticeDigestRules.digest(titles: titles, morning: morning)
         let content = UNMutableNotificationContent()
         content.title = text.title

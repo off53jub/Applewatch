@@ -106,6 +106,8 @@ enum NoticeGate {
     static func add(_ original: UNNotificationRequest, now: Date = .now) {
         // 押すとどうなるか・長押しの 1 行を文に足し、質問なら答えそびれの控えに残す（2026-11-23。s23 の 知8・知9・知13）
         let prepared: UNNotificationRequest = S23Notices.prepared(original)
+        // 問いは知らせで出さない・開かれない種類は便りへ下げる（2026-12-13。s79 の 33-1・33-3。S79Book.swift）
+        if S79Gate.swallow(prepared, now: now) { return }
         // 止めた種類・朝夕の便りに回すもの（2026-11-21。s20 の 体16・体19。S20Notices.swift）
         guard S20Notices.pass(prepared, now: now) else { return }
         // 問いの全体の上限・知らせ全体の上限・「今週は聞かないで」・時計を震わせない・題の印（2026-11-24。s24 の 減1・減7・減10・形6・形7。S24Book.swift）

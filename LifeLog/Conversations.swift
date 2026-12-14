@@ -335,8 +335,19 @@ final class ConversationLog {
         guard let first = lines.first else { return }
         // 続いている会話より前の時間の行が遅れて届いたら（時計にたまっていた音声など）、続いている会話を先に閉じて、
         // 別の会話として書く。そのまま足すと、会話の終わりが始まりより前になっていた（時刻の逆転。2026-11-10）
-        let late = load(day).conversations.last(where: { !$0.closed })
-            .map { Self.isLate(lines, openStart: $0.start, gap: Self.gap) } ?? false
+        let before = load(day)
+        let openNow = before.conversations.last(where: { !$0.closed })
+        let late = openNow.map { Self.isLate(lines, openStart: $0.start, gap: Self.gap) } ?? false
+        // 遅れが届いたので途中で閉じる会話と、遅れて別の会話になる分の始まりに印を付ける（夜に、音の時刻で隣の会話へつなぐ）。
+        // 続いている会話が無くても、もっと後ろの時刻の閉じた会話がある日に届いた分は、遅れて届いた分
+        // （2026-12-13。s79 の 33-40。S79Rules.swift）
+        if late, let openNow {
+            S79StitchBook.mark(day: day, starts: [openNow.start, first.time])
+        } else if openNow == nil, before.conversations.contains(where: { $0.closed && $0.start > first.time }) {
+            S79StitchBook.mark(day: day, starts: [first.time])
+        }
+        // 1 日のまとめを書いたあとの日に行が届いたら覚える（届ききってから 1 回で作り直す。s79 の 33-28）
+        if before.summaryWritten { S79LateDayBook.noteArrival(day: day, lines: lines.count) }
         await closeOpenConversations(before: first.time, day: day, force: late)
         let openStart = load(day).conversations.last(where: { !$0.closed })?.start
         let parts = Self.segments(lines, openStart: openStart)
@@ -1037,11 +1048,35 @@ final class ConversationLog {
         return gap
     }
 
+    /// 遅れて届いて別の会話になった区切りを、音の時刻で隣の会話につなぐ（夜に 1 回。2026-12-13。s79 の 33-40。決まりは S79Stitch）。
+    /// つないだ会話は前の会話の始まり（番号）を保ち、見出しと 1 日のまとめは、あとで作り直す。つないだ数を返す。
+    /// ほかの端末（iPad）の声の番号のある会話・番組や動画・本人が分けた所はつながない
+    func s79StitchLate(limit: Int = S79Stitch.maxJoins) async -> Int {
+        var done = 0
+        for (day, marked) in S79StitchBook.marks().sorted(by: { $0.key < $1.key }) {
+            guard done < limit else { break }
+            let closed = load(day).conversations.filter(\.closed).sorted { $0.start < $1.start }
+            guard closed.count >= 2 else { continue }
+            var pieces: [S79Stitch.Piece] = []
+            for c in closed {
+                let other = c.lines.contains { ($0.speakerID.flatMap { Int($0) } ?? 0) >= 100_000 }
+                pieces.append(S79Stitch.Piece(start: c.start, end: c.end, media: c.media != nil, work: isWork(c.start), other: other))
+            }
+            let plan = S79Stitch.plan(pieces, gap: Self.gap, marked: marked, apart: S79StitchBook.apart(day), limit: limit - done)
+            for start in plan {
+                if await joinWithPrevious(start: start, day: day) != nil { done += 1 }
+            }
+        }
+        return done
+    }
+
     /// 閉じた会話を、その行の前で2つに分ける。分けた所の、前の行との間の長さ（秒。前の行の長さは文字数で見積もる）を返す。
     /// 前の見出しはドキュメントから消し、2つの会話の見出しと要点・1日のまとめは、あとで作り直す。
     func split(start: Date, at time: Date, day: String) async -> TimeInterval? {
         guard let c = load(day).conversations.first(where: { $0.start == start && $0.closed }),
               let k = c.lines.firstIndex(where: { $0.time == time }), k > 0 else { return nil }
+        // 分けた所は、夜の「遅れて届いた区切りをつなぐ」でつなぎ直さない（s79 の 33-40）
+        S79StitchBook.keepApart(day: day, start: time)
         let before = c.lines[k - 1]
         let spoken = before.end.flatMap { end in before.offset.map { end - $0 } } ?? Double(before.text.count) * 0.17
         let gap = max(0, time.timeIntervalSince(before.time) - spoken)
@@ -1523,6 +1558,22 @@ final class ConversationLog {
             if again {
                 guard log.summary == nil || log.summaryStale == true,
                       !log.conversations.contains(where: { Self.needsTitle($0) }) else { continue }
+                // 遅れて届いた日は、書き足しを重ねず、届ききってから 1 回で作り直す（1 日に頼むのは 1 回まで。設定で戻せる。
+                // 2026-12-13。s79 の 33-28。S79Rules.swift）
+                if log.summaryStale == true, S79Settings.isOn(S79Settings.lateSummaryKey) {
+                    switch S79LateDayBook.decide(day: day, today: today) {
+                    case .wait:
+                        continue
+                    case .redo:
+                        log.summaryStale = nil
+                        log.redoSummary = true
+                        save(log, day: day)
+                        S79LateDayBook.noteRedo(day: day, today: today)
+                        continue
+                    case .asBefore:
+                        break
+                    }
+                }
             }
             guard log.conversations.contains(where: { $0.title != nil }) else {
                 if !again {

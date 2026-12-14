@@ -298,6 +298,12 @@ extension Pipeline {
         let latest = min(night, Date.now.addingTimeInterval(6 * 3600))
         guard empty >= soonest && empty <= latest else { return }
         UserDefaults.standard.set(today, forKey: "batteryAlertDay")
+        // この知らせは出さない（14 日で 10 通出て、開かれたのは 0。時計の文字盤の表示と 20% 未満の守りは残る。設定で戻せる。
+        // 出すはずだった数は数える。2026-12-13。s79 の 33-5。S79Rules.swift）
+        guard S79Settings.isOn(S79Settings.watchBatteryNoticeKey) else {
+            Tally.add("s79.watchBattery.skipped")
+            return
+        }
         Self.post(id: "watch-battery", title: "時計の電池が \(empty.formatted(date: .omitted, time: .shortened)) ごろ切れそうです",
                   body: "いまの減り方だと、その時刻に 10% を切ります。録音を続けるなら、それまでに少し充電してください（家で iPad や iPhone が録っているあいだなど）。")
     }

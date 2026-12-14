@@ -1010,6 +1010,10 @@ extension Pipeline {
         let worked: Bool = (Tally.sums(days: 1, now: now)["work.lines"] ?? 0) > 0
         let has: Bool = workDigests.entries.contains { $0.day == today }
         guard let at = WorkDigestReminder.time(now: now, workedToday: worked, hasDigest: has, on: on, minute: minute) else { return }
+        // 開かれないので機械が便りへ下げた種類なら、頼まない（知らせの履歴から戻せる。2026-12-13。s79 の 33-1）
+        guard !S79AutoQuietBook.swallow(kind: NoticeBundle.kind(identifier: WorkDigestReminder.noticeID,
+                                                                 category: NoticeActions.digestCategory),
+                                        title: "仕事のまとめ（取り込みの知らせ）", now: now) else { return }
         let content = UNMutableNotificationContent()
         content.title = "仕事のまとめ"
         content.body = "今日のまとめを取り込みましたか。押すと、取り込む画面を開きます。"

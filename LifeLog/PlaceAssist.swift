@@ -319,6 +319,11 @@ final class PlaceAssist {
         let wait: TimeInterval = now ? 2
             : max(60, PlaceAssistRules.fireDate(arrival: arrival, now: .now, after: S23Places.askAfter()).timeIntervalSinceNow)
         let id: String = PlaceAssistRules.askPrefix + String(Int(arrival.timeIntervalSince1970))
+        // 問いは知らせで出さない（s79 の 33-3。文書の「場所など」のとおり。2026-12-14 のレビューで足した）
+        if S79AskInApp.drops(lane: .question, on: S79Settings.isOn(S79Settings.askInAppKey)) {
+            Tally.add("s79.ask.inApp." + PlaceAssistRules.askCategory)
+            return
+        }
         // 問いの全体の上限・「今週は聞かないで」・題の印（2026-11-24。s24 の 減1・減10・形7。S24Book.swift）
         guard S24Gate.admit(identifier: id, category: content.categoryIdentifier, userInfo: content.userInfo, trigger: nil) == .pass
         else { return }
