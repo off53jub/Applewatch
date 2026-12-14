@@ -138,31 +138,40 @@ struct S25USimpleSection: View {
     }
 }
 
-/// ほかの設定（引き算の版で「設定」から移したもの。中身は前と同じ）
+/// ほかの設定（引き算の版で「設定」から移したもの。中身は前と同じ）。
+/// 2026-12-15（R1215UIRules.swift）: 設定から開く入口は「くわしい設定」1 つにまとめ、中身（S25UMoreSettingsSections）は
+/// くわしい設定のいちばん上に出す。この画面は残す（前の道から開いても同じ中身）
 struct S25UMoreSettingsView: View {
+    var body: some View {
+        LLList {
+            S25UMoreSettingsSections()
+        }
+        .navigationTitle("ほかの設定")
+        .countsOpen("s25uMoreSettings")
+    }
+}
+
+/// 前の「ほかの設定」の中身（見た目と知らせ・説明・録り方の組・知らせと Claude・休日）
+struct S25UMoreSettingsSections: View {
     @AppStorage(ClaudeRoute.useKey) private var useClaude = true
     @AppStorage(ClaudeRoute.workKey) private var claudeForWork = true
 
     var body: some View {
-        LLList {
-            // よく使う・説明（s20）
-            S20SettingsSection(showScene: false)
-            // 電池優先・早さ優先・精度優先（s21）
-            S21PresetSection()
-            Section {
-                MorningBriefSettingsRows()
-                NightMoodSettingsRows()
-                Toggle("職場の会話も Claude で", isOn: $claudeForWork)
-                    .disabled(!useClaude)
-                    .onChange(of: claudeForWork) { _, _ in ClaudeRoute.resetPauses() }
-            } header: {
-                Text("知らせと Claude")
-            }
-            // 休日（s19）
-            HolidaySettingsSection()
+        // 見た目と知らせ・説明（s20）
+        S20SettingsSection(showScene: false)
+        // 電池優先・早さ優先・精度優先（s21）
+        S21PresetSection()
+        Section {
+            MorningBriefSettingsRows()
+            NightMoodSettingsRows()
+            Toggle("職場の会話も Claude で", isOn: $claudeForWork)
+                .disabled(!useClaude)
+                .onChange(of: claudeForWork) { _, _ in ClaudeRoute.resetPauses() }
+        } header: {
+            Text("知らせと Claude")
         }
-        .navigationTitle("ほかの設定")
-        .countsOpen("s25uMoreSettings")
+        // 休日（s19）
+        HolidaySettingsSection()
     }
 }
 

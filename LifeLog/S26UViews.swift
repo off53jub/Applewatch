@@ -86,19 +86,35 @@ struct S26UColorLegendSection: View {
 
 // MARK: - 軽3・軽5・軽11 「今日」の小さな列
 
-/// 「今日」の上の 3 枚のすぐ下: よく変える 3 つ（畳んだ並びのときだけ）・すきまの 1 件・本人の操作待ち（あるときだけ）
+/// 「今日」の上の 3 枚のすぐ下: よく変える 3 つ（畳んだ並びのときだけ）・すきまの 1 件・本人の操作待ち（あるときだけ）。
+/// 2026-12-15（R1215UIRules.swift）: 「上の 3 枚だけ」のときは 3 つの枠に分けて置くので、ここは前の並び（fold が false）のときだけ使う。
+/// 中身は下の 3 つの小さな段に分けた（枠からも同じものを使う）
 struct S26UTodaySection: View {
-    @Environment(Pipeline.self) private var pipeline
     /// 「今日は上の 3 枚だけ」（s24 の 形1）か
     let fold: Bool
+
+    var body: some View {
+        if fold { S26UTodayQuickSection() }
+        S26UGapSection()
+        S26UWaitingTodaySection()
+    }
+}
+
+/// 「今日」のよく変える 3 つ（切ってあれば s24 の「よく触る設定」）
+struct S26UTodayQuickSection: View {
     @AppStorage(S26UQuick.key) private var quickOn = true
 
     var body: some View {
-        let book = S26UBook.shared
-        if fold {
-            if quickOn { S26UQuickSection() } else { S24QuickSettingsSection() }
-        }
-        if let gap = book.gapNow() {
+        if quickOn { S26UQuickSection() } else { S24QuickSettingsSection() }
+    }
+}
+
+/// すきまに 1 件（あるときだけ。押すとタスクを開く）
+struct S26UGapSection: View {
+    @Environment(Pipeline.self) private var pipeline
+
+    var body: some View {
+        if let gap = S26UBook.shared.gapNow() {
             Section {
                 Button {
                     Tally.add("s26u.gap.opened")
@@ -113,19 +129,6 @@ struct S26UTodaySection: View {
                 LLHeader(title: "すきまに 1 件", symbol: "clock.badge.checkmark")
             }
         }
-        if book.waitingOpen > 0 {
-            Section {
-                NavigationLink {
-                    S26UWaitingView()
-                } label: {
-                    LabeledContent {
-                        Text("\(book.waitingOpen) 件")
-                    } label: {
-                        Label("本人の操作待ち", systemImage: "hand.point.up.left")
-                    }
-                }
-            }
-        }
     }
 
     private func gapNote(_ gap: S26UGapTask) -> String {
@@ -134,6 +137,26 @@ struct S26UTodaySection: View {
         if let to = PCJSON.date(gap.to) { parts.append(to.formatted(date: .omitted, time: .shortened) + " までのすきま") }
         parts.append("押すとタスクを開きます")
         return parts.joined(separator: "・")
+    }
+}
+
+/// 「今日」の本人の操作待ち（あるときだけ）
+struct S26UWaitingTodaySection: View {
+    var body: some View {
+        let open: Int = S26UBook.shared.waitingOpen
+        if open > 0 {
+            Section {
+                NavigationLink {
+                    S26UWaitingView()
+                } label: {
+                    LabeledContent {
+                        Text("\(open) 件")
+                    } label: {
+                        Label("本人の操作待ち", systemImage: "hand.point.up.left")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -148,6 +171,10 @@ struct S26UQuickSection: View {
     var limit = 3
     /// 同じ画面に固定で出しているスイッチ（候補から外す）
     var pinned: Set<String> = []
+    /// スイッチの下に並べる画面（設定の「よく使う」で、家の PC が数えたよく開く画面。2026-12-15。R1215UIRules.swift）
+    var screens: [S33AWhereEntry] = []
+    /// 見出し（無ければ「よく変える設定」）
+    var title: String? = nil
 
     var body: some View {
         let entries = S22SettingEntry.all
@@ -159,10 +186,11 @@ struct S26UQuickSection: View {
             if let note {
                 Label(note, systemImage: "checkmark.circle").font(.caption).foregroundStyle(LL.good)
             }
+            ForEach(screens) { S36AWhereRow(entry: $0, inSheet: true) }
         } header: {
-            Text(pick.provisional ? "よく変える設定（仮）" : "よく変える設定")
+            Text(headerText(pick.provisional))
         } footer: {
-            Text("設定を開いて変えていたものの多い順です（30 日）。コントロールセンターにも「録り方の組を替える」を置けます。")
+            Text(footerText)
         }
         .id(version)
         .confirmationDialog(pendingTitle, isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
@@ -232,6 +260,16 @@ struct S26UQuickSection: View {
                 Label("場面のセット", systemImage: "square.grid.2x2")
             }
         }
+    }
+
+    private func headerText(_ provisional: Bool) -> String {
+        let base: String = title ?? "よく変える設定"
+        return provisional ? base + "（仮）" : base
+    }
+
+    private var footerText: String {
+        let head: String = "設定を開いて変えていたものの多い順です（30 日）。コントロールセンターにも「録り方の組を替える」を置けます。"
+        return screens.isEmpty ? head : head + "画面は、このアプリで開いた回数の多いものです（家の PC が数えました）。"
     }
 
     private var pendingTitle: String {

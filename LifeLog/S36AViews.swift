@@ -90,7 +90,7 @@ struct S36ADeepList: View {
     @AppStorage(S36ATabs.onKey) private var tabsOn = true
 
     var body: some View {
-        let hits = S33AWhere.search(query)
+        let hits = R1215Search.screens(query)  // 前の名前（どこ？・設定を探す・ほかの設定など）でも出る（2026-12-15。R1215UIRules.swift）
         LLList {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 // よく開くもの 5 つ・あまり開いていないものは「ほか」へ（2026-12-06。s64。S64Rules.swift）
