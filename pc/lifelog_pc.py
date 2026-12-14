@@ -2401,6 +2401,7 @@ def features(engines: list | None = None) -> list[str]:
         found.append("jobs")
         # 版 8: 待ち合わせ（POST /jobs?wait=1）・時間（timing）・下書き（速いモデルがあり、ほかにも票があるとき）
         found += ["jobwait", "timing", "jobaudio"]  # 2026-11-15: jobaudio = GET /jobs/<名前>/audio
+        found.append("jobfront")  # 2026-12-14: POST /jobs/<名前>/first・DELETE /jobs/<名前>?if=queued（jobqueue.py）
         names = [getattr(e, "name", "") for e in engines or getattr(getattr(Handler, "engine", None), "engines", None) or []]
         if any(n in DRAFT_ENGINES for n in names) and any(n not in DRAFT_ENGINES for n in names):
             found.append("draft")
@@ -3560,6 +3561,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.authorized():
                 s23pc.http_post(self, url.path)
             return
+        if jobqueue.first_name_from(url.path) is not None:  # 2026-12-14: POST /jobs/<名前>/first（待っている仕事を先に回す）
+            if self.authorized():  # 合言葉が違えば、中で読み捨てて 401
+                self.discard_body()
+                jobqueue.http_front(self, App.jobs, url.path)
+            return
         if url.path not in ("/transcribe", "/speakers", "/scene", "/train-sample", "/llm", "/jobs", "/claude") \
                 and url.path not in semantic.POSTS and url.path not in ops.POSTS \
                 and url.path not in mothership.POSTS:  # 版 7（ops）: /diag・母艦のやることの済み
@@ -3672,7 +3678,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.authorized():
             return
-        jobqueue.http_delete(self, App.jobs, path)
+        jobqueue.http_delete(self, App.jobs, path, urlparse(self.path).query)  # 2026-12-14: ?if=queued
 
     def dash(self, url, method: str) -> None:
         """見守りの画面（GET /dash）と、そのボタン（POST /dash/restart・/dash/update）。合言葉は Basic 認証かクッキー。"""

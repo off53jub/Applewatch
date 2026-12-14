@@ -169,6 +169,7 @@ def run_all() -> int:
     failed += __import__("v79checks_s79p").run_all()  # s79（2026-12-13。追記 33 の PC の分。docs/s79-pc.md）
     failed += __import__("v80checks_s80q").run_all()  # s80（2026-12-14。遅れている昼の順。docs/s80-queue-order.md）
     failed += __import__("v81checks_askfound").run_all()  # 2026-12-14 外部レビュー: 母艦への質問の found と根拠
+    failed += __import__("v81checks_r1214b").run_all()  # 2026-12-14 レビュー 2 回目（20 分待った仕事を先に回す・待ちだけ消す）
     return failed
 
 
