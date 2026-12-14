@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -561,6 +562,27 @@ def check_priority_and_room() -> int:
         failed += say(day == {"room": 3, "kept": 6, "cap": 5} and off is None and none is None
                       and before == sorted(p.name for p in home.rglob("*")),
                       f"33-32: きのうの記録で数えるだけ（記録は変えない・家かは充電中の印で見る）（{day}）")
+    # 本番の records の time は ISO の文字（2026-12-14 に確かめた）。前は数だけを見ていて、いつも 0 だった
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        (home / "records").mkdir()
+
+        def iso_at(sec: float) -> str:
+            moment = datetime.datetime.fromtimestamp(sec, datetime.timezone.utc)
+            return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+        rows = [{"time": iso_at(base + 60 * k + 0.72), "speaker": f"人物{k + 1}", "audio": "20261212-200000-w.m4a"}
+                for k in range(8)]
+        rows += [{"time": iso_at(base + 500), "speaker": "人物50", "audio": "20261212-210000.m4a"}]
+        rows += [{"time": "読めない", "speaker": "人物60", "audio": "20261212-200000-w.m4a"}]
+        (home / "records" / "2026-12-12.json").write_text(json.dumps({"conversations": [{"lines": rows}]}), encoding="utf-8")
+        day = s79pc.room_voice_day(home, "2026-12-12", {"20261212-200000-w.m4a"}, {})
+        parsed = [s79pc._line_seconds(v) for v in ("2026-12-13T20:00:13.720Z", "2026-12-14T05:00:13.720+09:00",
+                                                  1_800_000_000_000, 1_800_000_000, "", None, True, "x")]
+        ok = day == {"room": 3, "kept": 6, "cap": 5} \
+            and parsed[0] == parsed[1] and parsed[2] == parsed[3] == 1_800_000_000.0 \
+            and parsed[4:] == [None, None, None, None]
+        failed += say(ok, f"33-32: 本番と同じ ISO の文字の time でも数える（Z・+09:00・ミリ秒の数・秒の数が同じに読める）（{day}）")
     return failed
 
 

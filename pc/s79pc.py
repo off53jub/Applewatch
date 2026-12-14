@@ -494,6 +494,32 @@ def room_voices(lines: list[dict], per_hour_cap: int = ROOM_PER_HOUR, known: set
     return {"room": room, "kept": kept, "hours": hours}
 
 
+def _line_seconds(value) -> float | None:
+    """記録の行の time を 1970 年からの秒にする。読めなければ None。
+    本番の records の time は "2026-12-13T20:00:13.720Z" のような文字（2026-12-14 に確かめた）。
+    前は数だけを見ていて、文字の time を全部落とし、部屋の声がいつも 0 だった（33-32 の直し）。
+    数なら秒（大きければミリ秒）として読む。時差の無い文字は UTC とみなす（diag.parse_time と同じ）。"""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if number != number or number <= 0 or number == float("inf"):
+            return None
+        return number / 1000.0 if number > 1e11 else number   # ミリ秒なら秒に
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text[-1] in "Zz":
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.timezone.utc)
+    return moment.timestamp()
+
+
 def room_voice_day(home: Path, day: str, charging_names: set[str] | None = None, config: dict | None = None) -> dict | None:
     """その日の記録で、room_voices の決まりだと「部屋の声」に入る人物N の数（数えるだけ）。
     家かどうかは、時計が充電中に録った区切り（33-24 の印）で見る（印が無い日は 0 になる）。止める: "room_voice_per_hour": 0"""
@@ -510,9 +536,7 @@ def room_voice_day(home: Path, day: str, charging_names: set[str] | None = None,
         for line in (conv.get("lines") or []) if isinstance(conv, dict) else []:
             if not isinstance(line, dict):
                 continue
-            t = line.get("time")
-            if isinstance(t, (int, float)) and t > 1e11:   # ミリ秒なら秒に
-                t = t / 1000.0
+            t = _line_seconds(line.get("time"))
             # 呼びかけの名前があったかは、PC の記録からは分からない（named は付けない。アプリが決めるときに使う）
             lines.append({"t": t, "speaker": line.get("speaker"), "home": str(line.get("audio") or "") in charging})
     got = room_voices(lines, cap)
