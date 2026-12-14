@@ -273,9 +273,9 @@ enum S23StatusRules {
     static func card(_ id: String) -> Card {
         switch id {
         case "watch-silent":
-            Card(what: "時計から 10 分以上、録音が届いていません。", steps: [
+            Card(what: "時計から、しばらく録音が届いていません。", steps: [  // 待ちは 10 分か、溜めているあいだは 30 分（s78）
                 "時計の画面で LifeLog を開き、録音中かを見る",
-                "iPhone から離れているだけなら、そのままで大丈夫です（あとでまとめて届きます）",
+                "iPhone から離れているだけ・時計があとでまとめて送るあいだなら、そのままで大丈夫です（あとで届きます）",
                 "時計が使えないあいだは、下の「iPhone で録る」",
             ], record: true)
         case "phone-stopped":
