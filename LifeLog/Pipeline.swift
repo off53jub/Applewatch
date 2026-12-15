@@ -3330,35 +3330,25 @@ final class Pipeline {
         if jobLines == nil, homePC.shouldTry, HomePC.acceptsJobs {
             // 2026-12-14 のレビュー 2 回目: 待ち（queued）と処理中（working）を分けて見る。処理中は何分でも待ち、
             // 待ちは PC に先に回してもらって待つ。頼み直すのは、PC の列から消せたと確かめられたときだけ（R1214BRules.swift）
-            let state = await homePC.jobState(url.lastPathComponent)
-            var plan = R1214B.jobPlan(state.status, waited: state.waited(now: .now),
-                                      canFront: homePC.features.contains("jobfront"))
-            if plan == .front {
-                if await homePC.frontJob(url.lastPathComponent) { Tally.add("r1214b.job.front") }
-                plan = .wait
-            }
-            switch plan {
-            case .use:
-                if case .done(let lines) = state { jobLines = lines }
+            // 決め方は PCJobWait.swift に移した（2026-12-15。動きは同じ。作り物の PC で試せるように）
+            let look = await PCJobWait.look(url.lastPathComponent, client: homePC,
+                                            canFront: homePC.features.contains("jobfront"))
+            switch look {
+            case .use(let lines):
+                jobLines = lines
             case .takeOver:
                 jobTakenOver = true
-            case .wait:
+            case .wait(let fronted):
+                if fronted { Tally.add("r1214b.job.front") }
                 if UIApplication.shared.applicationState == .active {
                     // 待った時間は、自己点検の「処理」の時間と分けて数える（2026-11-07。RunClock.swift）
                     let waitStart = Date.now
                     defer { RunClock.addWait(Date.now.timeIntervalSince(waitStart)) }
-                    for _ in 0..<24 where jobLines == nil {
-                        try? await Task.sleep(for: .seconds(5))
-                        // 待ち合わせの返事が先に届いていれば、それを使う
-                        if let cached = homePC.cachedJob(url.lastPathComponent) {
-                            jobLines = cached
-                        } else if case .done(let lines) = await homePC.jobState(url.lastPathComponent) {
-                            jobLines = lines
-                        }
-                    }
+                    // 待ち合わせの返事が先に届いていれば、それを使う
+                    jobLines = await PCJobWait.waitForAnswer(url.lastPathComponent, client: homePC)
                 }
                 guard jobLines != nil else { throw PCJobDeferred() }
-            default:
+            case .none:
                 break
             }
         }
@@ -3475,18 +3465,21 @@ final class Pipeline {
                 // 2026-12-14 のレビュー 2 回目: 消すのは「待ち」のときだけ（?if=queued）。そのあいだに仕上がっていたら受け取り、
                 // 文字にし始めていたら待つ。消せたと確かめられない（通信が切れた）ときは頼み直さない
                 if jobTakenOver {
+                    // 決め方は PCJobWait.takeOver（2026-12-15。動きは同じ）
                     let name = url.lastPathComponent
-                    let outcome = await homePC.deleteQueuedJob(name)
-                    Tally.add("r1214b.job.delete." + String(describing: outcome))
-                    if !R1214B.mayRequestAgain(outcome) {
-                        // 仕上がっていた答えを受け取る（jobState が端末の中に置く）。受け取れなければ次の機会に
-                        guard outcome == .done, case .done(let lines) = await homePC.jobState(name) else { throw PCJobDeferred() }
+                    let taken = await PCJobWait.takeOver(name, client: homePC)
+                    Tally.add("r1214b.job.delete." + String(describing: taken.outcome))
+                    switch taken.next {
+                    case .requestAgain:
+                        Tally.add("r1214.job.takeOver")
+                    case .received(let lines):
+                        // 仕上がっていた答えを受け取れた（jobState が端末の中に置いた）
                         fromJob = lines
-                        if R1214B.mayDeleteAfterUse(received: true, savedOnDevice: PCResults.has(name)) {
+                        if PCJobWait.mayCleanUp(name, client: homePC) {
                             Task { await homePC.deleteJob(name) }
                         }
-                    } else {
-                        Tally.add("r1214.job.takeOver")
+                    case .deferred:
+                        throw PCJobDeferred()
                     }
                 }
                 if fromJob == nil {
@@ -3497,7 +3490,7 @@ final class Pipeline {
             } else {
                 Tally.add("jobs.used")
                 // 使い終わった PC の答えは、受け取って端末の中に置けたときだけ PC から消す（2026-12-14 のレビュー 2 回目）
-                if R1214B.mayDeleteAfterUse(received: true, savedOnDevice: PCResults.has(url.lastPathComponent)) {
+                if PCJobWait.mayCleanUp(url.lastPathComponent, client: homePC) {
                     Task { await homePC.deleteJob(url.lastPathComponent) }
                 }
             }

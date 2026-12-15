@@ -268,22 +268,18 @@ private struct TodayView: View {
                 // 2026-11-24（s24 の 形1）: 上は 3 枚（録れているか・今日の三つ・今日の 1 問）と、あるときだけの「気をつけること」。
                 // ほかは「ほかのカード」に畳む（設定の「今日は上の 3 枚だけ」を切ると前の並び。並びは S24Today.layout）
                 // 2026-11-27（s33 の 強16）: 本人の並び → よく使う 3 つを上・30 日使われないカードは「ほか」へ・畳んだカードは出さない（S33ARules.swift）
+                // 2026-12-15（外部レビュー 2 回目のその 3。R1215UIRules.swift）: 「上の 3 枚だけ」のときは、枠を
+                // 「録音の状態」「次にやること」「本人の対応が要ること」の 3 つだけにする（入らないものは「ほかのカード」に畳む）。
+                // 切ったときは前の並びのまま。下の録音の帯（録る・印・会議・ライブ字幕）は、どちらでも同じ場所
                 let layout = S33ABook.shared.layout(S24Today.layout(fold: todayFold, part: part))
-                ForEach(layout.top) { card($0, talks: talks) }
-                S27WTodaySection()  // 「仕事: 宿題 N・会議 N」の 1 行（2026-11-25。s27 の 場2。S27WViews.swift）
-                S33ATodaySection()  // 止まっているもの 1 行（2026-11-27。s33 の K33-1。あるときだけ。S33AViews.swift）
-                // よく触る設定 3 つ（2026-11-24。s24 の 形2。S24Views.swift）
-                // 2026-11-25（s26 の 軽3・軽5・軽11）: よく変える 3 つ（組・場面も）・すきまの 1 件・本人の操作待ち（S26UViews.swift）
-                S26UTodaySection(fold: todayFold)
-                TodayMoreRow(open: $moreOpen, detail: todayFold
-                             ? "休日の顔・予定の前・朝のまとめ・夜の10秒・約束・答え合わせ・返事・下書き・電池 など"
-                             : "予定の前・約束・答え合わせ・返事・下書き")
-                if moreOpen {
-                    ForEach(layout.more) { card($0, talks: talks) }
-                    S33ARamenSection()  // ラーメンの 1 押し（2026-11-27。s33 の 強22。家の PC が s33 を持つときだけ。S33AViews.swift）
+                if todayFold {
+                    let plan: R1215TodayPlan = R1215Today.plan(top: layout.top, more: layout.more)
+                    ForEach(plan.frames, id: \.frame) { f in
+                        frameBlock(f, plan: plan, today: today, talks: talks)
+                    }
+                } else {
+                    oldList(top: layout.top, more: layout.more, today: today, talks: talks)
                 }
-                S64TodayLookBackRow()  // ふり返りの入口 1 行（2026-12-06。s64。S64Views.swift）
-                recordGroup(today: today, talks: talks)
             }
             .navigationTitle("今日")
             .countsOpen("today")
@@ -297,6 +293,82 @@ private struct TodayView: View {
             .sheet(isPresented: $showHelp) { TodayHelpView { showHelp = false } }
             .fullScreenCover(isPresented: $showLive) { LiveView { showLive = false } }
         }
+    }
+
+    /// 前の並び（「今日は上の 3 枚だけ」を切ったとき。2026-12-15 より前と同じ）
+    @ViewBuilder
+    private func oldList(top: [S24Today.Card], more: [S24Today.Card], today: String,
+                         talks: [ConversationLog.Conversation]) -> some View {
+        ForEach(top) { card($0, talks: talks) }
+        S27WTodaySection()  // 「仕事: 宿題 N・会議 N」の 1 行（2026-11-25。s27 の 場2。S27WViews.swift）
+        S33ATodaySection()  // 止まっているもの 1 行（2026-11-27。s33 の K33-1。あるときだけ。S33AViews.swift）
+        // 2026-11-25（s26 の 軽3・軽5・軽11）: すきまの 1 件・本人の操作待ち（S26UViews.swift）
+        S26UTodaySection(fold: false)
+        TodayMoreRow(open: $moreOpen, detail: "予定の前・約束・答え合わせ・返事・下書き")
+        if moreOpen {
+            ForEach(more) { card($0, talks: talks) }
+            S33ARamenSection()  // ラーメンの 1 押し（2026-11-27。s33 の 強22。家の PC が s33 を持つときだけ。S33AViews.swift）
+        }
+        S64TodayLookBackRow()  // ふり返りの入口 1 行（2026-12-06。s64。S64Views.swift）
+        recordGroup(today: today, talks: talks)
+    }
+
+    /// 枠 1 つ（見出し・中身。「本人の対応が要ること」が空なら「ありません」の 1 行。R1215UIRules.swift）
+    @ViewBuilder
+    private func frameBlock(_ f: R1215TodayPlan.Frame, plan: R1215TodayPlan, today: String,
+                            talks: [ConversationLog.Conversation]) -> some View {
+        R1215FrameTitle(frame: f.frame)
+        ForEach(f.items, id: \.self) { item in
+            if item == .more {
+                moreBlock(plan.more, today: today, talks: talks)
+            } else {
+                todayItem(item, today: today, talks: talks)
+            }
+        }
+        if f.frame == .action && actionEmpty(f.items) {
+            R1215NothingRow()
+        }
+    }
+
+    /// 「ほかのカード」の行と、開いたときの中身
+    @ViewBuilder
+    private func moreBlock(_ rest: [R1215TodayItem], today: String, talks: [ConversationLog.Conversation]) -> some View {
+        TodayMoreRow(open: $moreOpen, detail: R1215Today.moreDetail(rest))
+        if moreOpen {
+            ForEach(rest, id: \.self) { todayItem($0, today: today, talks: talks) }
+        }
+    }
+
+    /// 枠の中の 1 つ（中身が無いものは何も出さない）
+    @ViewBuilder
+    private func todayItem(_ item: R1215TodayItem, today: String, talks: [ConversationLog.Conversation]) -> some View {
+        switch item {
+        case .card(let kind):
+            if kind == .record {
+                recordGroup(today: today, talks: talks)
+            } else {
+                card(kind, talks: talks)
+            }
+        case .work: S27WTodaySection()
+        case .gap: S26UGapSection()
+        case .waiting: S26UWaitingTodaySection()
+        case .stopped: S33ATodaySection()
+        case .quickSettings: S26UTodayQuickSection()
+        case .lookBack: S64TodayLookBackRow()
+        case .ramen: S33ARamenSection()
+        case .more: EmptyView()
+        }
+    }
+
+    /// 「本人の対応が要ること」に出すものが何も無いか
+    private func actionEmpty(_ items: [R1215TodayItem]) -> Bool {
+        let alerts: Bool = items.contains(.card(.alerts)) && TodayAlertFacts.now(pipeline).any
+        let pcOld: Bool = items.contains(.card(.pcFeature)) && R1215PC.isOld(pipeline)
+        let book = S33ABook.shared
+        let stoppedLine: String? = book.offered ? book.feed.flatMap { S33ARules.stoppedLine($0.stopped) } : nil
+        let waiting: Int = items.contains(.waiting) ? S26UBook.shared.waitingOpen : 0
+        return R1215Today.actionEmpty(alerts: alerts, pcOld: pcOld, waiting: waiting,
+                                      stopped: items.contains(.stopped) && stoppedLine != nil)
     }
 
     /// 「今日」のカード 1 枚。押した数を数える（今日の並びに使う。2026-11-27。s33 の 強16。S33ABook.cardTapped）
@@ -445,18 +517,16 @@ private struct TodayView: View {
     /// 困ったこと（署名の期限・録音を休む場所・止まっているかも・ログインしていない）。無ければ何も出さない
     @ViewBuilder
     private func alerts() -> some View {
-        let sign: String? = Provisioning.isNear() ? Provisioning.expiryText() : nil
-        // 止まっているかも（2026-11-12。AppFeeds.swift）。家の PC が対応しているときだけ
-        let stale: [FreshItem] = pipeline.homePC.features.contains("fresh") ? pipeline.appFeeds.staleItems : []
-        let held = pipeline.recordingHeld
-        let noLogin = pipeline.email == nil
-        // 家の PC と 6 時間やり取りできていない（2026-11-15。強化案 38。PCSilence.swift）
-        let pcQuiet: String? = PCSilence.todayLine(configured: pipeline.homePC.isConfigured, last: PCSilence.lastContactNow(), now: .now)
-        // 期限が3日以内の決めごと（2026-11-15。強化案 61。PagesFeeds.swift）
-        let decisionsDue: [DecisionItem] = PagesBook.shared.dueSoon()
-        // 時計の版が iPhone より古いまま 24 時間（仮）。知らせは増やさずここだけ（2026-11-24。s25 の 堅3。S25UViews.swift）
-        let watchLag: String? = S25UBook.watchLagLine()
-        if sign != nil || held || !stale.isEmpty || noLogin || pcQuiet != nil || !decisionsDue.isEmpty || watchLag != nil {
+        // 何を出すかは TodayAlertFacts（「本人の対応が要ること」が空かどうかも同じものを見る。2026-12-15）
+        let facts = TodayAlertFacts.now(pipeline)
+        let sign: String? = facts.sign
+        let stale: [FreshItem] = facts.stale
+        let held: Bool = facts.held
+        let noLogin: Bool = facts.noLogin
+        let pcQuiet: String? = facts.pcQuiet
+        let decisionsDue: [DecisionItem] = facts.decisionsDue
+        let watchLag: String? = facts.watchLag
+        if facts.any {
             // 色の役割は 3 つ: 赤＝いま本人が動く・青＝機械が進めている・灰＝待てば直る（2026-11-24。s24 の 形8。S24Alerts.role）
             Section("気をつけること") {
                 DecisionDueRows(items: decisionsDue)
@@ -566,6 +636,36 @@ private struct TodayView: View {
         if !pipeline.message.isEmpty {
             Text(pipeline.message).foregroundStyle(LL.dim)
         }
+    }
+}
+
+/// 「気をつけること」に出すもの（あるときだけ出す。2026-12-15 に alerts() から分けた。中身は前と同じ）
+@MainActor
+private struct TodayAlertFacts {
+    let sign: String?
+    let stale: [FreshItem]
+    let held: Bool
+    let noLogin: Bool
+    let pcQuiet: String?
+    let decisionsDue: [DecisionItem]
+    let watchLag: String?
+
+    var any: Bool {
+        sign != nil || held || !stale.isEmpty || noLogin || pcQuiet != nil || !decisionsDue.isEmpty || watchLag != nil
+    }
+
+    static func now(_ pipeline: Pipeline) -> TodayAlertFacts {
+        let sign: String? = Provisioning.isNear() ? Provisioning.expiryText() : nil
+        // 止まっているかも（2026-11-12。AppFeeds.swift）。家の PC が対応しているときだけ
+        let stale: [FreshItem] = pipeline.homePC.features.contains("fresh") ? pipeline.appFeeds.staleItems : []
+        // 家の PC と 6 時間やり取りできていない（2026-11-15。強化案 38。PCSilence.swift）
+        let pcQuiet: String? = PCSilence.todayLine(configured: pipeline.homePC.isConfigured, last: PCSilence.lastContactNow(), now: .now)
+        // 期限が3日以内の決めごと（2026-11-15。強化案 61。PagesFeeds.swift）
+        let decisionsDue: [DecisionItem] = PagesBook.shared.dueSoon()
+        // 時計の版が iPhone より古いまま 24 時間（仮）。知らせは増やさずここだけ（2026-11-24。s25 の 堅3。S25UViews.swift）
+        let watchLag: String? = S25UBook.watchLagLine()
+        return TodayAlertFacts(sign: sign, stale: stale, held: pipeline.recordingHeld, noLogin: pipeline.email == nil,
+                               pcQuiet: pcQuiet, decisionsDue: decisionsDue, watchLag: watchLag)
     }
 }
 
@@ -955,30 +1055,13 @@ private struct SettingsView: View {
     /// 引き算の版（設定・点検を少なく見せる。初めはオン。2026-11-24。s25 の 大1。S25UViews.swift）
     @AppStorage(S25USimple.key) private var simple = true
 
+    // 2026-12-15（外部レビュー 2 回目のその 3。R1215UIRules.swift）: いちばん上を「点検／設定」の切り替えにした。
+    // 点検は「いま本人がすること」を先に、設定は「探す」1 つ・よく使う・目的ごとの段。段の並びは R1215Settings.blocks
     var body: some View {
         NavigationStack {
             LLList {
-                // よく変える設定（録り方の組・場面・よく触るスイッチを、設定のいちばん上でそのまま変えられる。2026-12-05。s62。
-                // 前は録り方の組が「ほかの設定」の奥、場面は「設定」側だけにあった。数は端末の 30 日の回数・無いうちは仮の並び）
-                // すぐ下に固定で出す「転送を一時的に遅らせる（電池優先）」は、よく変える設定の候補から外す（同じスイッチを 2 回出さない。2026-12-14）
-                S26UQuickSection(limit: 5, pinned: [S40BatteryFirst.key]).s64SettingsTap("quick")  // 押した数（s64。S64Views.swift）
-                S40BatteryFirstSection().s64SettingsTap("batteryFirst")  // 転送を一時的に遅らせる（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
-                S33ASettingsTopSection()  // どこ？（画面と機能を探す。2026-11-27。s33 の 強15。S33AViews.swift）
-                S36ASettingsTopSection()  // よく使う設定（K36-1 の nav.settings_top。無ければ出さない。2026-11-28。s36 の 大3。S36AViews.swift）
-                Section {
-                    Picker("見る", selection: $part) {
-                        ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                // 本人の操作待ち・機械がしたこと（届いているときだけ。2026-11-25。s26 の 軽5・軽9。S26UViews.swift）
-                S26USettingsTopSection()
-                if part == .check {
-                    checkPage()
-                } else {
-                    everydayPage()
+                ForEach(R1215Settings.blocks(check: part == .check, simple: simple), id: \.self) { b in
+                    block(b)
                 }
             }
             .navigationTitle(part == .check ? "点検" : "設定")
@@ -993,10 +1076,45 @@ private struct SettingsView: View {
         .s64SettingsWatch()  // 何も押さずに閉じた回数（2026-12-06。s64。S64Views.swift）
     }
 
-    /// 点検（毎日見るもの・調子が悪いとき）
+    /// 段 1 つ
+    @ViewBuilder
+    private func block(_ b: R1215Settings.Block) -> some View {
+        switch b {
+        case .picker: pickerSection()
+        // 点検
+        case .actNow: R1215ActNowSection()  // いま本人がすること（操作待ち・署名の期限・時計の版・家の PC の版）
+        case .autoFixed: S34ACheckSection()  // 自動で直した数の 1 枚（2026-11-27。s34。S34AViews.swift。あるときだけ）
+        case .checkMain: checkPage()
+        case .machine: R1215MachineSection()  // 機械がしたこと・済んだ操作待ち（前は設定・点検のいちばん上）
+        // 設定
+        case .search: S33ASettingsTopSection()  // 探す（画面とスイッチ。前の「どこ？」と「設定を探す」）
+        // よく使う（前の「よく変える設定」と「よく使う設定」。同じページに固定で出すスイッチと画面は外す）
+        case .frequent: R1215FrequentSection(simple: simple).s64SettingsTap("quick")
+        // 転送を一時的に遅らせる（電池優先）のスイッチ 1 つ（2026-11-29。s40。S40BatteryFirstViews.swift）
+        case .batteryFirst: S40BatteryFirstSection().s64SettingsTap("batteryFirst")
+        case .scene: S20SettingsSection(showRest: false)  // 場面のセット
+        case .work: S27WSettingsSection()  // 仕事の画面（伏せる・社内のお知らせ。2026-11-25。s27 の 守2・他3）
+        case .photo: S34APhotoSettingsSection()  // 写真から仕事のまとめを拾う（初めはオフ。2026-11-27。s34 の 円1）
+        case .everyday: everydaySection()
+        case .fullRest: fullEverydayPage()
+        case .more: R1215MoreSection(simple: $simple)  // くわしい設定（前の「ほかの設定」も中に）と引き算の版のスイッチ
+        }
+    }
+
+    private func pickerSection() -> some View {
+        Section {
+            Picker("見る", selection: $part) {
+                ForEach(Part.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+    }
+
+    /// 点検の調子（毎日見るもの・調子が悪いとき）
     @ViewBuilder
     private func checkPage() -> some View {
-        S34ACheckSection()  // 自動で直した数の 1 枚（2026-11-27。s34。S34AViews.swift。あるときだけ）
         if simple {
             // 引き算の版: 自己点検・聞き取りの成績・報告の棚と「ほかの点検」だけ（ほかは S25UMoreCheckView。消していない）
             S25UCheckMainSection()
@@ -1036,42 +1154,18 @@ private struct SettingsView: View {
         SettingsBackupSection()
     }
 
-    /// 設定の「ふだん」（本人がふだん触るものだけ。2026-11-13。施策 18）と、ほかの全部の入口「くわしい設定」
-    @ViewBuilder
-    private func everydayPage() -> some View {
-        if simple {
-            // 引き算の版: 場面のセット・設定を探す・Face ID と Claude・くわしい設定と「ほかの設定」だけ（ほかは S25UMoreSettingsView）
-            S20SettingsSection(showRest: false)
-            S22SettingsEntrySection()
-            S27WSettingsSection()  // 仕事の画面（伏せる・社内のお知らせ。2026-11-25。s27 の 守2・他3）
-            S34APhotoSettingsSection()  // 写真から仕事のまとめを拾う（初めはオフ。2026-11-27。s34 の 円1。S34AViews.swift）
-            Section {
-                Toggle("開くときに Face ID", isOn: $appLock)
-                Toggle("Claude を使う", isOn: $useClaude)
-                    .onChange(of: useClaude) { _, _ in ClaudeRoute.resetPauses() }
-            } header: {
-                Text("ふだん")
-            } footer: {
-                Text("Face ID をオンにすると、アプリが前に出るたびに確かめるまで記録を隠します（録音と文字起こしは続きます）。")
-            }
-            .s64SettingsTap("everyday")
-            S25USimpleSection(simple: $simple)
-            detailedLink()
-        } else {
-            fullEverydayPage()
-        }
-    }
-
-    private func detailedLink() -> some View {
+    /// 設定の「ふだん」（Face ID・Claude。引き算の版。2026-11-13。施策 18）
+    private func everydaySection() -> some View {
         Section {
-            NavigationLink {
-                DetailedSettingsView()
-            } label: {
-                Label("くわしい設定", systemImage: "slider.horizontal.3")
-            }
+            Toggle("開くときに Face ID", isOn: $appLock)
+            Toggle("Claude を使う", isOn: $useClaude)
+                .onChange(of: useClaude) { _, _ in ClaudeRoute.resetPauses() }
+        } header: {
+            Text("ふだん")
         } footer: {
-            Text("Google ドライブ・同期・Apple Watch・文字起こし・話者・言語モデル・音声・ほかのアプリとつなぐ、など。")
+            Text("Face ID をオンにすると、アプリが前に出るたびに確かめるまで記録を隠します（録音と文字起こしは続きます）。")
         }
+        .s64SettingsTap("everyday")
     }
 }
 
@@ -1108,13 +1202,11 @@ struct SettingsBackupSection: View {
 }
 
 extension SettingsView {
-    /// s24 までの設定の並び（設定の「ふだん」と「くわしい設定」の入口）
+    /// s24 までの設定の並び（引き算の版を切ったとき）。探す・くわしい設定の入口・引き算の版のスイッチは、ほかの段に 1 つずつ（2026-12-15）
     @ViewBuilder
     fileprivate func fullEverydayPage() -> some View {
         // 場面のセット・見た目・寝ているあいだ・知らせ・説明（2026-11-21。s20 の 体31〜37。S20SettingsViews.swift）
         S20SettingsSection()
-        // 設定を探す・変えた所だけ・初めに戻す（2026-11-22。s22 の 楽8・楽9。S22Views.swift）
-        S22SettingsEntrySection()
         // 電池優先・早さ優先・精度優先（2026-11-22。s21 の 使1。S21Views.swift）
         S21PresetSection()
         Section {
@@ -1139,9 +1231,6 @@ extension SettingsView {
         HolidaySettingsSection()
         // 写真から仕事のまとめを拾う（初めはオフ。2026-11-27。s34 の 円1。S34AViews.swift）
         S34APhotoSettingsSection()
-        // 引き算の版に戻すスイッチ（2026-11-24。s25 の 大1）
-        S25USimpleSection(simple: $simple)
-        detailedLink()
     }
 }
 
@@ -1155,10 +1244,14 @@ struct DetailedSettingsView: View {
     /// LocalModel.modeKey と同じ名前
     @AppStorage("localModelMode") private var localModelMode = LocalModel.Mode.fallback.rawValue
     @AppStorage(Pipeline.autoAsideKey) private var autoAside = true
+    /// 引き算の版（オンのときは、前の「ほかの設定」の中身をここに出す。切ったときは設定の画面に同じものがある）
+    @AppStorage(S25USimple.key) private var simple = true
 
     var body: some View {
         LLList {
             S33ADeepLinkSection()  // 使われ方・畳む候補・問いのふた・家の PC の棚（2026-11-27。s33。S33AViews.swift）
+            // 前の「ほかの設定」（見た目と知らせ・説明・録り方の組・知らせと Claude・休日）。入口を 1 つにまとめた（2026-12-15。R1215UIRules.swift）
+            if simple { S25UMoreSettingsSections() }
             sections(pipeline.settings)
             S26USwitchesSection()  // s26 の見せ方の切り替え（2026-11-25。S26UViews.swift）
         }

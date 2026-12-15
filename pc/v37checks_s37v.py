@@ -171,6 +171,7 @@ def run_all() -> int:
     failed += __import__("v81checks_askfound").run_all()  # 2026-12-14 外部レビュー: 母艦への質問の found と根拠
     failed += __import__("v81checks_r1214b").run_all()  # 2026-12-14 レビュー 2 回目（20 分待った仕事を先に回す・待ちだけ消す）
     failed += __import__("v81checks_r1215voice").run_all()  # 2026-12-15 2 人が混ざった声を声の高さで分ける（voicesplit.py）
+    failed += __import__("v81checks_r1215short").run_all()  # 2026-12-15 レビューの後半（行になっていない短い返事を夜に聞き直す）
     return failed
 
 

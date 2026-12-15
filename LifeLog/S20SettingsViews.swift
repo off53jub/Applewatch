@@ -71,7 +71,7 @@ struct S20SettingsSection: View {
             NoticeSettingsLink()
             NavigationLink { CompanionCardView() } label: { Label("一緒にいる人に見せる 1 枚", systemImage: "person.2.wave.2") }
         } header: {
-            LLHeader(title: "よく使う", symbol: "star")
+            LLHeader(title: "見た目と知らせ", symbol: "paintpalette")  // 前は「よく使う」（設定のいちばん上の「よく使う」と同じ名前だった。2026-12-15）
         }
         Section {
             NavigationLink { WhatsNewView(onClose: nil) } label: { Label("新しく入ったもの", systemImage: "sparkles") }
