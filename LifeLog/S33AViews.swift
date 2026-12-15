@@ -17,16 +17,16 @@ extension Notification.Name {
 
 // MARK: - 強15 どこ？
 
-/// 今日タブの右上の「どこ？」
+/// 今日タブの右上の「探す」（前の名前は「どこ？」。2026-12-15 に設定の「設定を探す」と 1 つにした。R1215UIRules.swift）
 struct S33AWhereButton: View {
     @State private var show = false
 
     var body: some View {
-        Button("どこ？", systemImage: "magnifyingglass") {
+        Button("探す", systemImage: "magnifyingglass") {
             show = true
             Tally.add("s33a.where.today")
         }
-        .accessibilityLabel("どこ？（画面と機能を探す）")
+        .accessibilityLabel("探す（画面とスイッチ）")
         .sheet(isPresented: $show) {
             NavigationStack {
                 S33AWhereView { show = false }
@@ -39,14 +39,14 @@ struct S33AWhereButton: View {
     }
 }
 
-/// 設定のいちばん上の「どこ？」
+/// 設定のいちばん上の「探す」（前の「どこ？」と「設定を探す」を 1 つに。2026-12-15。R1215UIRules.swift）
 struct S33ASettingsTopSection: View {
     var body: some View {
         Section {
             NavigationLink {
                 S33AWhereView(onLeave: nil)
             } label: {
-                Label("どこ？（画面と機能を探す）", systemImage: "magnifyingglass")
+                Label("探す（画面・スイッチ）", systemImage: "magnifyingglass")
             }
         }
     }
@@ -58,32 +58,40 @@ struct S33AWhereView: View {
     let onLeave: (() -> Void)?
     @State private var query = ""
 
+    // 2026-12-15（R1215UIRules.swift）: 画面とスイッチを 1 つの欄で探す。結果は「画面」と「スイッチ」に分けて出す。
+    // 前の「どこ？」「設定を探す」「ほかの設定」などの名前は、探す語に残してある
     var body: some View {
-        let hits = S33AWhere.search(query)
+        let hits: [S33AWhereEntry] = R1215Search.screens(query)
+        let switchIDs: [String] = R1215Search.switches(query, in: R1215SwitchList.infos())
         LLList {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                ForEach(S33AWhere.toc()) { group in
+                ForEach(R1215Search.toc()) { group in
                     Section {
                         ForEach(group.entries) { row($0) }
                     } header: {
                         LLHeader(title: group.place, symbol: "list.bullet")
                     }
                 }
-            } else if hits.isEmpty {
+            } else if hits.isEmpty && switchIDs.isEmpty {
                 Section {
                     LLEmpty(title: "見つかりませんでした", symbol: "magnifyingglass",
-                            detail: "ほかの言い方でも探せます（例: 体重・ラーメン・用語・操作待ち・経費）。")
+                            detail: "ほかの言い方でも探せます（例: 体重・ラーメン・用語・操作待ち・経費・電池）。")
                 }
             } else {
-                Section {
-                    ForEach(hits) { row($0) }
-                } header: {
-                    Text("\(hits.count) 件")
+                if !hits.isEmpty {
+                    Section {
+                        ForEach(hits) { row($0) }
+                    } header: {
+                        Text("画面 \(hits.count) 件")
+                    }
+                }
+                if !switchIDs.isEmpty {
+                    R1215SwitchResultsSection(ids: switchIDs)
                 }
             }
         }
-        .searchable(text: $query, prompt: "画面や機能の名前（例: 仕事のまとめ・声の名前）")
-        .navigationTitle("どこ？")
+        .searchable(text: $query, prompt: "画面やスイッチの名前（例: 仕事のまとめ・電池）")
+        .navigationTitle("探す")
         .navigationBarTitleDisplayMode(.inline)
         .countsOpen("s33aWhere")
     }
@@ -171,6 +179,11 @@ struct S33AWhereDestination: View {
         case "s34Fixed": S34AFixedView()  // s34（S34AViews.swift）
         case "s34WorkPhoto": S34APhotoSettingsView()
         case "s36Prompt", "s36Numbers", "s36AskWork", "s36Stop", "s36Tabs": S36AWhereScreen(key: key)  // s36（S36AViews.swift）
+        // まとめた入口（2026-12-15。R1215UIRules.swift の R1215Search.extraEntries）
+        case "s22SettingsSearch": S22SettingsSearchView()
+        case "r1215Frequent": R1215FrequentView()
+        case "s25uMoreCheck": S25UMoreCheckView()
+        case "r1215Toc": S33AWhereView(onLeave: nil)
         default: LLList { Section { LLEmpty(title: "この画面はまだ開けません", symbol: "questionmark") } }
         }
     }

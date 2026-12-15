@@ -580,7 +580,8 @@ final class ScreenTour: XCTestCase {
     func testTourS33A() {
         var app = launch()
         openTab(app, "今日")
-        let whereButton = app.navigationBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "どこ")).firstMatch
+        // 2026-12-15: 右上の「どこ？」は「探す」になった（設定の「設定を探す」と 1 つに。R1215UIRules.swift）
+        let whereButton = app.navigationBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "探す", "どこ")).firstMatch
         if whereButton.waitForExistence(timeout: 8) {
             whereButton.tap()
             sleep(2)
