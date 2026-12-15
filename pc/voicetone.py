@@ -455,7 +455,8 @@ def copy_to_mother(home: Path, mother: Path | None, days: list[str]) -> int:
 
 
 def run(home: Path, store, mother: Path | None, log: Callable[[str], None], days: list[str], find_audio=None,
-        load_audio=None, budget: float = 0.0, mother_copy: bool = True) -> dict:
+        load_audio=None, budget: float = 0.0, mother_copy: bool = True, today: datetime.date | None = None) -> dict:
+    # today: 相手ごとの表の終わりの日（無ければ今日。2026-12-15: 試しが日付に依らないように渡せるようにした）
     deadline = time.time() + budget if budget else None
     made = []
     for day in days:
@@ -467,7 +468,7 @@ def run(home: Path, store, mother: Path | None, log: Callable[[str], None], days
             continue
         if built is not None:
             made.append(built)
-    partners = build_partners(home, datetime.date.today())
+    partners = build_partners(home, today or datetime.date.today())
     copied = copy_to_mother(home, mother, days) if mother_copy else 0
     if made:
         # 文・名前は書かない（数だけ）
