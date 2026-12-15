@@ -1393,8 +1393,9 @@ class Ensemble:
     def _transcribe(self, engines: list, audio: np.ndarray, segments: list[tuple[float, float]], hints, prompt,
                     votes: bool, weights, extra_from, enhance: bool, stats, on_draft) -> list[dict]:
         source = audio
+        gain = gain_on()
         if CLEAN_AUDIO:
-            audio = clean_audio(audio, segments)
+            audio = clean_audio(audio, segments, gain=gain)
         # 2026-11-16（強化案 132）: "whisper_scope": "doubt" のときだけ、Whisper は速いモデル（haas・reazon）が迷った区間にだけかける
         # （速いモデルが 1 つも無ければ、今までどおり全部）。既定（"all"）は前と同じ
         slow = []
@@ -1408,7 +1409,7 @@ class Ensemble:
             try:
                 denoised = extra_model("enhance", ENHANCE_THREADS).denoise_segments(source, segments)
                 if CLEAN_AUDIO:
-                    denoised = clean_audio(denoised, segments)
+                    denoised = clean_audio(denoised, segments, gain=gain)
             except Exception as error:  # noqa: BLE001 — 雑音を除けなくても、いつもの票だけで決める
                 log(f"雑音を除けませんでした（いつもの票だけで決めます）: {error!r}")
                 denoised = None
@@ -1606,8 +1607,39 @@ TARGET_RMS = 0.05  # おおよそ -26 dBFS
 MAX_GAIN = 8.0     # 持ち上げすぎて雑音まで大きくしない（+18 dB まで）
 
 
-def clean_audio(audio: np.ndarray, segments: list[tuple[float, float]]) -> np.ndarray:
-    """80Hz より下を削り、声の区間ごとに音量をそろえる。大きすぎる声は下げない。"""
+# 2026-12-16 本人の頼み: 小さい声の持ち上げ（下の clean_audio の後半）のオン・オフ。
+# 正解集（人が直した 46 個）で Haas を測ると、整えない 36.9%・低い音を削るだけ 37.3%・持ち上げだけ 38.7%・
+# 両方（今まで）39.1%（小さいほど良い）。持ち上げは答え合わせの前（2026-11-05）に入れたもの。Whisper への効きは未測定。
+# 既定は今までどおりオン。切り替えは config.json の "clean_gain": false。正解集の採点は、そのときと逆の形でも
+# もう一度測って "variants" に並べる（goldset.score_variant・止める: "goldset_gain_compare": false）
+_GAIN = threading.local()
+
+
+def gain_on() -> bool:
+    """いま小さい声を持ち上げるか。gain_override の中ならその値、そうでなければ config.json の "clean_gain"（既定 True）"""
+    forced = getattr(_GAIN, "value", None)
+    if forced is not None:
+        return bool(forced)
+    return load_config().get("clean_gain") is not False
+
+
+class gain_override:
+    """with gain_override(False): のあいだ、この糸（スレッド）だけ持ち上げを切り替える（正解集の比べに使う）"""
+
+    def __init__(self, value: bool) -> None:
+        self.value = bool(value)
+
+    def __enter__(self) -> "gain_override":
+        self.before = getattr(_GAIN, "value", None)
+        _GAIN.value = self.value
+        return self
+
+    def __exit__(self, *exc) -> None:
+        _GAIN.value = self.before
+
+
+def clean_audio(audio: np.ndarray, segments: list[tuple[float, float]], gain: bool | None = None) -> np.ndarray:
+    """80Hz より下を削り、声の区間ごとに音量をそろえる（gain が False なら、そろえない）。大きすぎる声は下げない。"""
     if len(audio) == 0:
         return audio
     # 12.5ms の移動平均（80Hz より下の、ゆっくりした揺れ）を引く。numpy だけで速く動く
@@ -1617,7 +1649,9 @@ def clean_audio(audio: np.ndarray, segments: list[tuple[float, float]]) -> np.nd
         out = (audio - np.convolve(audio, kernel, mode="same")).astype(np.float32)
     else:
         out = audio.copy()
-    for start, end in segments:
+    if gain is None:
+        gain = gain_on()
+    for start, end in (segments if gain else []):
         a = max(0, int(start * RATE))
         b = min(len(out), int(end * RATE))
         if b - a < int(0.3 * RATE):
