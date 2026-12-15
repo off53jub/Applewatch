@@ -991,6 +991,14 @@ actor SpeakerLabeler {
         return id
     }
 
+    /// 名前の無い新しい人物N を作る（2026-12-15。2 人が混ざった声を分けるとき。R1215VSplit.swift。声はまだ覚えない）
+    func newUnnamed(context: Context?) -> String {
+        let id = allocateID()
+        store.people.append(Person(id: id, name: nil, context: context, updated: .now))
+        save()
+        return id
+    }
+
     func rename(_ id: String, to name: String) {
         guard let i = index(of: id), !store.people[i].isSelf else { return }
         store.people[i].name = name.isEmpty ? nil : name

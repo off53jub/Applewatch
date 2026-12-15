@@ -645,6 +645,8 @@ enum MothershipOutbox {
              "mood/tap": return KnowMeRules.feature
         // s20（2026-11-21。S20Book.swift）: 検品表の「続ける・止める」と、時間を選んで消した分を家の PC でも消す頼み
         case "feature-answer": return "featcheck"
+        // 2026-12-15: 「2 人以上が混ざっている」の頼み（R1215VSplit.swift）
+        case "voice-split": return "voicesplit"
         default:
             if path.hasPrefix("records/") && path.hasSuffix("/forget") { return "forget" }
             return path

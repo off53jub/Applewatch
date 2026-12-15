@@ -13,8 +13,8 @@
 見回り: LOOP_S ごとに軽い所（今日と昨日）。重い所（声の高さ・自分の声の置き場所の音声）は voices.heavy_ok の時間だけ、
 1 回 HEAVY_BUDGET_S 秒まで。初めの 1 回だけ、記録のある日を全部（軽い所だけ）作る（気分の見立ての比べる前の日のため）。
 config.json の "knowme": false で全部止める。"knowme_mother_copy": false で母艦への写しだけ止める。
-GET: /voice-tone?day=・/honne?days=・/voice-samples・/self-voice・/plaud-doubts
-POST: /voice-fix・/conversation-ok（どれも iPhone の合言葉が要る）
+GET: /voice-tone?day=・/honne?days=・/voice-samples・/self-voice・/plaud-doubts・/voice-split（2026-12-15）
+POST: /voice-fix・/conversation-ok・/voice-split（2026-12-15。どれも iPhone の合言葉が要る）
 """
 
 from __future__ import annotations
@@ -35,15 +35,17 @@ import plauddoubt
 import selflines  # s20 次6
 import selfvoice
 import splitcand  # s20 次5
+import voicesplit  # 2026-12-15: 1 つの声に 2 人が混ざっていたら、声の高さで分ける案（アプリが元に戻せる形で当てる）
 import voicefix
 import voices
 import voicesamples
 import voicetone
 
 GETS = ("/voice-tone", "/honne", "/voice-samples", "/self-voice", "/plaud-doubts", "/holiday-marks", "/self-lines",
-        "/speaker-split")
-POSTS = (*voicefix.POSTS, *voicesamples.POSTS)
-FEATURES = ("voicetone", "honne", "voicefix", "voicesamples", "selfvoice", "plauddoubt", "holidaymarks", "selflines", "splitcand")
+        "/speaker-split", *voicesplit.GETS)
+POSTS = (*voicefix.POSTS, *voicesamples.POSTS, *voicesplit.POSTS)
+FEATURES = ("voicetone", "honne", "voicefix", "voicesamples", "selfvoice", "plauddoubt", "holidaymarks", "selflines", "splitcand",
+            voicesplit.FEATURE)
 LOOP_S = 1800.0
 HEAVY_BUDGET_S = 120.0     # 仮: 1 回の見回りで音声を読む秒の上限
 HEAVY_DAYS = 7
@@ -121,6 +123,9 @@ def tick(now: datetime.datetime | None = None) -> dict:
                                             mother_copy=copy, today=today)),
         ("splitcand", lambda: splitcand.run(State.home, State.store, base, config, State.log, heavy, mother_copy=copy,
                                             today=today)),
+        # 2026-12-15: 2 人が混ざった声を分ける案（音声を読むのは重い所の時間だけ。頼みもその時間に答える）
+        ("voicesplit", lambda: voicesplit.run(State.home, State.store, config, State.log, heavy, _find_audio,
+                                              State.load_audio, today=today)),
         ("forget", lambda: forget.purge(State.home)),  # s20 次11: 7 日たった控えを消す
     )
     for name, step in steps:
@@ -131,6 +136,23 @@ def tick(now: datetime.datetime | None = None) -> dict:
             out[name] = type(error).__name__
             State.log(f"自分を知る（{name}）: {type(error).__name__}")
     return out
+
+
+def kick_voicesplit(now: datetime.datetime | None = None) -> bool:
+    """「2 人以上が混ざっている」の頼みを、重い所の時間ならすぐ別の糸で片付ける（そうでなければ次の見回りで）"""
+    now = now or datetime.datetime.now()
+    if not voices.heavy_ok(now) or State.load_audio is None or jobfirst.busy():
+        return False
+
+    def work() -> None:
+        try:
+            voicesplit.run(State.home, State.store, State.config(), State.log, True, _find_audio, State.load_audio,
+                           today=now.date())
+        except Exception as error:  # noqa: BLE001
+            State.log(f"自分を知る（voicesplit）: {type(error).__name__}")
+
+    threading.Thread(target=work, name="voicesplit", daemon=True).start()
+    return True
 
 
 def _loop() -> None:
@@ -182,6 +204,8 @@ def http_get(handler, path: str, query: str) -> None:
         import s24rules  # s24 当1（取り決め C4）: 「A の声と B の声は同じ人ですか」は same_person_ask のときだけ
 
         handler.send_json(200, s24rules.hold_items(splitcand.read(State.home), State.config()))
+    elif path in voicesplit.GETS:
+        handler.send_json(200, voicesplit.read(State.home))
     elif path == "/plaud-doubts":
         handler.send_json(200, plauddoubt.listing(State.mother() if State.mother else None, State.store))
     else:
@@ -194,5 +218,8 @@ def http_post(handler, path: str, log: Callable[[str], None]) -> None:
         return
     if path in voicefix.POSTS:
         voicefix.http_post(handler, State.home, State.store, log)
+    elif path in voicesplit.POSTS:
+        if voicesplit.http_post(handler, State.home, log):
+            kick_voicesplit()
     else:
         voicesamples.http_post(handler, State.home, log)

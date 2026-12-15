@@ -453,6 +453,8 @@ struct PersonView: View {
             }
             if let person {
                 PersonPageLinkSection(name: person.displayName)  // 同じ名前の人のページ（2026-11-15。強化案 53）
+                // 2026-12-15: この人かもしれない名前の無い声（自分の画面にも）・2 人に分けた声の「元に戻す」（R1215VViews.swift）
+                R1215VPersonSection(personID: id)
                 if !person.isSelf {
                     Section {
                         TextField("名前", text: $name)

@@ -148,7 +148,7 @@ def check_voicetone(store, home) -> int:
             f"# Health\n\n## 睡眠\n- 就寝 → 起床 （睡眠 {6 + (i % 2)}h {10 * i}m）\n\n## 心拍\n- 安静: {60 + i % 3} bpm\n",
             encoding="utf-8")
     days = [(TODAY - datetime.timedelta(days=i)).isoformat() for i in range(7, -1, -1)]
-    got = voicetone.run(home, store, mother, lambda _t: None, days)
+    got = voicetone.run(home, store, mother, lambda _t: None, days, today=TODAY)  # 2026-12-15: 今日の日付に依らない
     today = got["days"][-1]
     c1, c2 = today["conversations"][0], today["conversations"][1]
     failed += say(len(today["conversations"]) == 4 and c1["self_lines"] == 2 and c1["partners"] == ["甲"],

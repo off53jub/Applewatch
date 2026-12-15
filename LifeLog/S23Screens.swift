@@ -252,7 +252,7 @@ struct S23ReviewView: View {
     @State private var text = ""
 
     var body: some View {
-        let item = S20Book.shared.review?.items?.first { $0.id == id }
+        let item = S20Book.shared.item(id)  // 端末の中で作った問い（分けた声）も開ける（2026-12-15）
         LLList {
             Section {
                 Text(item?.question ?? fallbackQuestion).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
