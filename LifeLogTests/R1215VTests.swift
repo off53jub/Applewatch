@@ -86,7 +86,7 @@ final class R1215VTests: XCTestCase {
         let wanted: [Date] = [t0.addingTimeInterval(20), t0.addingTimeInterval(30), t0.addingTimeInterval(40),
                               t0.addingTimeInterval(0.4)]
         let got = R1215VRules.pick(lines, source: "11", wanted: wanted)
-        XCTAssertEqual(got.map { $0.time.timeIntervalSince(t0) }, [0, 20.3])
+        XCTAssertEqual(got.map { ($0.time.timeIntervalSince(t0) * 10).rounded() / 10 }, [0, 20.3])  // Date の小数の誤差は丸める
         XCTAssertTrue(R1215VRules.pick(lines, source: "11", wanted: []).isEmpty)
     }
 
