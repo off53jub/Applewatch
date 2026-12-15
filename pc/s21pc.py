@@ -167,6 +167,11 @@ def tick(moment: datetime.datetime | None = None) -> dict:
             done["engines"] = True
     if heavy_now(moment) and config.get("goldset") is not False:
         done["goldset"] = run_goldset()
+        # 2026-12-16: いつもの点数が出た版を、小さい声の持ち上げを逆にしてもう一度測る（止める: "goldset_gain_compare": false）
+        if done["goldset"] is None and config.get("goldset_gain_compare") is not False and not jobfirst.busy():
+            done["goldset_gain"] = run_goldset_gain()
+            if done["goldset_gain"] is not None:
+                return done
         # s79 33-34: 機械の正解（HOME/goldset-machine）でも版ごとの点数を出す（止める: "goldset_machine": false）
         # 昼の重い時間（8:30〜18:00）には回さない（2026-12-14 のレビュー: 1 回最大 900 秒の Whisper が昼に動いていた）
         if done["goldset"] is None and config.get("goldset_machine") is not False and not jobfirst.busy() \
@@ -197,6 +202,44 @@ def run_goldset() -> dict | None:
         return engine.transcribe(audio, segments or [(0.0, length)], votes=True)
 
     return goldset.score(S.home, main.PERSONAL_DATA, main.BUILD, transcribe, jobfirst.busy, main.log)
+
+
+def _goldset_transcriber(engine):
+    main = S.main
+
+    def transcribe(audio):
+        length = len(audio) / main.RATE
+        segments = [(start, min(length, start + main.MAX_SEGMENT)) for start in
+                    [i * main.MAX_SEGMENT for i in range(int(length // main.MAX_SEGMENT) + 1)] if start < length - 0.2]
+        return engine.transcribe(audio, segments or [(0.0, length)], votes=True)
+
+    return transcribe
+
+
+def run_goldset_gain() -> dict | None:
+    """2026-12-16: いつもの形と逆の「小さい声の持ち上げ」で正解集を測り、その版の variants に並べる（1 版 1 回）"""
+    main = S.main
+    engine = getattr(main.Handler, "engine", None)
+    try:
+        import ops
+
+        fake = bool(ops.O.settings.get("fake"))
+    except Exception:  # noqa: BLE001
+        fake = False
+    if engine is None or fake or not getattr(main, "CLEAN_AUDIO", True) or not hasattr(main, "gain_override"):
+        return None
+    now_on = main.gain_on()
+    name = "gain_off" if now_on else "gain_on"
+    found = goldset.items(main.PERSONAL_DATA)
+    if not goldset.due_variant(S.home, main.BUILD, name, len(found)):
+        return None
+    plain = _goldset_transcriber(engine)
+
+    def transcribe(audio):
+        with main.gain_override(not now_on):
+            return plain(audio)
+
+    return goldset.score_variant(S.home, main.PERSONAL_DATA, main.BUILD, name, transcribe, jobfirst.busy, main.log)
 
 
 def recent_hints(limit: int = 80) -> list[str]:

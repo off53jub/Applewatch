@@ -111,28 +111,9 @@ def score(home: Path, folder: Path, build: int, transcribe: Callable[[np.ndarray
     found = items(folder)
     if not found:
         return None
-    started = time.time()
-    voted: list[tuple[str, str]] = []
-    by_engine: dict[str, list[tuple[str, str]]] = {}
-    for item in found:
-        if should_stop() or time.time() - started > budget:
-            log(f"正解集の点数: 途中でやめました（{len(voted)}/{len(found)} 個。あとでやり直します）")
-            return None
-        try:
-            lines = transcribe(read_wav(item["audio"]))
-        except Exception as error:  # noqa: BLE001 — 1 つ読めなくても、ほかは続ける
-            log(f"正解集の点数: 1 つ文字にできませんでした（{type(error).__name__}）")
-            continue
-        voted.append((item["text"], "".join(str(line.get("text") or "") for line in lines)))
-        engines = {name for line in lines for name in (line.get("votes") or {})}
-        for name in engines:
-            text = "".join(str((line.get("votes") or {}).get(name) or "") for line in lines)
-            by_engine.setdefault(name, []).append((item["text"], text))
-    if not voted:
+    entry = _run_items(found, transcribe, should_stop, log, budget)
+    if entry is None:
         return None
-    entry = {"at": datetime.datetime.now().isoformat(timespec="seconds"), "items": len(voted), "cer": cer(voted),
-             "engines": {name: cer(pairs) for name, pairs in sorted(by_engine.items()) if len(pairs) == len(voted)},
-             "seconds": round(time.time() - started, 1)}
     data = read_scores(home)
     data["builds"][str(build)] = entry
     for old in sorted(data["builds"], key=lambda b: str(data["builds"][b].get("at") or ""))[:-KEEP_BUILDS]:
@@ -141,9 +122,77 @@ def score(home: Path, folder: Path, build: int, transcribe: Callable[[np.ndarray
     part = path.with_name(path.name + ".part")
     part.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(part, path)
-    log(f"正解集の点数: 版 {build} で {len(voted)} 個、誤りの割合 {entry['cer']:.1%}（{entry['seconds']:.0f} 秒）"
-        if entry["cer"] is not None else f"正解集の点数: 版 {build} で {len(voted)} 個")
+    log(f"正解集の点数: 版 {build} で {entry['items']} 個、誤りの割合 {entry['cer']:.1%}（{entry['seconds']:.0f} 秒）"
+        if entry["cer"] is not None else f"正解集の点数: 版 {build} で {entry['items']} 個")
     return entry
+
+
+def _run_items(found: list[dict], transcribe: Callable[[np.ndarray], list[dict]], should_stop: Callable[[], bool],
+               log: Callable[[str], None], budget: float, label: str = "正解集の点数") -> dict | None:
+    """正解集を文字にして {"at","items","cer","engines","seconds"} を返す。途中で止めたら None"""
+    started = time.time()
+    voted: list[tuple[str, str]] = []
+    by_engine: dict[str, list[tuple[str, str]]] = {}
+    for item in found:
+        if should_stop() or time.time() - started > budget:
+            log(f"{label}: 途中でやめました（{len(voted)}/{len(found)} 個。あとでやり直します）")
+            return None
+        try:
+            lines = transcribe(read_wav(item["audio"]))
+        except Exception as error:  # noqa: BLE001 — 1 つ読めなくても、ほかは続ける
+            log(f"{label}: 1 つ文字にできませんでした（{type(error).__name__}）")
+            continue
+        voted.append((item["text"], "".join(str(line.get("text") or "") for line in lines)))
+        engines = {name for line in lines for name in (line.get("votes") or {})}
+        for name in engines:
+            text = "".join(str((line.get("votes") or {}).get(name) or "") for line in lines)
+            by_engine.setdefault(name, []).append((item["text"], text))
+    if not voted:
+        return None
+    return {"at": datetime.datetime.now().isoformat(timespec="seconds"), "items": len(voted), "cer": cer(voted),
+            "engines": {name: cer(pairs) for name, pairs in sorted(by_engine.items()) if len(pairs) == len(voted)},
+            "seconds": round(time.time() - started, 1)}
+
+
+# MARK: - 2026-12-16 本人の頼み: 同じ版を、音の整えの形だけ変えてもう一度測る（"variants"）
+# 例: 小さい声を持ち上げている版（既定）では "gain_off"（持ち上げなし）を、外した版では "gain_on" を測って並べる。
+# いつもの点数（その版の entry）が出たあと、別の回に 1 回だけ（正解集の数が変わったら出し直す）。文は置かない。
+VARIANT_LABELS = {"gain_off": "小さい声の持ち上げなし", "gain_on": "小さい声の持ち上げあり"}
+
+
+def due_variant(home: Path, build: int, name: str, count: int) -> bool:
+    """その版のいつもの点数があり、name の点数がまだ無い（か、正解集の数が違う）"""
+    entry = read_scores(home)["builds"].get(str(build))
+    if not isinstance(entry, dict) or not count:
+        return False
+    old = (entry.get("variants") or {}).get(name)
+    return not isinstance(old, dict) or old.get("items") != count
+
+
+def score_variant(home: Path, folder: Path, build: int, name: str, transcribe: Callable[[np.ndarray], list[dict]],
+                  should_stop: Callable[[], bool], log: Callable[[str], None], budget: float = BUDGET) -> dict | None:
+    """いつもの点数と同じ正解集を、transcribe（形を変えたもの）で測り、その版の entry["variants"][name] に書く"""
+    found = items(folder)
+    if not found or str(build) not in read_scores(home)["builds"]:
+        return None
+    label = VARIANT_LABELS.get(name, name)
+    result = _run_items(found, transcribe, should_stop, log, budget, label=f"正解集の点数（{label}）")
+    if result is None:
+        return None
+    data = read_scores(home)
+    entry = data["builds"].get(str(build))
+    if not isinstance(entry, dict):
+        return None
+    entry.setdefault("variants", {})[name] = result
+    path = Path(home) / FILE
+    part = path.with_name(path.name + ".part")
+    part.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(part, path)
+    if result["cer"] is not None:
+        log(f"正解集の点数（{label}）: 版 {build} で {result['items']} 個、誤りの割合 {result['cer']:.1%}"
+            f"（いつもの形 {entry['cer']:.1%}）" if isinstance(entry.get("cer"), (int, float))
+            else f"正解集の点数（{label}）: 版 {build} で {result['items']} 個、誤りの割合 {result['cer']:.1%}")
+    return result
 
 
 def lines_for_summary(home: Path, limit: int = 5) -> list[str]:
@@ -160,6 +209,11 @@ def lines_for_summary(home: Path, limit: int = 5) -> list[str]:
                    f"多数決 {total:.1%}" if isinstance(total, (int, float)) else f"版 {build}: —")
         if engines:
             out[-1] += f"（{engines}）"
+        for name, other in sorted((entry.get("variants") or {}).items()):
+            if isinstance(other, dict) and isinstance(other.get("cer"), (int, float)):
+                parts = "・".join(f"{k} {v:.1%}" for k, v in (other.get("engines") or {}).items()
+                                 if isinstance(v, (int, float)))
+                out.append(f"  └ {VARIANT_LABELS.get(name, name)}: 多数決 {other['cer']:.1%}" + (f"（{parts}）" if parts else ""))
     return out
 
 
