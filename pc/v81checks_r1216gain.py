@@ -152,8 +152,15 @@ def check_variant() -> int:
     saved = goldset.read_scores(home)["builds"]["5"]
     failed += say(result is not None and result["cer"] == round(2 / 9, 4) and saved["cer"] == entry["cer"] == 0.0
                   and saved["variants"]["gain_off"]["engines"]["haas"] == result["cer"]
-                  and not goldset.due_variant(home, 5, "gain_off", 2) and goldset.due_variant(home, 5, "gain_off", 3),
-                  f"variants に書く・いつもの点数は変えない・数が変われば出し直す（{saved}）")
+                  and not goldset.due_variant(home, 5, "gain_off", 2) and not goldset.due_variant(home, 5, "gain_off", 3),
+                  f"variants に書く・いつもの点数は変えない・正解集が増えても、いつもの点数と同じ個数なら出し直さない（{saved}）")
+    with (folder / "samples.jsonl").open("a", encoding="utf-8") as f:  # 正解集が 1 つ増えた
+        write_wav(folder / "c.wav", 3.0)
+        f.write(json.dumps({"audio": "c.wav", "text": "会議です", "seconds": 3.0}, ensure_ascii=False) + "\n")
+    keep = goldset.read_scores(home)["builds"]["5"]["variants"]["gain_off"]
+    again = goldset.score_variant(home, folder, 5, "gain_off", by(bad), lambda: False, logs.append)
+    failed += say(again is not None and again["items"] == 2 == keep["items"],
+                  "正解集が増えても、比べはいつもの点数と同じ個数（前から順）にそろえる")
     lines = goldset.lines_for_summary(home)
     failed += say(len(lines) == 2 and "小さい声の持ち上げなし" in lines[1] and "22.2%" in lines[1],
                   f"summary.md に 1 行足す（{lines}）")

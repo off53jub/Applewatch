@@ -161,20 +161,23 @@ VARIANT_LABELS = {"gain_off": "小さい声の持ち上げなし", "gain_on": "�
 
 
 def due_variant(home: Path, build: int, name: str, count: int) -> bool:
-    """その版のいつもの点数があり、name の点数がまだ無い（か、正解集の数が違う）"""
+    """その版のいつもの点数があり、name の点数がまだ無い（か、いつもの点数と数が違う）。
+    比べる数は、いつもの点数を出したときの数にそろえる（正解集が少し増えても、同じ個数どうしで比べる）"""
     entry = read_scores(home)["builds"].get(str(build))
-    if not isinstance(entry, dict) or not count:
+    if not isinstance(entry, dict) or not count or not entry.get("items"):
         return False
     old = (entry.get("variants") or {}).get(name)
-    return not isinstance(old, dict) or old.get("items") != count
+    return not isinstance(old, dict) or old.get("items") != min(count, int(entry["items"]))
 
 
 def score_variant(home: Path, folder: Path, build: int, name: str, transcribe: Callable[[np.ndarray], list[dict]],
                   should_stop: Callable[[], bool], log: Callable[[str], None], budget: float = BUDGET) -> dict | None:
     """いつもの点数と同じ正解集を、transcribe（形を変えたもの）で測り、その版の entry["variants"][name] に書く"""
     found = items(folder)
-    if not found or str(build) not in read_scores(home)["builds"]:
+    base = read_scores(home)["builds"].get(str(build))
+    if not found or not isinstance(base, dict) or not base.get("items"):
         return None
+    found = found[:int(base["items"])]  # 正解集は足すだけ（前から順）なので、いつもの点数と同じ個数どうしで比べる
     label = VARIANT_LABELS.get(name, name)
     result = _run_items(found, transcribe, should_stop, log, budget, label=f"正解集の点数（{label}）")
     if result is None:
