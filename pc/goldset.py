@@ -278,6 +278,19 @@ def due_machine(home: Path, build: int, count: int) -> bool:
     return count - int(entry.get("items") or 0) >= RESCORE_GROWTH
 
 
+def due_machine_variant(home: Path, build: int, name: str, count: int) -> bool:
+    """2026-12-16: その版の機械の正解の点数が出ていて、name（音の整えを変えた形）の点数がまだ無い（か、数が違う）"""
+    entry = read_machine(home).get(str(build))
+    if not isinstance(entry, dict) or not count or not entry.get("items"):
+        return False
+    old = (entry.get("variants") or {}).get(name)
+    return not isinstance(old, dict) or old.get("items") != min(count, int(entry["items"]))
+
+
+def machine_run_path(home: Path, variant: str | None = None) -> Path:
+    return Path(home) / (MACHINE_RUN if not variant else MACHINE_RUN.replace(".json", f"-{variant}.json"))
+
+
 def name_hits(reference: str, words: list[str] | None) -> list[str]:
     """正解の文に出てくる登録した言葉（2 文字以上。そろえた形で）"""
     ref = norm(reference)
@@ -331,13 +344,21 @@ def machine_entry(rows: list[dict], seconds: float = 0.0) -> dict | None:
 
 def score_machine(home: Path, build: int, transcribe: Callable[[np.ndarray], list[dict]],
                   should_stop: Callable[[], bool], log: Callable[[str], None], words: list[str] | None = None,
-                  budget: float = BUDGET, found: list[dict] | None = None) -> dict | None:
+                  budget: float = BUDGET, found: list[dict] | None = None, variant: str | None = None) -> dict | None:
     """機械の正解を文字にして点数を出す。終わったら goldset-scores.json の "machine" に書いて返す。
-    途中で止めたら（新しい仕事・時間切れ）、済んだ分を MACHINE_RUN に置いて None（次の回に続きから）。"""
+    途中で止めたら（新しい仕事・時間切れ）、済んだ分を MACHINE_RUN に置いて None（次の回に続きから）。
+    2026-12-16: variant（"gain_off" など）を渡すと、その版の点数の "variants" に書く（その版の点数が無ければ測らない）。
+    比べる個数は、その版の点数と同じ個数（前から順）にそろえる。続きの置き場は MACHINE_RUN とは別"""
     found = machine_items(home) if found is None else found
+    label = "機械の正解の点数" + (f"（{VARIANT_LABELS.get(variant, variant)}）" if variant else "")
+    if variant:
+        base = read_machine(home).get(str(build))
+        if not isinstance(base, dict) or not base.get("items"):
+            return None
+        found = found[:int(base["items"])]
     if not found:
         return None
-    run_path = Path(home) / MACHINE_RUN
+    run_path = machine_run_path(home, variant)
     try:
         run = json.loads(run_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -358,12 +379,12 @@ def score_machine(home: Path, build: int, transcribe: Callable[[np.ndarray], lis
             continue
         if should_stop() or time.time() - started > budget:
             save()
-            log(f"機械の正解の点数: 途中でやめました（{len(rows)}/{len(found)} 個。次の回に続きから）")
+            log(f"{label}: 途中でやめました（{len(rows)}/{len(found)} 個。次の回に続きから）")
             return None
         try:
             lines = transcribe(read_wav(item["audio"]))
         except Exception as error:  # noqa: BLE001 — 1 つ読めなくても、ほかは続ける
-            log(f"機械の正解の点数: 1 つ文字にできませんでした（{type(error).__name__}）")
+            log(f"{label}: 1 つ文字にできませんでした（{type(error).__name__}）")
             rows[item["id"]] = {"skip": True}
             continue
         rows[item["id"]] = machine_row(item["text"], lines, item["scene"], words)
@@ -373,7 +394,14 @@ def score_machine(home: Path, build: int, transcribe: Callable[[np.ndarray], lis
         return None
     data = read_scores(home)
     machine = data.get(MACHINE_KEY) if isinstance(data.get(MACHINE_KEY), dict) else {}
-    machine[str(build)] = entry
+    if variant:
+        base = machine.get(str(build))
+        if not isinstance(base, dict):
+            return None
+        entry.pop("variants", None)
+        base.setdefault("variants", {})[variant] = entry
+    else:
+        machine[str(build)] = entry
     for old in sorted(machine, key=lambda b: str(machine[b].get("at") or ""))[:-KEEP_BUILDS]:
         machine.pop(old, None)
     data[MACHINE_KEY] = machine
@@ -385,7 +413,7 @@ def score_machine(home: Path, build: int, transcribe: Callable[[np.ndarray], lis
         run_path.unlink()
     except OSError:
         pass
-    log(f"機械の正解の点数: 版 {build} で {entry['items']} 個、誤りの割合 {entry['cer']:.1%}（{entry['seconds']:.0f} 秒）")
+    log(f"{label}: 版 {build} で {entry['items']} 個、誤りの割合 {entry['cer']:.1%}（{entry['seconds']:.0f} 秒）")
     return entry
 
 
@@ -416,6 +444,14 @@ def machine_lines_for_summary(home: Path, limit: int = 3) -> list[str]:
         engines = "・".join(f"{k} {v:.1%}" for k, v in (entry.get("engines") or {}).items() if isinstance(v, (int, float)))
         out.append(f"機械の正解: 版 {build}（{str(entry.get('at') or '')[:16].replace('T', ' ')}・{entry.get('items')} 個）: "
                    f"多数決 {entry['cer']:.1%}" + (f"（{engines}）" if engines else "") + (f"／場面ごと: {scenes}" if scenes else ""))
+        for name, other in sorted((entry.get("variants") or {}).items()):
+            if isinstance(other, dict) and isinstance(other.get("cer"), (int, float)):
+                parts = "・".join(f"{k} {v:.1%}" for k, v in (other.get("engines") or {}).items()
+                                 if isinstance(v, (int, float)))
+                sc = "・".join(f"{scene} {part['cer']:.1%}" for scene, part in (other.get("by_scene") or {}).items()
+                              if isinstance(part, dict) and isinstance(part.get("cer"), (int, float)))
+                out.append(f"  └ {VARIANT_LABELS.get(name, name)}（{other.get('items')} 個）: 多数決 {other['cer']:.1%}"
+                           + (f"（{parts}）" if parts else "") + (f"／場面ごと: {sc}" if sc else ""))
     newest = next(iter(sorted(machine, key=lambda b: str(machine[b].get("at") or ""), reverse=True)), None)
     effect = vote_effect(machine.get(newest)) if newest is not None else None
     if effect:

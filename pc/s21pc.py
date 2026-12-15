@@ -177,6 +177,10 @@ def tick(moment: datetime.datetime | None = None) -> dict:
         if done["goldset"] is None and config.get("goldset_machine") is not False and not jobfirst.busy() \
                 and moment.hour < 5:
             done["goldset_machine"] = run_goldset_machine()
+            # 2026-12-16: 機械の正解でも、小さい声の持ち上げを逆にして 1 版 1 回測る（いつもの点数が出終わってから）
+            if done["goldset_machine"] is None and config.get("goldset_gain_compare") is not False \
+                    and not jobfirst.busy():
+                done["goldset_machine_gain"] = run_goldset_machine_gain()
     return done
 
 
@@ -283,6 +287,39 @@ def run_goldset_machine() -> dict | None:
         return engine.transcribe(audio, segments or [(0.0, length)], hints=words, votes=True)
 
     return goldset.score_machine(S.home, main.BUILD, transcribe, jobfirst.busy, main.log, words=words, found=found)
+
+
+def run_goldset_machine_gain() -> dict | None:
+    """2026-12-16: 機械の正解を、いつもの形と逆の「小さい声の持ち上げ」で測り、その版の variants に並べる。
+    いつもの点数が出終わっていて（続きの置き場が無い）、まだ測っていない版だけ。1 回 goldset.BUDGET 秒まで、続きは次の回"""
+    main = S.main
+    engine = getattr(main.Handler, "engine", None)
+    try:
+        import ops
+
+        fake = bool(ops.O.settings.get("fake"))
+    except Exception:  # noqa: BLE001
+        fake = False
+    if engine is None or fake or not getattr(main, "CLEAN_AUDIO", True) or not hasattr(main, "gain_override"):
+        return None
+    found = goldset.machine_items(S.home)
+    if goldset.due_machine(S.home, main.BUILD, len(found)) or goldset.machine_run_path(S.home).exists():
+        return None
+    now_on = main.gain_on()
+    name = "gain_off" if now_on else "gain_on"
+    if not goldset.due_machine_variant(S.home, main.BUILD, name, len(found)):
+        return None
+    words = recent_hints()
+
+    def transcribe(audio):
+        length = len(audio) / main.RATE
+        segments = [(start, min(length, start + main.MAX_SEGMENT)) for start in
+                    [i * main.MAX_SEGMENT for i in range(int(length // main.MAX_SEGMENT) + 1)] if start < length - 0.2]
+        with main.gain_override(not now_on):
+            return engine.transcribe(audio, segments or [(0.0, length)], hints=words, votes=True)
+
+    return goldset.score_machine(S.home, main.BUILD, transcribe, jobfirst.busy, main.log, words=words, found=found,
+                                 variant=name)
 
 
 # MARK: - 受け口（jobqueue から）

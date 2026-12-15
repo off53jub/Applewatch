@@ -204,8 +204,93 @@ def check_night() -> int:
     return failed
 
 
+def make_machine(home: Path, rows: list[tuple[str, str, float, str]]) -> None:
+    folder = home / goldset.MACHINE_DIR
+    with _new_index(folder) as f:
+        for rid, scene, seconds, text in rows:
+            (folder / scene).mkdir(parents=True, exist_ok=True)
+            write_wav(folder / scene / f"{rid}.wav", seconds)
+            f.write(json.dumps({"id": rid, "scene": scene, "text": text}, ensure_ascii=False) + "\n")
+
+
+def _new_index(folder: Path):
+    folder.mkdir(parents=True, exist_ok=True)
+    return (folder / "index.jsonl").open("a", encoding="utf-8")
+
+
+def check_machine() -> int:
+    failed = 0
+    home = TMP / "home-m"
+    make_machine(home, [("m1", "home", 1.0, "今日は晴れ"), ("m2", "out", 2.0, "明日は雨")])
+    good = {1.0: "今日は晴れ", 2.0: "明日は雨", 3.0: "会議です"}
+    bad = {1.0: "今日は春", 2.0: "明日は雨", 3.0: "会議でした"}
+
+    def by(table):
+        return lambda audio: [{"text": table[round(len(audio) / RATE, 1)],
+                               "votes": {"haas": table[round(len(audio) / RATE, 1)]}}]
+
+    logs: list[str] = []
+    found = goldset.machine_items(home)
+    failed += say(not goldset.due_machine_variant(home, 4, "gain_off", len(found))
+                  and goldset.score_machine(home, 4, by(bad), lambda: False, logs.append, variant="gain_off") is None,
+                  "機械の正解: いつもの点数が無い版では比べない")
+    base = goldset.score_machine(home, 4, by(good), lambda: False, logs.append)
+    stopped = goldset.score_machine(home, 4, by(bad), lambda: True, logs.append, variant="gain_off")
+    failed += say(base is not None and stopped is None and goldset.machine_run_path(home, "gain_off").exists()
+                  and not goldset.machine_run_path(home).exists() and goldset.due_machine_variant(home, 4, "gain_off", 2),
+                  "機械の正解: 途中で止めたら、いつもの続きとは別の置き場に残す")
+    make_machine(home, [("m3", "home", 3.0, "会議です")])
+    result = goldset.score_machine(home, 4, by(bad), lambda: False, logs.append, variant="gain_off")
+    saved = goldset.read_machine(home)["4"]
+    failed += say(result is not None and result["items"] == 2 and saved["cer"] == 0.0 and saved["items"] == 2
+                  and saved["variants"]["gain_off"]["cer"] == round(2 / 9, 4)
+                  and "home" in saved["variants"]["gain_off"]["by_scene"]
+                  and not goldset.due_machine_variant(home, 4, "gain_off", 3)
+                  and not goldset.machine_run_path(home, "gain_off").exists(),
+                  f"機械の正解: variants に書く・いつもの点数は変えない・同じ個数にそろえる・場面ごとも出す（{saved.get('variants')}）")
+    lines = goldset.machine_lines_for_summary(home)
+    failed += say(any("小さい声の持ち上げなし（2 個）" in x and "22.2%" in x for x in lines), f"機械の正解: summary.md に 1 行（{lines}）")
+    return failed
+
+
+def check_machine_night() -> int:
+    failed = 0
+    home = TMP / "home-mn"
+    make_machine(home, [("m1", "home", 1.0, "今日は晴れ")])
+    seen: list[bool] = []
+
+    class Eng:
+        def transcribe(self, audio, segments, hints=None, votes=False):
+            seen.append(fake_main.gain_on())
+            return [{"text": "今日は晴れ", "votes": {"haas": "今日は晴れ"}}]
+
+    fake_main = SimpleNamespace(
+        RATE=RATE, MAX_SEGMENT=main.MAX_SEGMENT, BUILD=3, CLEAN_AUDIO=True,
+        Handler=SimpleNamespace(engine=Eng()), log=lambda text: None,
+        gain_on=main.gain_on, gain_override=main.gain_override)
+    keep = (s21pc.S.main, s21pc.S.home, main.load_config, s21pc.recent_hints)
+    try:
+        s21pc.S.main, s21pc.S.home = fake_main, home
+        main.load_config = lambda: {}
+        s21pc.recent_hints = lambda limit=80: []
+        before = s21pc.run_goldset_machine_gain()           # いつもの点数がまだ
+        goldset.machine_run_path(home).write_text("{}", encoding="utf-8")
+        goldset.score_machine(home, 3, lambda a: [{"text": "今日は晴れ", "votes": {}}], lambda: False, lambda t: None)
+        goldset.machine_run_path(home).write_text("{}", encoding="utf-8")
+        midway = s21pc.run_goldset_machine_gain()           # いつもの続きが残っている
+        goldset.machine_run_path(home).unlink()
+        first = s21pc.run_goldset_machine_gain()
+        again = s21pc.run_goldset_machine_gain()
+    finally:
+        s21pc.S.main, s21pc.S.home, main.load_config, s21pc.recent_hints = keep
+    failed += say(before is None and midway is None and first is not None and again is None and seen == [False]
+                  and "gain_off" in goldset.read_machine(home)["3"].get("variants", {}),
+                  f"機械の正解の夜の段: いつもの点数が出終わってから、逆の形で 1 版 1 回（{seen}）")
+    return failed
+
+
 def run_all() -> int:
-    return check_clean() + check_ensemble() + check_variant() + check_night()
+    return check_clean() + check_ensemble() + check_variant() + check_night() + check_machine() + check_machine_night()
 
 
 if __name__ == "__main__":
