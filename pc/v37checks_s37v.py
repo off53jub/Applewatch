@@ -173,6 +173,7 @@ def run_all() -> int:
     failed += __import__("v81checks_r1215voice").run_all()  # 2026-12-15 2 人が混ざった声を声の高さで分ける（voicesplit.py）
     failed += __import__("v81checks_r1215short").run_all()  # 2026-12-15 レビューの後半（行になっていない短い返事を夜に聞き直す）
     failed += __import__("v81checks_r1216gain").run_all()  # 2026-12-16 小さい声の持ち上げのオン・オフと正解集の比べ
+    failed += __import__("v82checks_r1216rub").run_all()  # 2026-12-16 時計の袖のこすれ（こすれた行の確からしさを下げる）
     return failed
 
 
