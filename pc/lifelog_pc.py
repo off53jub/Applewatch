@@ -212,6 +212,7 @@ import s21pc  # s21（2026-11-22）: 精1・精7・精10・精11・精15・速4�
 import s22pc  # s22（2026-11-22）: 楽5・楽20・確1〜確30 の家の PC の分（中身は s22pc.py・s22voice.py・s22text.py ほか）
 import speakerfix  # s39（2026-11-29）: 話し手のモデルの平均の計算の直し（onnxruntime 1.28 までの切れ端の割り方）
 import s22models  # s22 確2・確13・確15: モデルの切り替えの口（初めは今のまま）
+import rubcheck  # 2026-12-16: 時計の袖のこすれ（こすれた行の確からしさを下げる）
 import s22text  # s22 確12・確21・確11: 決まり文句の票・行の時刻・区切りの境目
 import s23pc  # s23（2026-11-23）: 続1〜続4・続8・続10・試4・届7・止1/続5 の受け口（中身は s23pc.py・s23voice.py・s23gaps.py ほか）
 import s24pc  # s24（2026-11-24）: 急3・急7・当1・減3・減5・当2・当5・当7・当8・当11・当12（中身は s24pc.py・s24rules.py・s24night.py）
@@ -2688,6 +2689,14 @@ def run_job(path: Path, params: dict, name: str, draft=None) -> tuple[dict, dict
     # s22 確21: 行の始まり・終わりを言葉の時刻に寄せる（config.json の "word_line_times": true のときだけ。既定は今のまま）
     if load_config().get("word_line_times") is True:
         s22text.refine_times(lines)
+    # 2026-12-16: 時計の袖のこすれ。こすれた行は rubbed を付けて確からしさを下げる（rubcheck.py。"rub_check": false で止める）
+    if rubcheck.is_watch(name) and rubcheck.on(load_config()):
+        try:
+            rubbed = rubcheck.mark(lines, audio, RATE)
+            if rubbed["rubbed"]:
+                log(f"  袖のこすれ: {rubbed['rubbed']} 行（こすれた 0.5 秒 {rubbed['blocks']} 個）")
+        except Exception as error:  # noqa: BLE001 — 調べられなくても、答えはそのまま返す
+            log(f"袖のこすれを調べられませんでした: {error!r}")
     # s22 確11: 前の区切りの終わりから言葉が続いていそうなら、最初の行に "joinPrev": true（音声はつながない）
     try:
         if lines and App.jobs is not None and s22text.boundary_cut(*previous_chunk(name), lines):
