@@ -116,6 +116,8 @@ def wav_bytes(audio: np.ndarray) -> bytes:
 
 def run_one(folder: Path, name: str, config: dict) -> tuple[list[dict], list[str]]:
     logged: list[str] = []
+    # Handler.engine が無かったなら、終わったら消す（あとの試しは hasattr で作り物を入れるため。None を残さない）
+    had_engine = "engine" in vars(main.Handler)
     saved = (getattr(main.Handler, "engine", None), main._vad_failed, main.log, main.load_config)
     try:
         main.log = logged.append
@@ -134,6 +136,8 @@ def run_one(folder: Path, name: str, config: dict) -> tuple[list[dict], list[str
         return list((done.get("result") or {}).get("lines") or []), logged
     finally:
         main.Handler.engine, main._vad_failed, main.log, main.load_config = saved
+        if not had_engine and "engine" in vars(main.Handler):
+            del main.Handler.engine
 
 
 def check_run_job() -> int:
