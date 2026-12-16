@@ -470,6 +470,8 @@ struct S26UPileView: View {
                         Button(choice) { pickReview(item, choice) }.buttonStyle(LLPillButtonStyle())
                     }
                 }
+                // 候補に無い人は名前を書く（2026-12-17。R1217VName.swift）
+                if R1217VName.offered(item) { R1217VNameField(item: item) { pickReview(item, $0) } }
             } else if let item = reviewItem(c.id), !S22Rules.isYesNo(answer: item.answer, choices: item.choices) {
                 NavigationLink("開いて答える") { ReviewDeckView() }
             } else {

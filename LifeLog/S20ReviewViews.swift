@@ -170,6 +170,8 @@ struct ReviewDeckView: View {
                     Button(choice) { answer(item, choice) }.buttonStyle(LLPillButtonStyle())
                 }
             }
+            // 候補に無い人は名前を書く（2026-12-17。R1217VName.swift）
+            if R1217VName.offered(item) { R1217VNameField(item: item) { answer(item, $0) } }
         case "text":
             HStack {
                 TextField(S23ReviewRules.placeholder(kind: item.kind), text: $text).textFieldStyle(.roundedBorder)
