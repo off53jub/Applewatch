@@ -8,8 +8,9 @@ import SwiftUI
 @MainActor
 @Observable
 final class MisheardBox {
+    /// expired は期限・上限で閉じたもの（本人の判断ではない。2026-12-17。MisheardExpiry.swift。既定は切なので、入れない限り付かない）
     enum State: String, Codable {
-        case open, fixed, kept
+        case open, fixed, kept, expired
     }
 
     /// 見つけた行
@@ -89,12 +90,28 @@ final class MisheardBox {
         }
     }
 
-    /// 片付けて30日たったものと、30日より前に調べた会話の印を捨てる
-    func prune() {
-        let limit = Date.now.addingTimeInterval(-30 * 86400)
+    /// 期限・上限を過ぎた候補を閉じ（設定が切なら何もしない）、片付けて30日たったものと、30日より前に調べた会話の印を捨てる
+    func prune(now: Date = .now, expireDays: Int = MisheardSettings.expireDays, openCap: Int = MisheardSettings.openCap) {
+        expire(now: now, days: expireDays, cap: openCap, saving: false)
+        let limit = now.addingTimeInterval(-30 * 86400)
         saved.suspects.removeAll { $0.state != .open && ($0.settled ?? $0.found) < limit }
         saved.checked = saved.checked.filter { $0.value >= limit }
         save()
+    }
+
+    /// 期限・上限を過ぎた開いた候補を .expired で閉じる。閉じた数を返す。
+    /// 本人の判断ではないので、夜の読み直しへの返事は送らず、「合っている」の一覧にも足さない（2026-12-17）
+    @discardableResult
+    func expire(now: Date = .now, days: Int, cap: Int, saving: Bool = true) -> Int {
+        let ids = MisheardRules.toExpire(saved.suspects, now: now, days: days, cap: cap)
+        guard !ids.isEmpty else { return 0 }
+        for i in saved.suspects.indices where ids.contains(saved.suspects[i].id) {
+            saved.suspects[i].state = .expired
+            saved.suspects[i].settled = now
+        }
+        Tally.add("misheard.expired", ids.count)
+        if saving { save() }
+        return ids.count
     }
 
     private func save() {
@@ -290,7 +307,8 @@ struct MisheardView: View {
                 .disabled(searching)
                 if let searchNote { Text(searchNote).font(.footnote).foregroundStyle(LL.dim) }
             } footer: {
-                Text("直近14日の閉じた会話を Groq の言語モデルに読んでもらい、音を聞き間違えて書いたと思われる言葉を出します（10分に1回ほど、まだ読んでいない会話から）。登録した言葉と、「合っている」にした言葉は出しません。誤変換の一覧に足すと、これからの文字起こしでも自動で直します。")
+                Text("直近14日の閉じた会話を Groq の言語モデルに読んでもらい、音を聞き間違えて書いたと思われる言葉を出します（10分に1回ほど、まだ読んでいない会話から）。登録した言葉と、「合っている」にした言葉は出しません。誤変換の一覧に足すと、これからの文字起こしでも自動で直します。"
+                     + MisheardRules.expiryNote(days: MisheardSettings.expireDays, cap: MisheardSettings.openCap))
             }
             ForEach(list) { suspect in
                 suspectSection(suspect)
