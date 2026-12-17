@@ -621,3 +621,15 @@ def nightly(now: float | None = None) -> dict | None:
     except Exception:  # noqa: BLE001
         pass
     return got
+
+
+# MARK: - 続きC（2026-12-17）: 夜の整理の影の試しの合図
+
+
+TIDY_SHADOW_FEATURE = "tidyshadow"
+
+
+def tidy_shadow_features(config: dict | None = None) -> list[str]:
+    """アプリの夜の整理の「影の試し」（R1217TShadow.swift・数えるだけ）を動かす合図。
+    config.json の "tidy_shadow": true のときだけ "tidyshadow" を出す。既定は出さない（＝アプリの影の試しは動かない）"""
+    return [TIDY_SHADOW_FEATURE] if isinstance(config, dict) and config.get("tidy_shadow") is True else []

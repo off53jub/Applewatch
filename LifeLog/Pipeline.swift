@@ -2026,6 +2026,8 @@ final class Pipeline {
         await backups.runIfDue(signedIn: email != nil)
         // 夜に充電していれば、名前の無い声を1日1回整理する（控えができてから。iPhone だけ。2026-11-09）
         if UIDevice.current.userInterfaceIdiom != .pad { await tidyUnnamedVoicesIfDue() }
+        // 2026-12-17（続きC）: 夜の整理の影の試し（数えるだけ・既定は切。家の PC の "tidyshadow" のときだけ。R1217TShadow.swift）
+        if UIDevice.current.userInterfaceIdiom != .pad { await R1217TShadow.runIfDue(self) }
         // 署名の期限の前に知らせる（起動ごとに1回頼む）
         await Provisioning.scheduleRemindersOnce()
         // 前の日の抜け・壊れた区切り・自信の低い行などを、朝の通知に1行で出す
@@ -2462,6 +2464,10 @@ final class Pipeline {
     func recordedDays() -> [String] { conversations.recordedDays() }
 
     func conversations(on day: String) -> [ConversationLog.Conversation] { conversations.conversations(on: day) }
+
+    /// 2026-12-17（続きC）: 夜の整理の影の試し（R1217TShadow.swift）が読むだけの入口（夜の整理と同じ数え方）
+    func shadowLineCounts() -> [String: Int] { conversations.speakerLineCounts() }
+    func shadowHeardTogether() -> Set<[String]> { conversations.voicesHeardTogether() }
 
     // MARK: - 過ごし方
 
