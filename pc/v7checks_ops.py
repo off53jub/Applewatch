@@ -662,6 +662,7 @@ echo 10:00:01 before CER: 12.00%%
 echo 10:00:02   1 epoch
 echo 10:00:03 after CER: 10.00%%
 if "%LIFELOG_FAKE_TRAIN%"=="same" exit /b 0
+if "%LIFELOG_FAKE_TRAIN%"=="candidate" goto candidate
 if not exist "%~3\personal\model" mkdir "%~3\personal\model"
 > "%~3\personal\model\model.bin" echo x
 > "%~3\personal\model\trained.json" echo {"trained": "%RANDOM%%RANDOM%", "cer_before": 0.12, "cer_after": 0.10, "samples": 320}
@@ -671,6 +672,9 @@ type "%~dp0refuse.txt"
 exit /b 2
 :slow
 ping -n 20 127.0.0.1 >nul
+exit /b 0
+:candidate
+type "%~dp0candidate.txt"
 exit /b 0
 """
 
@@ -702,6 +706,10 @@ def check_trainer(folder: Path, main) -> int:
     fake.write_text(FAKE_TRAIN.replace("\n", "\r\n"), encoding="utf-8")
     (tools / "refuse.txt").write_text("GPU のメモリが足りませんでした。--batch 2 で、もう一度試してください。モデルは入れ替えていません。\r\n",
                                       encoding="utf-8")
+    # 続きD（2026-12-17）: 候補として置くだけの学び直し（train_personal.py --candidate）の出力
+    (tools / "candidate.txt").write_text("10:00:04 材料 500 個（学ぶ 495 個・試す 5 個）。GPU: てすと\r\n"
+                                         "10:00:05 候補として置きました（入れ替えていません）。切り替えるかは本人が決めます。\r\n",
+                                         encoding="utf-8")
     # 部品は用意できていることにする
     runtime = trainer.Runtime(home, main.INSTALL_DIR, print)
     runtime.python.parent.mkdir(parents=True)
@@ -805,6 +813,28 @@ def check_trainer(folder: Path, main) -> int:
         ok = started and slow.get("result") == "timeout" and not auto.running \
             and [e.name for e in ensemble.engines] == ["haas", "reazon", "whisper"]
         failed += say(ok, f"時間がかかりすぎたら止める: {slow.get('result')}（{slow.get('message')}）")
+        # 続きD（2026-12-17）: 候補として置いたときは「良くならなかった」と出さない（前は not_improved と同じだった）
+        clock.set(local(2026, 12, 6, 2, 30))
+        counter["n"] = 500
+        auto.configure({})
+        os.environ["LIFELOG_FAKE_TRAIN"] = "candidate"
+        tick_wait()
+        cand = auto.status()["last"] or {}
+        cand_line = trainer.AutoTrainer.result_line(cand)
+        legacy = {"result": "not_improved", "cer_before": 0.5431, "cer_after": 0.4518, "seconds": 7745.6}
+        legacy_line = trainer.AutoTrainer.result_line(legacy)
+        plain_line = trainer.AutoTrainer.result_line({"result": "not_improved", "cer_before": 0.12, "cer_after": 0.13})
+        cand_html = dashboard._ops_train({"train": {"last": cand}})
+        legacy_html = dashboard._ops_train({"train": {"last": legacy}})
+        ok = cand.get("result") == "candidate" and cand.get("cer_before") == 0.12 and cand.get("cer_after") == 0.10 \
+            and cand.get("tested") == 5 and auto.state.get("base_count") == 500 and counter["improved"] == 1 \
+            and "候補として置きました" in cand_line and "試したのは 5 個" in cand_line and "良くならなかった" not in cand_line \
+            and "入れ替えていません" in legacy_line and "良くならなかった" not in legacy_line \
+            and "良くならなかった" in plain_line \
+            and "候補として置きました" in cand_html and "良くならなかった" not in legacy_html \
+            and any("候補として置きました" in m for m in messages)
+        failed += say(ok, f"候補として置いたら {cand.get('result')}（試した数 {cand.get('tested')}）・"
+                          f"前の版の結果（下がったのに not_improved）は「良くならなかった」と出さない")
         report = auto.status()
         ok = set(report) >= {"enabled", "available", "state", "window", "next", "last", "count", "since_last", "runtime"} \
             and report["available"] and report["runtime"] == "用意できています"

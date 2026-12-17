@@ -64,6 +64,7 @@ ARG = re.compile(r"--(epochs|batch|accumulate|lr|rank|seed)")
 NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?")
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ")
 CER = re.compile(r"CER: ([0-9.]+)%")
+TESTED = re.compile(r"試す ([0-9]+) 個")
 JAPANESE = re.compile(r"[ぁ-んァ-ヶ一-龥]")
 # PyInstaller や Python の置き場所を指す環境変数は、子の Python に渡さない
 DROP_ENV = {"SSLKEYLOGFILE", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONEXECUTABLE", "PYTHONUSERBASE",
@@ -405,6 +406,12 @@ def next_window(now: float, days: list[str], start: str, end: str) -> tuple[floa
     return None
 
 
+def lowered(result: dict) -> bool:
+    """学び直しの結果で、誤りの割合が下がっていたか（数が無ければ False）"""
+    before, after = result.get("cer_before"), result.get("cer_after")
+    return isinstance(before, (int, float)) and isinstance(after, (int, float)) and after < before
+
+
 def window_text(config: dict) -> str:
     days = "・".join(DAY_JA[d] for d in config["days"])
     return f"{days}曜 {config['start']}〜{config['end']}"
@@ -557,15 +564,16 @@ class AutoTrainer:
         before = self._trained().get("trained")
         result: dict = {"at": diag.iso(started), "samples": count}
         saved: list = []
+        seen: dict = {}
         try:
             self.phase = "GPU を空けています"
             self.gpu.hold("train")
             if self.ollama is not None:
                 saved = self.ollama.unload_all()
             self.log(f"学び直し: 始めます（材料 {count} 個・前回から +{count - self.base_count()}）")
-            code, timed_out, cers, message, improved_line = self._spawn(started)
+            code, timed_out, cers, message, seen = self._spawn(started)
             trained = self._trained()
-            improved = code == 0 and (trained.get("trained") != before or improved_line) and bool(trained)
+            improved = code == 0 and (trained.get("trained") != before or seen.get("improved")) and bool(trained)
             if timed_out:
                 result.update(result="timeout", message=f"{self.config['max_hours']:g} 時間を超えたので止めました"
                                                          "（次の時間帯にやり直します）")
@@ -574,6 +582,13 @@ class AutoTrainer:
                 self.state["base_count"] = count
                 self.state["smaller"] = 0
                 self.on_improved()
+            elif code == 0 and seen.get("candidate"):
+                # 2026-12-17（続きD）: 候補として置くだけの学び直し（--candidate）で良くなったとき。前は「良くならなかった」と
+                # 同じ not_improved になり、誤りの割合が下がっていても「良くならなかったので前のまま」と出ていた
+                result.update(result="candidate", cer_before=cers[0] if cers else None,
+                              cer_after=cers[1] if len(cers) > 1 else None)
+                self.state["base_count"] = count
+                self.state["smaller"] = 0
             elif code == 0:
                 result.update(result="not_improved", cer_before=cers[0] if cers else None,
                               cer_after=cers[1] if len(cers) > 1 else None)
@@ -588,6 +603,8 @@ class AutoTrainer:
             result.update(result="failed", message=str(error) or repr(error))
         finally:
             result["seconds"] = round(self.clock() - started, 1)
+            if isinstance(seen.get("tested"), int):
+                result["tested"] = seen["tested"]
             self.state["last"] = result
             self.save()
             if self.once_args is not None:  # s25 大4: 1 回だけの学び直しが終わった
@@ -613,8 +630,9 @@ class AutoTrainer:
             self.running = False
             self.log(self.result_line(result))
 
-    def _spawn(self, started: float) -> tuple[int | None, bool, list[float], str | None, bool]:
-        """子のプロセスで学び直す。(終わりの番号, 時間切れか, 出てきた CER（% ではなく割合）, 理由の文, 入れ替えたと言ったか)"""
+    def _spawn(self, started: float) -> tuple[int | None, bool, list[float], str | None, dict]:
+        """子のプロセスで学び直す。(終わりの番号, 時間切れか, 出てきた CER（% ではなく割合）, 理由の文,
+        読めた印 {"final", "improved"（入れ替えたと言った）, "candidate"（候補として置いたと言った）, "tested"（試した数）})"""
         log_path = self.home / "personal" / "train-log.txt"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         env = child_env(self.home, self.runtime.drop_paths)
@@ -625,7 +643,7 @@ class AutoTrainer:
         job = kill_with_parent(process)
         cers: list[float] = []
         others: list[str] = []
-        flags_seen = {"final": False, "improved": False}
+        flags_seen: dict = {"final": False, "improved": False, "candidate": False, "tested": None}
 
         def read() -> None:
             with log_path.open("a", encoding="utf-8") as out:
@@ -656,7 +674,7 @@ class AutoTrainer:
             close_job(job)
         message = next((o for o in others if JAPANESE.search(o) and "Warning" not in o), None) \
             or (others[-1] if others else None)
-        return code, timed_out, cers, (message[:300] if message else None), flags_seen["improved"]
+        return code, timed_out, cers, (message[:300] if message else None), flags_seen
 
     def _progress(self, line: str, cers: list[float], others: list[str], seen: dict) -> None:
         """出力の1行から、今していることを読む（文字起こしの文は画面にも記録にも出さない）"""
@@ -684,6 +702,11 @@ class AutoTrainer:
             seen["final"] = True
         elif "モデルを入れました" in line:
             seen["improved"] = True
+        elif "候補として置きました" in line:
+            seen["candidate"] = True
+        tested = TESTED.search(line)
+        if tested:
+            seen["tested"] = int(tested.group(1))
 
     @staticmethod
     def result_line(result: dict) -> str:
@@ -693,12 +716,20 @@ class AutoTrainer:
 
         took = diag.ago(result.get("seconds"))
         kind = result.get("result")
+        tested = f"・試したのは {result['tested']} 個" if isinstance(result.get("tested"), int) else ""
         if kind == "improved":
             return (f"学び直し: 終わりました（{took}）。誤りの割合 {pct(result.get('cer_before'))} → "
                     f"{pct(result.get('cer_after'))}。良くなったので、あなた向けのモデルを入れ替えました")
+        if kind == "candidate":
+            return (f"学び直し: 終わりました（{took}）。誤りの割合 {pct(result.get('cer_before'))} → "
+                    f"{pct(result.get('cer_after'))}{tested}。候補として置きました（入れ替えていません。切り替えるかは本人）")
+        if kind == "not_improved" and lowered(result):
+            # 前の版が残した結果（候補として置いたのに not_improved と書いていたもの）。入れ替えていないことだけを言う
+            return (f"学び直し: 終わりました（{took}）。誤りの割合 {pct(result.get('cer_before'))} → "
+                    f"{pct(result.get('cer_after'))}{tested}。入れ替えていません（候補として置く設定のときは、下がっても入れ替えません）")
         if kind == "not_improved":
             return (f"学び直し: 終わりました（{took}）。良くならなかったので、前のモデルのままです"
-                    f"（{pct(result.get('cer_before'))} → {pct(result.get('cer_after'))}）")
+                    f"（{pct(result.get('cer_before'))} → {pct(result.get('cer_after'))}{tested}）")
         if kind == "refused":
             return f"学び直し: 学び直しませんでした: {result.get('message') or '—'}"
         if kind == "timeout":
