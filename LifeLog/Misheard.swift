@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 @Observable
 final class MisheardBox {
-    /// expired は期限・上限で閉じたもの（本人の判断ではない。2026-12-17。MisheardExpiry.swift。既定は切なので、入れない限り付かない）
+    /// expired は期限・上限で閉じたもの（本人の判断ではない。2026-12-17。MisheardExpiry.swift。既定は 21 日・2026-12-18）
     enum State: String, Codable {
         case open, fixed, kept, expired
     }

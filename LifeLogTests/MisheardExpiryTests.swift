@@ -24,10 +24,10 @@ final class MisheardExpiryTests: XCTestCase {
         return s
     }
 
-    // MARK: 既定は切（今までどおり）
+    // MARK: 既定（期限 21 日・上限は切）
 
-    func testDefaultsAreOff() {
-        XCTAssertEqual(MisheardSettings.expireDaysDefault, 0)
+    func testDefaults() {
+        XCTAssertEqual(MisheardSettings.expireDaysDefault, 21)
         XCTAssertEqual(MisheardSettings.openCapDefault, 0)
     }
 

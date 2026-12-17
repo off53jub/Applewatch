@@ -1,8 +1,9 @@
 import Foundation
 
-// 「聞き間違いかも」の候補の期限と上限（2026-12-17。続きA。日数と上限の数は本人の決定待ち）。
+// 「聞き間違いかも」の候補の期限と上限（2026-12-17。続きA）。
 //
-// 既定は どちらも 0（切）＝今までどおり:
+// 既定: 期限は 21 日（2026-12-18 本人の決定）・上限は 0（切。数は決まっていない）。
+// どちらも 0（切）にすると今までどおり:
 //   - 候補は、本人が直すか「合っている」にするまで開いたまま。
 //   - 1 日のまとめの作り直し（Pipeline.resummarize）は、開いた候補の行がある日をすべて飛ばす。
 // 日数（days）を入れると:
@@ -14,10 +15,10 @@ import Foundation
 // 期限で閉じるのは本人の判断ではないので、夜の読み直しへの返事（NightReviewRules.note）は送らず、誤変換の一覧にも足さない。
 
 enum MisheardSettings {
-    /// 最後に見かけてから閉じるまでの日数（0 で切。案: 7・14・21・30）
+    /// 最後に見かけてから閉じるまでの日数（0 で切。2026-12-18 本人の決定で既定 21）
     static let expireDaysKey = "misheard.expireDays"
-    static let expireDaysDefault = 0
-    /// 開いたままにする候補の数の上限（0 で切。案: 100・300・500・1000）
+    static let expireDaysDefault = 21
+    /// 開いたままにする候補の数の上限（0 で切。案: 100・300・500・1000。数は決まっていないので切のまま）
     static let openCapKey = "misheard.openCap"
     static let openCapDefault = 0
 
