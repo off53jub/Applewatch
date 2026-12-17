@@ -55,6 +55,10 @@ struct LifeLogApp: App {
     init() {
         // 開いてから今日の画面が出るまでを測る（2026-11-22。s22 の 楽21。S22Book.swift）
         S22Launch.markStart()
+        // 画面の自動撮影では、見る所を絞るかを起動の引数で決める（-r1217SlimOff で前の形。2026-12-17。R1217Slim.swift）
+        if Self.demo {
+            UserDefaults.standard.set(R1217Slim.demoValue(arguments: ProcessInfo.processInfo.arguments), forKey: R1217Slim.key)
+        }
         // 日本時間で区切る設定なら、ほかの何よりも先に時間帯を日本にする（2026-11-06）
         Storage.applyTimeZoneSetting()
         // 「控えから戻す」で選んだ控えは、登録を読む前に入れ替える

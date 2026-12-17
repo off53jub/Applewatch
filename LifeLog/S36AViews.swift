@@ -152,6 +152,18 @@ struct S36ADeepList: View {
                     }
                 }
                 if slim {
+                    // 止める候補は本人の判断を待つ行なので、1 件以上あるときは絞っても一覧に残す（Fable レビュー E）
+                    if s36.offered, s36.feed?.stop != nil, !s36.candidates.isEmpty {
+                        Section {
+                            NavigationLink {
+                                S36AStopView()
+                            } label: {
+                                LLRow(title: "止める候補", detail: "1 件ずつ「止める」「残す」を選べます",
+                                      value: "\(s36.candidates.count) 件")
+                            }
+                            .accessibilityIdentifier("s36a.deep.stop")
+                        }
+                    }
                     Section {
                         NavigationLink {
                             TodayView(moreOnly: true)

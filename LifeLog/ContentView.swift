@@ -196,8 +196,9 @@ struct SettingsGear: ViewModifier {
     func body(content: Content) -> some View {
         content
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if R1217Slim.showsGear(slim: R1217Slim.active(slim, tabs: tabsOn), deep: deep) {
+                // 出さないときは ToolbarItem ごと出さない（空の項目を残さない）
+                if R1217Slim.showsGear(slim: R1217Slim.active(slim, tabs: tabsOn), deep: deep) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button("設定", systemImage: "gearshape") { show = true }
                     }
                 }
@@ -315,8 +316,8 @@ struct TodayView: View {
     /// 奥の「今日のほかのカード」（見る所を絞ったとき、今日から外した「ほかのカード」の中身。2026-12-17。R1217Slim.swift）
     @ViewBuilder
     private func moreScreen(today: String, talks: [ConversationLog.Conversation], part: DayPart) -> some View {
-        let layout = S33ABook.shared.layout(S24Today.layout(fold: true, part: part))
-        let plan: R1215TodayPlan = R1215Today.plan(top: layout.top, more: layout.more)
+        let layout = S33ABook.shared.layout(S24Today.layout(fold: todayFold, part: part))
+        let plan: R1215TodayPlan = R1217Slim.todayPlan(R1215Today.plan(top: layout.top, more: layout.more), slim: true)
         LLList {
             if plan.more.isEmpty {
                 Section {
@@ -584,7 +585,7 @@ struct TodayView: View {
                     S24RoleLabel(text: AppFeeds.freshLine(item), role: S24Alerts.role(.stale))
                 }
                 if noLogin {
-                    S24RoleLabel(text: "右上の歯車（設定）で Google にログインすると、ドキュメントに書き始めます。", role: S24Alerts.role(.noLogin))
+                    S24RoleLabel(text: R1217Slim.gearWhere(R1217Slim.on) + "（設定）で Google にログインすると、ドキュメントに書き始めます。", role: S24Alerts.role(.noLogin))
                 }
             }
         }
@@ -715,7 +716,7 @@ private struct TodayHelpView: View {
         NavigationStack {
             LLList {
                 Section("下のタブ") {
-                    ForEach(R1214cHelp.tabLines(fourPlusDeep: tabsOn), id: \.self) { Text($0) }
+                    ForEach(R1214cHelp.tabLines(fourPlusDeep: tabsOn, slim: R1217Slim.on), id: \.self) { Text($0) }
                 }
                 Section("印と会議モード") {
                     Text("時計で録音中は、時計の「★ 印」ボタン（またはダブルタップ）でも印を付けられます。会議モードは時計の「会議」ボタンでも始められます（予定の参加者と題名を聞き取りのヒントにし、時計の音質を上げ、終わったらすぐ議事録にします）。")
@@ -1096,17 +1097,12 @@ private struct SettingsView: View {
     @AppStorage(ClaudeRoute.workKey) private var claudeForWork = true
     /// 引き算の版（設定・点検を少なく見せる。初めはオン。2026-11-24。s25 の 大1。S25UViews.swift）
     @AppStorage(S25USimple.key) private var simple = true
-    /// 見る所を絞る（点検の「いま本人がすること」は今日に出ているので外す。2026-12-17。R1217Slim.swift）
-    @AppStorage(R1217Slim.key) private var slim = true
-    /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
-    @AppStorage(S36ATabs.onKey) private var tabsOn = true
-
     // 2026-12-15（外部レビュー 2 回目のその 3。R1215UIRules.swift）: いちばん上を「点検／設定」の切り替えにした。
     // 点検は「いま本人がすること」を先に、設定は「探す」1 つ・よく使う・目的ごとの段。段の並びは R1215Settings.blocks
     var body: some View {
         NavigationStack {
             LLList {
-                ForEach(R1217Slim.settingsBlocks(R1215Settings.blocks(check: part == .check, simple: simple), slim: R1217Slim.active(slim, tabs: tabsOn)), id: \.self) { b in
+                ForEach(R1215Settings.blocks(check: part == .check, simple: simple), id: \.self) { b in
                     block(b)
                 }
             }

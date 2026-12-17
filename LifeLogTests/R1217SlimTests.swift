@@ -35,11 +35,23 @@ final class R1217SlimTests: XCTestCase {
         for plan in plans() {
             let slim = R1217Slim.todayPlan(plan, slim: true)
             XCTAssertFalse(slim.all.contains(.more))
-            XCTAssertEqual(slim.more, plan.more, "畳んだ中身は奥で見せるので、そのまま残す")
             XCTAssertEqual(slim.frames.map(\.frame), plan.frames.map(\.frame), "枠は 3 つのまま")
-            // 「ほかのカード」の行のほかは、何も落としていない
+            // 「ほかのカード」の行のほかは、何も落としていない（今日の枠か、奥の「今日のほかのカード」のどちらかにある）
             XCTAssertEqual(Set(slim.all), Set(plan.all).subtracting([.more]))
+            XCTAssertEqual(slim.all.count, Set(slim.all).count, "同じものを 2 回出さない")
         }
+    }
+
+    func testNoticeCardsStayOnToday() {
+        let plan = R1215Today.plan(top: [.hero, .answer, .ask, .alerts],
+                                   more: [.nightMood, .morningBrief, .holiday, .promises, .knowMe, .oneYearAgo, .checkups])
+        let slim = R1217Slim.todayPlan(plan, slim: true)
+        for card in R1217Slim.noticeCards {
+            XCTAssertTrue(slim.items(.next).contains(.card(card)), "知らせから来るカードは今日に残す: \(card)")
+            XCTAssertFalse(slim.more.contains(.card(card)))
+        }
+        XCTAssertTrue(slim.more.contains(.card(.oneYearAgo)))
+        XCTAssertTrue(slim.more.contains(.card(.checkups)))
     }
 
     func testTodayUnchangedWhenOff() {
@@ -55,18 +67,21 @@ final class R1217SlimTests: XCTestCase {
         }
     }
 
-    // MARK: 設定
+    // MARK: 歯車の場所の文
 
-    func testSettingsDropsActNowOnlyWhenSlim() {
-        let check = R1215Settings.blocks(check: true, simple: true)
-        XCTAssertTrue(check.contains(.actNow))
-        let slim = R1217Slim.settingsBlocks(check, slim: true)
-        XCTAssertFalse(slim.contains(.actNow))
-        XCTAssertEqual(slim.first, .picker)
-        XCTAssertEqual(slim.count, check.count - 1)
-        XCTAssertEqual(R1217Slim.settingsBlocks(check, slim: false), check)
-        let setup = R1215Settings.blocks(check: false, simple: true)
-        XCTAssertEqual(R1217Slim.settingsBlocks(setup, slim: true), setup, "設定の側は変えない")
+    func testGearTextFollowsSlim() {
+        XCTAssertEqual(R1217Slim.gearWhere(true), "奥の右上の歯車")
+        XCTAssertEqual(R1217Slim.gearWhere(false), "右上の歯車")
+        XCTAssertTrue(R1214cHelp.tabLines(fourPlusDeep: true, slim: true).contains { $0.contains("奥の右上の歯車") })
+        XCTAssertFalse(R1214cHelp.tabLines(fourPlusDeep: true, slim: false).contains { $0.contains("奥の右上の歯車") })
+        XCTAssertFalse(R1214cHelp.tabLines(fourPlusDeep: false, slim: true).contains { $0.contains("奥の右上の歯車") }, "奥が無いときは絞らない")
+    }
+
+    // MARK: 撮影の引数
+
+    func testDemoArgument() {
+        XCTAssertTrue(R1217Slim.demoValue(arguments: ["-screenshotDemo"]))
+        XCTAssertFalse(R1217Slim.demoValue(arguments: ["-screenshotDemo", "-r1217SlimOff"]))
     }
 
     // MARK: 奥
