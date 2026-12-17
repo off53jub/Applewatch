@@ -48,7 +48,7 @@ final class ScreenMatrix: XCTestCase {
 
     private func launch(mode: String) -> XCUIApplication {
         let app = XCUIApplication()
-        var args = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP",
+        var args = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-r1217.slim", "NO",
                     "-llAppearance", mode == "明" ? "light" : "dark"]
         if mode == "最大" {
             args += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

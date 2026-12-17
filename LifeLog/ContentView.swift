@@ -186,13 +186,20 @@ private struct NoticeNoteView: View {
 
 /// 右上の歯車で設定（点検と設定）を開く（2026-11-12。前は「今日」と「記録」にだけあった）
 struct SettingsGear: ViewModifier {
+    /// 奥の一覧か（見る所を絞るときは、歯車は奥にだけ出す。2026-12-17。R1217Slim.swift）
+    var deep = false
     @State private var show = false
+    @AppStorage(R1217Slim.key) private var slim = true
+    /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
+    @AppStorage(S36ATabs.onKey) private var tabsOn = true
 
     func body(content: Content) -> some View {
         content
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("設定", systemImage: "gearshape") { show = true }
+                    if R1217Slim.showsGear(slim: R1217Slim.active(slim, tabs: tabsOn), deep: deep) {
+                        Button("設定", systemImage: "gearshape") { show = true }
+                    }
                 }
             }
             .sheet(isPresented: $show) {
@@ -204,7 +211,7 @@ struct SettingsGear: ViewModifier {
 }
 
 extension View {
-    func settingsGear() -> some View { modifier(SettingsGear()) }
+    func settingsGear(deep: Bool = false) -> some View { modifier(SettingsGear(deep: deep)) }
 }
 
 /// 長い説明は畳んでおき、押したときだけ出す（2026-11-12。設定と「今日」の説明が長すぎて、中身が下に押し出されていた）
@@ -233,8 +240,14 @@ struct HelpNote: View {
 /// 2026-11-13（施策 16）: 答えが先。いちばん上に今日の三つと提案1つ、次に「次の予定の前に」「夜の10秒」「気をつけること」（どれも、あるときだけ）。
 /// 録る・印・会議・ライブ字幕は、画面の下の1行にまとめた（どこまでめくっても見えるので、録音はいつも1回押すだけ）。
 /// 今日の会話・最近の発言・いまの様子は、畳んだ「今日の記録」の中に移した（なくした働きは無い）
-private struct TodayView: View {
+struct TodayView: View {
     @Environment(Pipeline.self) private var pipeline
+    /// 奥の「今日のほかのカード」として、畳んだカードだけを出すか（2026-12-17。R1217Slim.swift）
+    var moreOnly = false
+    /// 見る所を絞る（「ほかのカード」の行を今日から外す。初めはオン）
+    @AppStorage(R1217Slim.key) private var slim = true
+    /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
+    @AppStorage(S36ATabs.onKey) private var tabsOn = true
     /// 文字がとても大きいときは、下の帯を縦に積む（2026-11-22。s22。文字最大で横にはみ出していた）
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showLive = false
@@ -261,6 +274,9 @@ private struct TodayView: View {
         // body-read-ok: 今日の 1 日だけ（アプリが書いたあとは中の写しを使い、ファイルは書いた時刻を見るだけ）
         let talks = pipeline.conversations(on: today)
         let part = DayPart.of(.now)
+        if moreOnly {
+            moreScreen(today: today, talks: talks, part: part)
+        } else {
         NavigationStack {
             LLList {
                 // 2026-11-21（s20 の 体7〜10）: 上は大事な 3 つ（録音の丸 3 つ・今日の三つ・確かめ待ちの数）。ほかのカードは畳む。
@@ -273,7 +289,7 @@ private struct TodayView: View {
                 // 切ったときは前の並びのまま。下の録音の帯（録る・印・会議・ライブ字幕）は、どちらでも同じ場所
                 let layout = S33ABook.shared.layout(S24Today.layout(fold: todayFold, part: part))
                 if todayFold {
-                    let plan: R1215TodayPlan = R1215Today.plan(top: layout.top, more: layout.more)
+                    let plan: R1215TodayPlan = R1217Slim.todayPlan(R1215Today.plan(top: layout.top, more: layout.more), slim: R1217Slim.active(slim, tabs: tabsOn))
                     ForEach(plan.frames, id: \.frame) { f in
                         frameBlock(f, plan: plan, today: today, talks: talks)
                     }
@@ -293,6 +309,26 @@ private struct TodayView: View {
             .sheet(isPresented: $showHelp) { TodayHelpView { showHelp = false } }
             .fullScreenCover(isPresented: $showLive) { LiveView { showLive = false } }
         }
+        }
+    }
+
+    /// 奥の「今日のほかのカード」（見る所を絞ったとき、今日から外した「ほかのカード」の中身。2026-12-17。R1217Slim.swift）
+    @ViewBuilder
+    private func moreScreen(today: String, talks: [ConversationLog.Conversation], part: DayPart) -> some View {
+        let layout = S33ABook.shared.layout(S24Today.layout(fold: true, part: part))
+        let plan: R1215TodayPlan = R1215Today.plan(top: layout.top, more: layout.more)
+        LLList {
+            if plan.more.isEmpty {
+                Section {
+                    LLEmpty(title: "ほかのカードはありません", symbol: "rectangle.stack",
+                            detail: "今日に出ているカードのほかに、いま見せるものはありません。")
+                }
+            } else {
+                ForEach(plan.more, id: \.self) { todayItem($0, today: today, talks: talks) }
+            }
+        }
+        .navigationTitle("今日のほかのカード")
+        .countsOpen("r1217TodayMore")
     }
 
     /// 前の並び（「今日は上の 3 枚だけ」を切ったとき。2026-12-15 より前と同じ）
@@ -965,9 +1001,15 @@ private struct DaysPage: View {
 /// 人（話した相手。聞き分けが切なら、入れる所だけ）
 struct PeoplePage: View {
     @Environment(Pipeline.self) private var pipeline
+    @AppStorage(R1217Slim.key) private var slim = true
+    /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
+    @AppStorage(S36ATabs.onKey) private var tabsOn = true
 
     var body: some View {
-        if pipeline.speakerLabelsOn {
+        if pipeline.speakerLabelsOn, R1217Slim.active(slim, tabs: tabsOn) {
+            // 見る所を絞る: 人のページを根にし、声の名前付け・整理は「声の整理」の先へ（2026-12-17。R1217Slim.swift）
+            PeoplePagesView(voiceLink: true)
+        } else if pipeline.speakerLabelsOn {
             PeopleView()
         } else {
             LLList {
@@ -1054,13 +1096,17 @@ private struct SettingsView: View {
     @AppStorage(ClaudeRoute.workKey) private var claudeForWork = true
     /// 引き算の版（設定・点検を少なく見せる。初めはオン。2026-11-24。s25 の 大1。S25UViews.swift）
     @AppStorage(S25USimple.key) private var simple = true
+    /// 見る所を絞る（点検の「いま本人がすること」は今日に出ているので外す。2026-12-17。R1217Slim.swift）
+    @AppStorage(R1217Slim.key) private var slim = true
+    /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
+    @AppStorage(S36ATabs.onKey) private var tabsOn = true
 
     // 2026-12-15（外部レビュー 2 回目のその 3。R1215UIRules.swift）: いちばん上を「点検／設定」の切り替えにした。
     // 点検は「いま本人がすること」を先に、設定は「探す」1 つ・よく使う・目的ごとの段。段の並びは R1215Settings.blocks
     var body: some View {
         NavigationStack {
             LLList {
-                ForEach(R1215Settings.blocks(check: part == .check, simple: simple), id: \.self) { b in
+                ForEach(R1217Slim.settingsBlocks(R1215Settings.blocks(check: part == .check, simple: simple), slim: R1217Slim.active(slim, tabs: tabsOn)), id: \.self) { b in
                     block(b)
                 }
             }

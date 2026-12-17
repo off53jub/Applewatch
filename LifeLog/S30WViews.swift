@@ -65,6 +65,10 @@ final class S30WTaskSheets {
 
 struct S30WHomeView: View {
     @Environment(Pipeline.self) private var pipeline
+    /// 見る所を絞る（上は 帯・状況と今日の一手・自分のタスクだけ。ほかは「もっと見る」の先。2026-12-17。R1217Slim.swift）
+    @AppStorage(R1217Slim.key) private var slim = true
+    /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
+    @AppStorage(S36ATabs.onKey) private var tabsOn = true
     @State private var importing = false
     @State private var note: String?
     @State private var sheets = S30WTaskSheets()
@@ -74,6 +78,22 @@ struct S30WHomeView: View {
         let screen: S30WScreen? = screenNow(today)
         LLList {
             S30WBandSection(note: note) { note = nil }
+            if R1217Slim.active(slim, tabs: tabsOn) {
+                if let screen {
+                    S30WUpperSections(screen: screen, today: today)
+                } else {
+                    S30WNoBoardSection()
+                }
+                S30WTasksSection(sheets: sheets)
+                Section {
+                    NavigationLink {
+                        S30WMoreView()
+                    } label: {
+                        LLRow(title: "もっと見る", detail: R1217Slim.workMoreDetail, symbol: "ellipsis.circle")
+                    }
+                    .accessibilityIdentifier("r1217.work.more")
+                }
+            } else {
             S34ATestsSection()  // s34 円5 テストの進みの 1 行（いちばん上・あるときだけ。S34AViews.swift）
             S48CaseMapSection()  // s48 案件の地図の入口（あるときだけ。S48CaseMapViews.swift）
             // s47（2026-12-01）: 職場の Claude への頼み方（置く文・毎日の 1 語・貼る文）は一回だけの設定なので、ここには出さない。
@@ -93,6 +113,7 @@ struct S30WHomeView: View {
             S30WLastSection(screen: screen)
             S33AWorkSection()  // s33 会議での自分の話し方・出す前のチェック（AI の理解の近く。あるときだけ。S33AViews.swift）
             S32AKnowSection()  // s32 AI の理解（いちばん下・畳む。S32AViews.swift）
+            }
         }
         .modifier(S27WGate())
         .navigationTitle("仕事")
@@ -130,6 +151,34 @@ struct S30WHomeView: View {
     private func screenNow(_ today: String) -> S30WScreen? {
         guard book.offered, let board = book.board else { return nil }
         return S30WRules.screen(board, done: Set(book.localDoneIDs), restored: s30.restoredIDs, today: today)
+    }
+}
+
+// MARK: - もっと見る（見る所を絞ったときの、仕事の残り。2026-12-17。R1217Slim.swift）
+
+/// 仕事の「もっと見る」。絞る前に仕事の画面に直に並んでいたもののうち、上に残した 3 つ以外を同じ順で出す（消したものは無い）
+struct S30WMoreView: View {
+    var body: some View {
+        let today = todayKey()
+        let screen: S30WScreen? = {
+            guard book.offered, let board = book.board else { return nil }
+            return S30WRules.screen(board, done: Set(book.localDoneIDs), restored: s30.restoredIDs, today: today)
+        }()
+        LLList {
+            S34ATestsSection()
+            S48CaseMapSection()
+            S36AWorkSections()
+            S34ANudgesSection()
+            S34APrepSection()
+            if let screen {
+                S30WLowerSections(screen: screen, today: today)
+            }
+            S30WLastSection(screen: screen)
+            S33AWorkSection()
+            S32AKnowSection()
+        }
+        .navigationTitle("仕事のもっと見る")
+        .countsOpen("r1217WorkMore")
     }
 }
 

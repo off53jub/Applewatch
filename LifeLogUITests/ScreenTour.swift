@@ -28,7 +28,7 @@ final class ScreenTour: XCTestCase {
 
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
+        app.launchArguments = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-r1217.slim", "NO"]
         app.launch()
         dismissAlerts()
         return app
@@ -495,7 +495,7 @@ final class ScreenTour: XCTestCase {
     /// 見た目を決めて起動する（"dark"・"light"）。設定の @AppStorage("llAppearance") に起動の引数で入れる
     private func launch(appearance: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-llAppearance", appearance]
+        app.launchArguments = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-r1217.slim", "NO", "-llAppearance", appearance]
         app.launch()
         dismissAlerts()
         return app

@@ -54,9 +54,39 @@ struct S36ADeepTab: View {
         case .list:
             NavigationStack {
                 S36ADeepList(fixCount: fixCount)
-                    .settingsGear()
+                    .settingsGear(deep: true)  // 見る所を絞るときは、歯車はここにだけ（2026-12-17。R1217Slim.swift）
             }
         }
+    }
+}
+
+/// 奥の「ぜんぶ見る」（見る所を絞ったときの、止める候補・目次の全部・あまり開いていないもの。2026-12-17。R1217Slim.swift）
+struct S36AAllView: View {
+    let plan: S64DeepPlan
+
+    var body: some View {
+        LLList {
+            if s36.offered, s36.feed?.stop != nil {
+                Section {
+                    NavigationLink {
+                        S36AStopView()
+                    } label: {
+                        LLRow(title: "止める候補", detail: "1 件ずつ「止める」「残す」を選べます",
+                              value: s36.candidates.isEmpty ? nil : "\(s36.candidates.count) 件")
+                    }
+                }
+            }
+            ForEach(plan.groups) { group in
+                Section {
+                    ForEach(group.entries) { S36AWhereRow(entry: $0) }
+                } header: {
+                    LLHeader(title: group.place, symbol: "list.bullet")
+                }
+            }
+            if !plan.rest.isEmpty { S64RestSection(entries: plan.rest) }
+        }
+        .navigationTitle("ぜんぶ見る")
+        .countsOpen("r1217DeepAll")
     }
 }
 
@@ -88,6 +118,8 @@ struct S36ADeepList: View {
     let fixCount: Int
     @State private var query = ""
     @AppStorage(S36ATabs.onKey) private var tabsOn = true
+    /// 見る所を絞る（目次の全部は「ぜんぶ見る」の先へ。2026-12-17。R1217Slim.swift）
+    @AppStorage(R1217Slim.key) private var slim = true
 
     var body: some View {
         let hits = R1215Search.screens(query)  // 前の名前（どこ？・設定を探す・ほかの設定など）でも出る（2026-12-15。R1215UIRules.swift）
@@ -119,6 +151,27 @@ struct S36ADeepList: View {
                         Text("下の入口を 今日・仕事・タスク・人 の 4 つにして、ほかはここにまとめました（消した画面はありません）。")
                     }
                 }
+                if slim {
+                    Section {
+                        NavigationLink {
+                            TodayView(moreOnly: true)
+                        } label: {
+                            LLRow(title: "今日のほかのカード", detail: "予定の前・約束・答え合わせ・返事・ふり返り など",
+                                  symbol: "rectangle.stack")
+                        }
+                        .accessibilityIdentifier("r1217.deep.todayMore")
+                        NavigationLink {
+                            S36AAllView(plan: plan)
+                        } label: {
+                            LLRow(title: "ぜんぶ見る",
+                                  value: "\(R1217Slim.allCount(groups: plan.groups.map(\.entries.count), rest: plan.rest.count))",
+                                  symbol: "list.bullet")
+                        }
+                        .accessibilityIdentifier("r1217.deep.all")
+                    } footer: {
+                        Text("ほかの画面は全部「ぜんぶ見る」の中です（消した画面はありません）。上の欄で名前から探せます。")
+                    }
+                } else {
                 if s36.offered, s36.feed?.stop != nil {
                     Section {
                         NavigationLink {
@@ -138,6 +191,14 @@ struct S36ADeepList: View {
                     }
                 }
                 if !plan.rest.isEmpty { S64RestSection(entries: plan.rest) }
+                }
+                Section {
+                    Toggle("見る所を絞る", isOn: $slim)
+                        .onChange(of: slim) { Tally.add(slim ? "r1217.slim.on" : "r1217.slim.off") }
+                        .accessibilityIdentifier("r1217.slim.toggle")
+                } footer: {
+                    Text("切ると、今日の「ほかのカード」・仕事の全部・人の声の一覧・どのタブにもある歯車が、前の形に戻ります。初めはオンです。")
+                }
                 Section {
                     Toggle("下の入口を 4 つ＋奥にする", isOn: $tabsOn)
                         .onChange(of: tabsOn) { Tally.add(tabsOn ? "s36a.tabs.on" : "s36a.tabs.off") }
