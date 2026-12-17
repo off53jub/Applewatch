@@ -858,12 +858,25 @@ struct PeoplePagesSection: View {
 
 struct PeoplePagesView: View {
     @Environment(Pipeline.self) private var pipeline
+    /// 人タブの根として出すとき、いちばん上に「声の整理」（前の「話した相手」の画面）への 1 行を出す（2026-12-17。R1217Slim.swift）
+    var voiceLink = false
 
     private static let groups: [String] = ["家族", "友人", "仕事"]
 
     var body: some View {
         let people: [PersonPage] = PagesBook.shared.people
         LLList {
+            if voiceLink {
+                Section {
+                    NavigationLink {
+                        PeopleView()
+                    } label: {
+                        LLRow(title: "声の整理", detail: "名前を付けてほしい声・声の見直し・自分の声・記録に出さない声",
+                              symbol: "waveform")
+                    }
+                    .accessibilityIdentifier("r1217.people.voices")
+                }
+            }
             if people.isEmpty {
                 Text("まだ家の PC から届いていません。つながると読みます。").foregroundStyle(LL.dim)
             }
@@ -887,7 +900,7 @@ struct PeoplePagesView: View {
             }
             Section { LLCopyAgeLabel(at: copiedAt) }
         }
-        .navigationTitle("人のページ")
+        .navigationTitle(voiceLink ? "人" : "人のページ")
         .countsOpen("peoplePages")
         .task { copiedAt = PagesBook.copiedAt(PagesBook.peopleFile) }
         .refreshable {

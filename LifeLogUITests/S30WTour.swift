@@ -12,7 +12,7 @@ final class S30WTour: XCTestCase {
 
     private func launch(_ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"] + extra
+        app.launchArguments = ["-screenshotDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP", "-r1217SlimOff"] + extra
         app.launch()
         dismissAlerts()
         return app
