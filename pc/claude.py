@@ -53,6 +53,12 @@ TIERS = {"light": "claude-haiku-5-5", "standard": "claude-sonnet-5-5", "deep": "
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5")
 
+# 2026-12-18 本人「API のお金を減らしたい・可能な限りサブスクで吸収したい」→「母艦と家の PC 両方」。
+# 家の PC の重い頼みのうち、iPhone を待たせない物（夜の読み直し・Opus のまとめ）は、まず定額の枠（subscription.py・
+# claude -p）で頼み、だめなら（枠切れ・ログイン切れ・母艦の state/claude_route.json の on が false）今までどおり API。
+# iPhone からの POST /claude は待たせないよう API のまま（http_post が route=False）
+SUBSCRIPTION_FIRST = ("night-review", "deep-read")
+SUB_TIMEOUT_TIMES = 3   # 定額の枠は API より遅いので、待つ秒は API の 3 倍（最低は route の timeout）
 DEFAULTS = {"monthly_usd": 100.0, "work": True, "judge": True, "judge_daily": 400, "daily_caps": {}, "stopped": []}
 # 用途ごとの止め・1日の上限で断るときの番号（2026-11-15。強化案 37）。402（今月の上限）・403（職場）と分けるのは、
 # アプリがその用途だけを今までの作り方に戻し、ほかの用途は Claude に頼み続けられるようにするため
@@ -576,10 +582,11 @@ def image_blocks(images: list | None) -> list[dict]:
 def call(system: str | None, prompt: str, json: bool = False, max_tokens: int = DEFAULT_TOKENS,
          tier: str = "light", purpose: str = "pc", work: bool = False, schema: dict | None = None,
          who: str = "pc", timeout: float | None = None, log: Callable[[str], None] | None = None,
-         images: list | None = None, effort: str | None = None) -> dict:
+         images: list | None = None, effort: str | None = None, route: bool | None = None) -> dict:
     """Claude に1回頼む。{"text", "data"（json のとき）, "model", "usd", "month_usd", "cap_usd"} を返す。
     images は [(media_type, bytes)]（2026-11-14。文の前に画像を置く）。
     effort は考える量（low・medium・high・xhigh。2026-12-03 s51。haiku には付けない。母艦の claude_call.ask と同じ）。
+    route: 定額の枠（claude -p）を先に試すか。None なら SUBSCRIPTION_FIRST の用途だけ（2026-12-18）。
     頼めなければ ClaudeError（status と body。鍵は入れない）。おかしな頼み方は ValueError。"""
     if tier not in TIERS:
         raise ValueError("tier は light・standard・deep のどれかです")
@@ -592,6 +599,12 @@ def call(system: str | None, prompt: str, json: bool = False, max_tokens: int = 
     cap = config["monthly_usd"]
     if work and not config["work"]:
         raise ClaudeError(403, "職場の会話は Claude に送らない設定です")
+    if route is None:
+        route = purpose in SUBSCRIPTION_FIRST
+    if route and not pictures and purpose not in config["stopped"]:
+        got = _via_subscription(system, prompt, json, tier, purpose, schema, who, timeout, log, effort, config)
+        if got is not None:
+            return got
     key = load_key()
     if key is None:
         raise ClaudeError(503, "Claude の鍵がありません")
@@ -676,6 +689,45 @@ def call(system: str | None, prompt: str, json: bool = False, max_tokens: int = 
     return result
 
 
+def _via_subscription(system, prompt, as_json, tier, purpose, schema, who, timeout, log, effort, config) -> dict | None:
+    """定額の枠で 1 回頼む（2026-12-18）。使わない・頼めなかったときは None（呼んだ側が API で頼む）"""
+    try:
+        import subscription
+        plan = subscription.route_for(purpose, tier)
+    except Exception:  # noqa: BLE001
+        return None
+    if plan is None:
+        return None
+    plan = dict(plan)
+    plan["timeout"] = max(float(plan.get("timeout") or 300), float(timeout or 0) * SUB_TIMEOUT_TIMES)
+    started = time.time()
+    try:
+        text, answered, equiv = subscription.ask(system, prompt, tier, schema if as_json else None, plan, purpose,
+                                                 effort=effort)
+        data = parse_json_text(text) if as_json else None
+    except Exception as error:  # noqa: BLE001 — CliFailed・読めない答え。API に戻る
+        if log:
+            log(f"Claude（{purpose}）: 定額の枠で頼めず API に戻ります（{type(error).__name__}）")
+        if not plan.get("fallback_api", True):
+            raise ClaudeError(503, "定額の枠で頼めませんでした") from None
+        return None
+    try:
+        append_ledger({"who": who, "purpose": purpose, "model": answered, "in": 0, "out": 0, "cache_read": 0,
+                       "cache_write": 0, "searches": 0, "batch": False, "usd": 0.0,
+                       "via": "subscription", "usd_equiv": round(float(equiv or 0.0), 6)})
+    except OSError:
+        pass
+    if log:
+        # 文の中身は書かない（長さ・モデル・秒・API ならの目安だけ）
+        log(f"Claude（{purpose}・{answered}・定額の枠）: {len(prompt)} 文字 → {len(text)} 文字、"
+            f"{time.time() - started:.1f} 秒（API なら ${float(equiv or 0.0):.4f}）")
+    result = {"text": text, "model": answered, "usd": 0.0, "month_usd": round(month_usd(), 6),
+              "cap_usd": config["monthly_usd"], "via": "subscription"}
+    if as_json:
+        result["data"] = data
+    return result
+
+
 # MARK: - POST /claude・GET /claude/usage
 
 
@@ -725,7 +777,8 @@ def http_post(handler, data: bytes, log: Callable[[str], None]) -> None:
         return
     try:
         got = call(request["system"], request["prompt"], json=request["json"], max_tokens=request["max_tokens"],
-                   tier=request["tier"], purpose=request["purpose"], work=request["work"], who="pc", log=log)
+                   tier=request["tier"], purpose=request["purpose"], work=request["work"], who="pc", log=log,
+                   route=False)   # iPhone のアプリからの頼みは待たせないよう API のまま（2026-11-26・12-18）
     except ClaudeError as error:
         log(f"{handler.client_address[0]} から /claude（{request['purpose']}）: {error.status} "
             f"{scrub(error.body.get('error', ''))}")
