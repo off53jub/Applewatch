@@ -2482,6 +2482,8 @@ def features(engines: list | None = None) -> list[str]:
     found.extend(r1215short.features(load_config()))  # 2026-12-15: "shortreplies"（GET /short-replies）
     # s79: queueinfo（/hello の "queue"）・retryafter（満杯の "retry_after"）・jobshave（GET /jobs-have）・watchalive・wcharge
     found.extend(s79pc.FEATURES)
+    # 2026-12-17（続きC）: "tidyshadow"（アプリの夜の整理の影の試し。config.json の "tidy_shadow": true のときだけ）
+    found.extend(s79pc.tidy_shadow_features(load_config()))
     # 版 10: 時計の外の道（GET /watch-route）。別の受け口が動いているときだけ
     if watchroute.running():
         found.append("watchroute")

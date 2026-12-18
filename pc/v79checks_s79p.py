@@ -713,6 +713,11 @@ def check_wiring() -> int:
     wanted = {"queue_light_over", "queue_retry_after", "queue_retry_cap", "watch_alive", "wake_idle_minutes", "wake_idle_per_day",
               "asr_priority", "room_voice_per_hour", "whisper_daytime"}
     failed += say(wanted <= names, f"止める設定の名前がコードにある（{sorted(wanted - names)}）")
+    ok = s79pc.tidy_shadow_features({}) == [] and s79pc.tidy_shadow_features(None) == [] \
+        and s79pc.tidy_shadow_features({"tidy_shadow": "true"}) == [] \
+        and s79pc.tidy_shadow_features({"tidy_shadow": True}) == ["tidyshadow"] \
+        and "found.extend(s79pc.tidy_shadow_features(load_config()))" in main
+    failed += say(ok, "続きC: 夜の整理の影の試しの合図 tidyshadow は既定で出さない（config の tidy_shadow が true のときだけ）")
     return failed
 
 
