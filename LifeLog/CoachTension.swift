@@ -300,6 +300,8 @@ final class CoachBook {
     private(set) var coach: CoachFeed?
     private(set) var tension: TensionFeed?
     @ObservationIgnored private var fetchedAt: Date?
+    /// 今夜のコーチを最後に取った時刻（2026-12-17。裏では取らず、話し方の振り返りを開いたときだけ。R1217ECoach.swift）
+    @ObservationIgnored private var coachFetchedAt: Date?
     @ObservationIgnored private var fetching = false
 
     private static let every: TimeInterval = 30 * 60
@@ -325,18 +327,27 @@ final class CoachBook {
         tension = Self.read(TensionFeed.self, Self.tensionFile)
     }
 
-    /// 読み直す（force でなければ 30 分に 1 回まで）。読めなかった写しは前のまま
-    func refresh(_ pc: HomePC, force: Bool = false) async {
+    /// 読み直す（force でなければ 30 分に 1 回まで）。読めなかった写しは前のまま。
+    /// 今夜のコーチは onScreen（話し方の振り返りを開いたとき）か「裏でも取りに行く」のときだけ（2026-12-17。R1217ECoach.swift）
+    func refresh(_ pc: HomePC, force: Bool = false, onScreen: Bool = false) async {
         guard !fetching, pc.isConfigured else { return }
-        if !force, let fetchedAt, Date.now.timeIntervalSince(fetchedAt) < Self.every { return }
+        let now = Date.now
+        let wantCoach: Bool = R1217ECoach.wantsCoach(onScreen: onScreen, background: R1217ECoach.inBackground)
+        let coachDue: Bool = wantCoach && R1217ECoach.due(last: coachFetchedAt, now: now, every: Self.every, force: force)
+        let tensionDue: Bool = R1217ECoach.due(last: fetchedAt, now: now, every: Self.every, force: force)
+        guard coachDue || tensionDue else { return }
         fetching = true
         defer { fetching = false }
-        fetchedAt = .now
-        if pc.features.contains("coach"), let body = try? await pc.appFeed("coach", feature: "coach"),
-           let feed = CoachFeeds.decodeCoach(body) {
-            coach = feed
-            Self.write(feed, Self.coachFile)
+        if coachDue {
+            coachFetchedAt = now
+            if pc.features.contains("coach"), let body = try? await pc.appFeed("coach", feature: "coach"),
+               let feed = CoachFeeds.decodeCoach(body) {
+                coach = feed
+                Self.write(feed, Self.coachFile)
+            }
         }
+        guard tensionDue else { return }
+        fetchedAt = now
         if pc.features.contains("tension"), let body = try? await pc.appFeed("tension", feature: "tension"),
            let feed = CoachFeeds.decodeTension(body) {
             tension = feed
@@ -422,6 +433,8 @@ extension Pipeline {
 struct CoachSection: View {
     @Environment(Pipeline.self) private var pipeline
     @State private var player = ClipPlayer()
+    /// 裏でも取りに行く（前の形。初めは切。2026-12-17。R1217ECoach.swift）
+    @AppStorage(R1217ECoach.backgroundKey) private var background = false
 
     var body: some View {
         let book = CoachBook.shared
@@ -454,17 +467,23 @@ struct CoachSection: View {
                             .font(.caption2).foregroundStyle(LL.dim)
                     }
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("裏でも取りに行く", isOn: $background)
+                        .font(.caption)
+                        .accessibilityIdentifier("r1217e.coach.background")
+                    Text(R1217ECoach.footer).font(.caption2).foregroundStyle(LL.dim)
+                }
             } header: {
                 Text("今夜のコーチ（" + shortDay(coach.day) + "）")
             } footer: {
                 Text("家の PC が毎晩、その日の自分の発言だけを読んで選びます。文字起こしは聞き違いや言いよどみの書き落としがあるので、目安として見てください。")
             }
-            .task { await book.refresh(pipeline.homePC) }
+            .task { await book.refresh(pipeline.homePC, onScreen: true) }
         } else if pipeline.homePC.features.contains("coach") {
             Section("今夜のコーチ") {
                 Text("家の PC がまだ作っていません（毎晩 23 時ごろに作ります）。").font(.caption).foregroundStyle(LL.dim)
             }
-            .task { await book.refresh(pipeline.homePC) }
+            .task { await book.refresh(pipeline.homePC, onScreen: true) }
         }
     }
 
