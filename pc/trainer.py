@@ -60,6 +60,9 @@ DEFAULTS = {"enabled": True, "days": ["sun"], "start": "02:00", "end": "05:00", 
             "max_hours": 6.0, "args": None, "prepare_ahead": True}
 # GPU のメモリが足りないと言われたら、次は小さく学ぶ（train_personal.py の案内のとおり）
 SMALLER = [[], ["--batch", "2", "--accumulate", "4"], ["--batch", "1", "--accumulate", "8"]]
+# 2026-12-17 本人の決定: 毎週の学び直しは材料を 2 周（train_personal.py の既定は 3 周のまま）。
+# 材料が 4,000 ほどに増え、3 周では 6 時間の上限と朝の GPU にかかるおそれがあるため。config の "args" があればそちらが勝つ
+AUTO_EPOCHS = 2
 ARG = re.compile(r"--(epochs|batch|accumulate|lr|rank|seed)")
 NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?([eE]-?[0-9]+)?")
 STAMP = re.compile(r"^\d\d:\d\d:\d\d ")
@@ -545,7 +548,7 @@ class AutoTrainer:
     def command(self) -> list[str]:
         args = self.config.get("args")
         if args is None:
-            args = SMALLER[min(int(self.state.get("smaller") or 0), len(SMALLER) - 1)]
+            args = ["--epochs", str(AUTO_EPOCHS), *SMALLER[min(int(self.state.get("smaller") or 0), len(SMALLER) - 1)]]
         return [self.python(), str(self.script), "--home", str(self.home), *args, *(self.once_args or [])]
 
     def _trained(self) -> dict:
