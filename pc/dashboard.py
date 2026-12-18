@@ -539,12 +539,18 @@ def _ops_train(ops: dict, personal: dict | None = None) -> str:
     plan = ops.get("gpu") or {}
     last = train.get("last") or {}
     labels = {"improved": "良くなったので入れ替えました", "not_improved": "良くならなかったので前のまま",
+              "candidate": "候補として置きました（入れ替えはまだ）",
+              "lowered": "誤りの割合は下がりましたが、入れ替えていません（候補として置く設定）",
               "refused": "学び直しませんでした", "failed": "うまくいきませんでした", "timeout": "時間がかかりすぎたので止めました"}
     if last:
+        kind = last.get("result")
+        before, after = last.get("cer_before"), last.get("cer_after")
+        if kind == "not_improved" and isinstance(before, (int, float)) and isinstance(after, (int, float)) and after < before:
+            kind = "lowered"  # 前の版が残した結果（候補として置いたのに not_improved と書いていたもの）
         cers = ""
         if isinstance(last.get("cer_before"), (int, float)) and isinstance(last.get("cer_after"), (int, float)):
             cers = f"（誤りの割合 {last['cer_before']:.2%} → {last['cer_after']:.2%}）"
-        result = (f"{_iso_clock(last.get('at'))} {_e(labels.get(last.get('result'), last.get('result')))}{cers}"
+        result = (f"{_iso_clock(last.get('at'))} {_e(labels.get(kind, kind))}{cers}"
                   + (f"<br><span class='sub'>{_e(last.get('message'))}</span>" if last.get("message") else ""))
     else:
         result = "まだありません"
