@@ -787,7 +787,8 @@ def check_trainer(folder: Path, main) -> int:
         tick_wait()
         done_state = auto.status()["state"]
         ok = refused.get("result") == "refused" and "メモリが足りません" in (refused.get("message") or "") \
-            and smaller[-4:] == ["--batch", "2", "--accumulate", "4"] and auto.state.get("base_count") == 380 \
+            and smaller[-4:] == ["--batch", "2", "--accumulate", "4"] and smaller[-6:-4] == ["--epochs", "2"] \
+            and auto.state.get("base_count") == 380 \
             and done_state == "この時間帯の学び直しは終わりました"
         failed += say(ok, f"断られたら {refused.get('result')}（{refused.get('message')}）・次は小さく学ぶ {smaller[-4:]}・"
                           f"同じ時間帯には1回だけ（{done_state}）")

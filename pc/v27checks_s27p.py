@@ -319,6 +319,9 @@ def run_all() -> int:
     import v29checks_s29p
 
     failed += v29checks_s29p.run_all()
+    import v28checks_sub   # 2026-12-18 定額の枠を先に（CI の手順は増やさない）
+
+    failed += v28checks_sub.run_all()
     return failed
 
 

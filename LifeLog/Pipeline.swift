@@ -2854,12 +2854,13 @@ final class Pipeline {
     /// 見出しと要点を作り直す会話の数と、1日のまとめを作り直す日の数
     func resummarizeCounts() -> (conversations: Int, days: Int) { conversations.resummarizeCounts() }
 
-    /// 手で直した会話の見出しと要点、その日の1日のまとめを作り直す。force でなければ、聞き間違いの一覧に言葉が残っている日は飛ばす。
+    /// 手で直した会話の見出しと要点、その日の1日のまとめを作り直す。force でなければ、聞き間違いの一覧に言葉が残っている日は飛ばす
+    /// （期限の日数を入れたときは、その日数より新しい行が残っている日だけ飛ばす。2026-12-17。MisheardExpiry.swift）。
     /// まとめを書くのは iPhone だけ（iPad で直した会話は、同期で iPhone に届いてから作り直す）。
     @discardableResult
     func resummarize(force: Bool = false) async -> Int {
         guard UIDevice.current.userInterfaceIdiom != .pad else { return 0 }
-        let skipping = force ? [] : Set(misheard.open.flatMap { $0.refs.map(\.day) })
+        let skipping = force ? [] : MisheardRules.skippingDays(misheard.open, now: .now, days: MisheardSettings.expireDays)
         let done = await conversations.resummarize(today: dayFormatter.string(from: .now), skipping: skipping)
         if done > 0 { recordsVersion += 1 }
         return done
