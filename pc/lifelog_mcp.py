@@ -322,8 +322,8 @@ TOOLS = [
      "description": "1つの会話の中身（行ごとの時刻・話し手・文）。id はほかの道具が返す \"日|始まりのミリ秒\"。"
                     "職場の会話と分からない会話は出さない。"
                     "職場ではないと分かっている会話には、母艦が結んだ相手（支払い・写真・LINE・予定・場所・相手の推し）を"
-                    "\"linked\"（{note, items, more?}。10 件まで）で添える。tier の「確か」は時刻や中身が強く合うもの、"
-                    "「たぶん」は当たらないことがあるもの（相手の推しは必ず「たぶん」）。職場のものは添えない。無ければ linked は付かない。",
+                    "\"linked\"（{note, items, more?}。10 件まで）で添える。tier の「確か」は時刻や中身が強く合うもの"
+                    "（既定では「確か」だけを添える。「たぶん」は当たらないことがあるもの）。職場のものは添えない。無ければ linked は付かない。",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {
          "id": {"type": "string", "description": "会話の id（例 2026-11-07|1762498800000）"}}}},
     {"name": "search_digest",
@@ -661,8 +661,10 @@ class Tools:
             pass
         try:  # s63（案 32-19）: 母艦が結んだ相手。職場・分からない会話には添えない。無い・壊れているときは付けない
             # 追記 33-9: 母艦が "ai": false を付けた繋がりは返さない（"links_include_no_ai": true で前と同じ）
+            # 追記 34-22: tier が「確か」の繋がりだけ返す（相手の推し＝たぶん も添えない。"links_sure_only": false で前と同じ）
             linked = s63pmcp_links.attachments(s63pmcp_links.links_home(self.config), day, c,
-                                               include_no_ai=(self.config or {}).get("links_include_no_ai") is True)
+                                               include_no_ai=(self.config or {}).get("links_include_no_ai") is True,
+                                               sure_only=(self.config or {}).get("links_sure_only") is not False)
             if linked:
                 out["linked"] = linked
         except Exception:  # noqa: BLE001

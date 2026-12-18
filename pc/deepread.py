@@ -23,6 +23,9 @@
   材料に足す。決まったこと・宿題に台帳の W-番号（無ければ「新」）を付けさせ、台帳の項目の動き（進んだ・済んだらしい・止まっている）を
   候補として出させる。台帳は書き換えない（閉じるのは今までどおり本人と母艦）。一覧に無い番号は捨てる。
   claude-config.json の "deep_read_work": false で使わない。
+- 確かな繋がり（2026-12-19 追記 34-22）: night には、その日の母艦の繋がり（digests/links/<日>.jsonl）のうち tier が「確か」のものだけを
+  短い 1 行ずつ（12 本まで・1 日 約 1,000 トークンの見込み＝仮）参考として足す。たぶん・切ったもの・"ai": false・職場の出来事は入れない。
+  claude-config.json の "deep_read_links": false で使わない（既定は使う）。"deep_read_links_max" で本数を替えられる（0〜30）。
 - 定額の枠（2026-12-03 s51。本人「API がやばそうだったら Opus のまとめを定額の枠に」）: 今月の API の合計が
   claude-config.json の "deep_read_sub_over"（既定 80 ドル。null で使わない）以上なら、Claude Code の claude -p（subscription.py）で
   頼む。API には戻さない（だめなら 15 分おきに 3 回まで頼み直して、その枠はやめる）。帳簿には usd 0・via "subscription"・
@@ -49,6 +52,7 @@ from typing import Callable
 
 import claude
 import judgecheck
+import s63pmcp_links
 
 PURPOSE = "deep-read"
 TIER = "deep"
@@ -167,7 +171,8 @@ class State:
 def settings() -> dict:
     """claude-config.json の "deep_read"・"deep_read_usd"・"deep_read_times"・"deep_read_folder" """
     out = {"on": True, "usd": DEFAULT_USD, "times": dict(DEFAULT_TIMES), "folder": None, "work": True,
-           "sub_over": DEFAULT_SUB_OVER, "night_model": DEFAULT_NIGHT_MODEL}
+           "sub_over": DEFAULT_SUB_OVER, "night_model": DEFAULT_NIGHT_MODEL, "links": True,
+           "links_max": s63pmcp_links.DAY_MAX_LINKS}
     try:
         data = json.loads(claude.config_path().read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
@@ -178,6 +183,11 @@ def settings() -> dict:
         out["on"] = data["deep_read"]
     if isinstance(data.get("deep_read_work"), bool):
         out["work"] = data["deep_read_work"]
+    if isinstance(data.get("deep_read_links"), bool):
+        out["links"] = data["deep_read_links"]
+    links_max = data.get("deep_read_links_max")
+    if isinstance(links_max, int) and not isinstance(links_max, bool) and 0 <= links_max <= 30:
+        out["links_max"] = links_max
     if "deep_read_sub_over" in data:
         over = data["deep_read_sub_over"]
         if over is None:
@@ -631,6 +641,12 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
         lines = ((before or {}).get("overview") or {}).get("summary") or []
         if lines:
             head += "同じ日の午前のまとめ（参考。この範囲の文ではありません）:\n" + "\n".join("・" + x for x in lines) + "\n"
+    if slot == "night" and config.get("links", True):   # 追記 34-22: その日の確かな繋がり（参考。根拠の文の照合には入れない）
+        sure = s63pmcp_links.day_sure_lines(base, day, int(config.get("links_max", s63pmcp_links.DAY_MAX_LINKS)))
+        if sure:
+            head += ("母艦が結んだ、確かな繋がり（その日の記録どうしの結び。参考。この範囲の文ではありません）:\n"
+                     + "\n".join("・" + x for x in sure) + "\n")
+            result["links"] = len(sure)
     haystack = judgecheck.norm(text + digest_block)
     night = config.get("night_model") if slot == "night" else None
     spec = OVERVIEW_SPEC + ("\n" + OVERVIEW_WORK_SPEC if context is not None else "")

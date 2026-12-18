@@ -99,6 +99,7 @@ def make_world(root: Path) -> tuple[Path, Path]:
         ev("ev_stay", "stay", "09:00", "渋谷駅近く（20分）", place_name="渋谷駅近く"),
         ev("ev_cut", "photo", "09:11", "写真9枚"),
         ev("ev_noai", "photo", "09:12", "写真7枚"),
+        ev("ev_noai_sure", "photo", "09:13", "写真8枚"),
         ev("ev_meet", "work_meeting", "11:00", "週次の打合せ"),
         ev("ev_prev_line", "line", "23:30", "ゆうくん 2件", day=PREV, extra={"room": "ゆうくん", "count": 2}),
         ev("ev_stay11", "stay", "11:00", "駅（10分）", place_name="駅"),
@@ -115,6 +116,7 @@ def make_world(root: Path) -> tuple[Path, Path]:
              link("ev_t09", "ev_cal", "talk-calendar", tier="たぶん"), link("ev_t09", "ev_cal_work", "talk-calendar", tier="たぶん"),
              link("ev_stay", "ev_t09", "stay-talk", tier="確か"), link("ev_t09", "ev_cut", "talk-photo", status="cut"),
              link("ev_t09", "ev_noai", "talk-photo", tier="たぶん", ai=False),
+             link("ev_t09", "ev_noai_sure", "talk-photo", tier="確か", ai=False),
              link("ev_t11", "ev_meet", "talk-work_meeting"), link("ev_t11", "ev_stay11", "talk-stay"),
              link("ev_t12a", "ev_stay12", "talk-stay"), link("ev_t13", "ev_stay13", "talk-stay"),
              link("ev_t15", "ev_stay15", "talk-stay")]
@@ -138,27 +140,60 @@ def conv(tools, hm: str, nth: int = 0) -> dict:
     return result["conversation"] or {}
 
 
+def check_day_lines(mother: Path) -> int:
+    """34-22: 夜のまとめ（deepread）に足す、その日の確かな繋がり（day_sure_lines）。作り物の母艦で"""
+    failed = 0
+    lines = L.day_sure_lines(mother, DAY)
+    joined = "\n".join(lines)
+    failed += say(any("ラーメン屋" in x for x in lines), "34-22 夜: 確かな繋がり（支払い）が 1 行で入る", joined)
+    failed += say("写真7枚" not in joined and "写真9枚" not in joined and "ゆうくん" not in joined and "みっちゃん" not in joined,
+                  "34-22 夜: たぶん・cut・\"ai\": false は入れない")
+    failed += say("500円" not in joined and "定例会議" not in joined and "週次の打合せ" not in joined,
+                  "34-22 夜: 職場と読める出来事・work_meeting は入れない")
+    failed += say(all(len(x) < 90 for x in lines), "34-22 夜: 1 行は短い（名前を切る）")
+    failed += say(len(L.day_sure_lines(mother, DAY, 1)) == 1 and L.day_sure_lines(mother, DAY, 0) == [], "34-22 夜: 本数の上限（0 なら空）")
+    failed += say(L.day_sure_lines(None, DAY) == [] and L.day_sure_lines(mother / "nowhere", DAY) == [], "34-22 夜: 母艦が無ければ空")
+    return failed
+
+
 def run_all() -> int:
     failed = 0
     base = Path(tempfile.mkdtemp(prefix="v63s-"))
     home, mother = make_world(base)
     tools = M.make_tools(home)
 
+    # 追記 34-22: 既定は「確か」だけ。たぶんを返す前の動きは "links_sure_only": false（下で確かめる）
     a = conv(tools, "09:00")
     linked = a.get("linked") or {}
     items = linked.get("items") or []
     kinds = [i["kind"] for i in items]
     failed += say(bool(items), "職場ではない会話に linked が付く")
-    failed += say(len(items) <= L.MAX_ITEMS and linked.get("more", 0) >= 1, "1 会話 10 件まで・超えた数を more で言う", str(len(items)))
-    failed += say(items and items[0]["tier"] == "確か" and all(items[i]["tier"] >= items[i - 1]["tier"] or items[i - 1]["tier"] == "確か"
-                                                               for i in range(1, len(items))), "「確か」が先")
+    failed += say(items and all(i["tier"] == "確か" for i in items) and "写真7枚" not in json.dumps(items, ensure_ascii=False),
+                  "34-22: 既定では tier が「確か」の繋がりだけ（たぶんは出さない）", json.dumps(items, ensure_ascii=False))
+    failed += say(all(i["kind"] != "相手の推し" for i in (conv(tools, "15:00").get("linked") or {}).get("items", [])),
+                  "34-22: 既定では相手の推し（たぶん）も添えない")
+    failed += say(any(e["id"] == "ev_noai_sure" for _, e, _ in L._partners(mother, DAY, "ev_t09", sure_only=True)) is False,
+                  "34-22: 確かでも \"ai\": false の行は返さない")
+    failed += say(L.is_sure({"tier": "たぶん", "status": "sure"}) and not L.is_sure({"tier": "たぶん"}) and not L.is_sure({})
+                  and L.is_sure({"tier": "確か"}), "34-22: 確か＝tier が確か か 本人が確かめた（sure）")
+    loose = L.attachments(mother, DAY, {"work": False, "start": local_ms("09:00"), "lines": [1, 2, 3]}, sure_only=False) or {}
+    failed += say(len(loose.get("items") or []) <= L.MAX_ITEMS and loose.get("more", 0) >= 1,
+                  "sure_only を外すと前と同じ（たぶんも・1 会話 10 件まで・超えた数を more で言う）")
+    mcp_loose = M.make_tools(home)
+    mcp_loose.config = dict(mcp_loose.config or {}, links_sure_only=False)
+    failed += say(any(i["tier"] == "たぶん" for i in (conv(mcp_loose, "09:00").get("linked") or {}).get("items", [])),
+                  "34-22: config の \"links_sure_only\": false で、MCP も前と同じ（たぶんも返す）")
+    failed += say(len(items) >= 2 and items[0]["tier"] == "確か", "「確か」が先（確かだけが残る）")
     failed += say(items[0]["kind"] in ("支払い", "場所"), "確かのなかは 支払い→写真→LINE→予定→場所 の順", kinds[0] if items else "")
     texts = json.dumps(items, ensure_ascii=False)
     failed += say("ラーメン屋" in texts and "300" in texts, "支払いは店と金額")
-    failed += say("みっちゃん" in texts or linked.get("more"), "LINE はトーク名（上限で切れることはある）")
+    loose_texts = json.dumps(loose.get("items") or [], ensure_ascii=False)
+    failed += say("みっちゃん" in loose_texts or loose.get("more"), "LINE はトーク名（たぶんを含めたとき。上限で切れることはある）")
     failed += say("写真9枚" not in texts, "本人が切った繋がり（cut）は出さない")
     failed += say("500円" not in texts and "定例会議" not in texts, "職場と読める支払い・予定は添えない")
     failed += say("note" in linked and "確か" in linked["note"] and "たぶん" in linked["note"], "note に 確か／たぶん の意味がある")
+    failed += say(L.attachments(mother, DAY, {"work": False, "start": local_ms("09:00"), "lines": [1, 2, 3]},
+                                include_no_ai=True, sure_only=True) is not None, "include_no_ai でも sure_only は効く（落ちない）")
 
     partners = L._partners(mother, DAY, "ev_t09")
     failed += say(any(e["id"] == "ev_prev_line" for _, e, _ in partners), "日をまたぐ繋がり（links-cross）の相手を拾う")
@@ -183,9 +218,14 @@ def run_all() -> int:
 
     g = conv(tools, "15:00").get("linked") or {}
     gi = [i for i in g.get("items", []) if i["kind"] == "相手の推し"]
-    failed += say(len(gi) == 1 and gi[0]["tier"] == "たぶん" and "山田さん" in gi[0]["text"], "推された相手は「たぶん」で添える")
-    failed += say(L.attachments(mother, DAY, {"work": True, "start": local_ms("10:00"), "lines": [1]}) is None,
+    g2 = (L.attachments(mother, DAY, {"work": False, "start": local_ms("15:00"), "lines": [1]}, sure_only=False) or {}).get("items", [])
+    gi = [i for i in g2 if i["kind"] == "相手の推し"]
+    failed += say(len(gi) == 1 and gi[0]["tier"] == "たぶん" and "山田さん" in gi[0]["text"],
+                  "推された相手は「たぶん」で、sure_only を外したときだけ添える")
+    failed += say(L.attachments(mother, DAY, {"work": True, "start": local_ms("10:00"), "lines": [1]}, sure_only=False) is None,
                   "職場の会話の推された相手は出さない")
+
+    failed += check_day_lines(mother)
 
     # 道具の説明・既定
     tool = next(t for t in M.TOOLS if t["name"] == "get_conversation")

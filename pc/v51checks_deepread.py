@@ -295,6 +295,52 @@ def check_work(root: Path, day: str) -> int:
     return failed
 
 
+def check_links(root: Path, day: str) -> int:
+    """34-22: night だけ、その日の確かな繋がりを短く足す。たぶん・職場は足さない。deep_read_links: false で足さない。上限を守る"""
+    failed = 0
+    base = _mother(root, day)
+    events = [
+        {"id": "e1", "day": day, "start": f"{day}T09:00", "kind": "talk", "title": "朝の話（3行）", "extra": {}},
+        {"id": "e2", "day": day, "start": f"{day}T09:05", "kind": "payment", "title": "300円 ラーメン屋（カードのメール）｜位置: 渋谷駅近く", "extra": {}},
+        {"id": "e3", "day": day, "start": f"{day}T09:10", "kind": "photo", "title": "写真たぶんの結び", "extra": {}},
+        {"id": "e4", "day": day, "start": f"{day}T09:15", "kind": "work_meeting", "title": "週次の打合せ", "extra": {}},
+    ] + [{"id": f"m{i}", "day": day, "start": f"{day}T10:{i:02d}", "kind": "photo", "title": f"写真{i}枚", "extra": {}} for i in range(20)]
+    links = [{"a": "e1", "b": "e2", "tier": "確か", "status": "auto"}, {"a": "e1", "b": "e3", "tier": "たぶん", "status": "auto"},
+             {"a": "e1", "b": "e4", "tier": "確か", "status": "auto"}] \
+        + [{"a": "e1", "b": f"m{i}", "tier": "確か", "status": "auto"} for i in range(20)]
+    for sub, rows in (("events", events), ("links", links)):
+        folder = base / "digests" / sub
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{day}.jsonl").write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    out = root / "out-links"
+    _config(root)
+    failed += say(deepread.settings()["links"] is True and deepread.settings()["links_max"] == 12,
+                  "34-22 設定: 既定は使う・12 本まで")
+    fake = FakeCall()
+    result = deepread.run_slot(root / "home-l1", Store(day), base, day, "night", lambda _t: None, call=fake, out_dir=out)
+    prompt = fake.calls[0]["prompt"]
+    failed += say("確かな繋がり" in prompt and "ラーメン屋" in prompt and "たぶんの結び" not in prompt and "週次の打合せ" not in prompt,
+                  "34-22: night の頼みに確かな繋がりを足す（たぶん・職場は足さない）")
+    failed += say(prompt.count("・09:") + prompt.count("・10:") <= 12 and result.get("links") == 12, "34-22: 12 本で切る")
+    failed += say("確かな繋がり" not in fake.calls[1]["prompt"], "34-22: 会議ごとの 2 回目には足さない")
+    fake = FakeCall()
+    deepread.run_slot(root / "home-l2", Store(day), base, day, "noon", lambda _t: None, call=fake, out_dir=out)
+    failed += say("確かな繋がり" not in fake.calls[0]["prompt"], "34-22: 昼・夕方には足さない（夜だけ）")
+    _config(root, deep_read_links=False)
+    fake = FakeCall()
+    deepread.run_slot(root / "home-l3", Store(day), base, day, "night", lambda _t: None, call=fake, out_dir=out)
+    failed += say("確かな繋がり" not in fake.calls[0]["prompt"], "34-22: deep_read_links: false で足さない")
+    _config(root, deep_read_links_max=2)
+    fake = FakeCall()
+    result = deepread.run_slot(root / "home-l4", Store(day), base, day, "night", lambda _t: None, call=fake, out_dir=out)
+    failed += say(result.get("links") == 2, "34-22: deep_read_links_max で本数を替えられる")
+    fake = FakeCall()
+    _config(root)
+    deepread.run_slot(root / "home-l5", Store(day), None, day, "night", lambda _t: None, call=fake, out_dir=out)
+    failed += say("確かな繋がり" not in fake.calls[0]["prompt"], "34-22: 母艦が無ければ足さない（今までどおり）")
+    return failed
+
+
 class FakeSub:
     """定額の枠の作り物（FakeCall と同じ答えを、文で返す）"""
 
@@ -419,7 +465,7 @@ def run_all() -> int:
         try:
             day = _weekday_recent()
             for check in (lambda: check_settings(root), check_due, lambda: check_material(day),
-                          lambda: check_run(root, day), lambda: check_tick(root, day), lambda: check_work(root, day),
+                          lambda: check_run(root, day), lambda: check_tick(root, day), lambda: check_work(root, day), lambda: check_links(root, day),
                           lambda: check_sub(root, day), lambda: check_night(root, day), check_rules):
                 try:
                     failed += check()

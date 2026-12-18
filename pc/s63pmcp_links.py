@@ -32,6 +32,8 @@ import mothership
 MAX_ITEMS = 10            # 1 つの会話に添える数の上限（仮）
 CROSS_DAYS = 5            # 日をまたぐ繋がりを探す日の幅（前後。仮。実測の a_day と b_day の差は -4〜+1）
 MERGE_SLACK = 60          # まとめられた会話（「N件・計M行」）の幅に入るとみなす秒（仮）
+DAY_MAX_LINKS = 12        # 夜のまとめに足す確かな繋がりの数の上限（仮。1 本 約 60 字＝全部で約 1,000 トークンの見込み。仮）
+DAY_TITLE_CHARS = 28      # 出来事の名前を切る字数（仮）
 ATTACH_KINDS = ("payment", "photo", "line", "calendar", "stay")
 WORK_KINDS = ("work_meeting", "work_digest")
 # 職場と読める言葉（仮。当たりすぎても「添えない」ほうに倒れるだけ）
@@ -160,7 +162,14 @@ def find_talk(base: Path, day: str, c: dict) -> dict | None:
 # MARK: - 結ばれた相手
 
 
-def _partners(base: Path, day: str, talk_id: str, include_no_ai: bool = False) -> list[tuple[dict, dict, str]]:
+def is_sure(link: dict) -> bool:
+    """AI に渡してよい「確か」な繋がりか（追記 34-22・2026-12-19）: tier が 確か、または本人が確かめた（status が sure）。
+    たぶん・tier の無い行は含めない（時刻だけで結んだ「たぶん」は採点で 2/10 しか当たらなかった）"""
+    return isinstance(link, dict) and (link.get("tier") == "確か" or link.get("status") == "sure")
+
+
+def _partners(base: Path, day: str, talk_id: str, include_no_ai: bool = False,
+              sure_only: bool = False) -> list[tuple[dict, dict, str]]:
     """talk の出来事に結ばれた (繋がり, 相手の出来事, 相手の日)。本人が切ったもの（status が cut）は除く。
     追記 33-9（2026-12-13）: 母艦が "ai": false を付けた行（時刻だけで結んだ「たぶん」。採点で 2/10 しか当たらなかった）も除く。
     表（digests/links/）からは消えていない。読む側のここで外す（include_no_ai で前と同じ）"""
@@ -176,6 +185,8 @@ def _partners(base: Path, day: str, talk_id: str, include_no_ai: bool = False) -
             if link.get("status") == "cut":
                 continue
             if link.get("ai") is False and not include_no_ai:
+                continue
+            if sure_only and not is_sure(link):
                 continue
             a, b = link.get("a"), link.get("b")
             if talk_id not in (a, b):
@@ -227,9 +238,11 @@ def _item(kind: str, event: dict, tier: str, day: str, other_day: str) -> dict |
     return item
 
 
-def attachments(base: Path, day: str, c: dict, include_no_ai: bool = False) -> dict | None:
+def attachments(base: Path, day: str, c: dict, include_no_ai: bool = False, sure_only: bool = True) -> dict | None:
     """会話 c（lifelog_mcp の会話の辞書）に添えるもの。{"note", "items", "more"?}。無ければ None。落ちない。
-    include_no_ai: 母艦が "ai": false を付けた繋がりも返す（config.json の "links_include_no_ai": true。既定は返さない。追記 33-9）"""
+    include_no_ai: 母艦が "ai": false を付けた繋がりも返す（config.json の "links_include_no_ai": true。既定は返さない。追記 33-9）
+    sure_only: tier が「確か」（か本人が確かめた）繋がりだけ返す。既定は True（追記 34-22。"links_sure_only": false で前と同じ）。
+    True のあいだは、相手の推し（たぶん）も添えない"""
     try:
         if c.get("work") is not False:
             return None   # 職場・分からない会話には添えない
@@ -238,7 +251,7 @@ def attachments(base: Path, day: str, c: dict, include_no_ai: bool = False) -> d
             return None
         if talk.get("kind") != "talk" or _is_work_text(talk.get("place_name"), talk.get("title")):
             return None
-        partners = _partners(base, day, talk["id"], include_no_ai)
+        partners = _partners(base, day, talk["id"], include_no_ai, sure_only)
         # 職場の出来事と結ばれている会話は、職場の会話かもしれないので何も添えない
         if any(e.get("kind") in WORK_KINDS for _, e, _ in partners):
             return None
@@ -258,7 +271,7 @@ def attachments(base: Path, day: str, c: dict, include_no_ai: bool = False) -> d
                 continue
             seen.add(key)
             items.append((TIER_ORDER[tier], KIND_ORDER[kind], item.get("time", ""), item))
-        guessed = _read(Path(base) / "digests" / "episodes" / f"{day}.json", _json)
+        guessed = None if sure_only else _read(Path(base) / "digests" / "episodes" / f"{day}.json", _json)
         for g in (guessed or {}).get("guessed") or []:
             if not isinstance(g, dict) or g.get("id") != talk["id"] or not g.get("names"):
                 continue
@@ -279,3 +292,48 @@ def attachments(base: Path, day: str, c: dict, include_no_ai: bool = False) -> d
         return out
     except Exception:  # noqa: BLE001 — 添えるものが作れなくても、今までどおりの答えを返す
         return None
+
+
+# MARK: - 夜のまとめ（deepread）に足す、その日の確かな繋がり（追記 34-22）
+
+
+def _short(event: dict) -> str:
+    start = str(event.get("start") or "")
+    when = start[11:16] if len(start) >= 16 else ""
+    title = " ".join(str(event.get("title") or "").split())
+    title = title.split("｜")[0].replace("（カードのメール）", "").strip()[:DAY_TITLE_CHARS]
+    kind = str(event.get("kind") or "")
+    label = KIND_LABEL.get(kind, "会話" if kind == "talk" else kind)
+    return f"{when} {label} {title}".strip()
+
+
+def day_sure_lines(base: Path | None, day: str, limit: int = DAY_MAX_LINKS) -> list[str]:
+    """その日の「確か」な繋がり（母艦 digests/links/<日>.jsonl）を、短い 1 行ずつ（「HH:MM 種類 名前 ⇔ HH:MM 種類 名前」）。
+    読むだけ。cut・"ai": false・たぶん・職場の出来事（work_meeting・work_digest・職場と読める言葉）は入れない。
+    早い時刻のものから limit 本まで。ファイルが無い・壊れている・limit が 0 以下なら []（落ちない）"""
+    if base is None or limit <= 0:
+        return []
+    try:
+        events = events_of(Path(base), day)
+        rows = []
+        for link in _links_of(Path(base), day, False):
+            if link.get("status") == "cut" or link.get("ai") is False or not is_sure(link):
+                continue
+            a, b = events.get(link.get("a")), events.get(link.get("b"))
+            if a is None or b is None:
+                continue
+            if any(e.get("kind") in WORK_KINDS
+                   or _is_work_text(e.get("title"), e.get("place_name"), (e.get("extra") or {}).get("room"))
+                   for e in (a, b)):
+                continue
+            pair = sorted((a, b), key=lambda e: str(e.get("start") or ""))
+            rows.append((str(pair[0].get("start") or ""), f"{_short(pair[0])} ⇔ {_short(pair[1])}"))
+        rows.sort()
+        out, seen = [], set()
+        for _, text in rows:
+            if text not in seen:
+                seen.add(text)
+                out.append(text)
+        return out[:limit]
+    except Exception:  # noqa: BLE001 — 足せなくても、今までどおりのまとめを作る
+        return []
