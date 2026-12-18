@@ -1021,6 +1021,9 @@ final class MothershipFeedsBook {
     private(set) var waiting = 0
     private(set) var fetchedAt: Date?
     @ObservationIgnored private var fetching = false
+    /// 「朝のまとめ 比べる」の写しを最後に取った時刻（2026-12-17。裏では取りに行かず、画面を開いたときだけ。R1217EBriefCompare.swift）
+    @ObservationIgnored private var compareFetchedAt: Date?
+    @ObservationIgnored private var compareFetching = false
 
     private static let every: TimeInterval = 30 * 60
     static let weeklyFile = "mfeed-weekly.json"
@@ -1189,10 +1192,9 @@ final class MothershipFeedsBook {
             prep = feed.items
             Self.write(feed, Self.prepFile)
         }
-        if pc.features.contains("briefcmp"), let body = try? await pc.appFeed("brief-compare", feature: "briefcmp"),
-           let feed = MothershipFeeds.decodeCompare(body) {
-            compare = feed.days
-            Self.write(feed, Self.compareFile)
+        // 朝のまとめ 比べる: 裏では「裏でも取りに行く」を入れたときだけ（2026-12-17。R1217EBriefCompare.swift）
+        if R1217EBriefCompare.shouldFetch(onScreen: false, background: R1217EBriefCompare.inBackground) {
+            await fetchCompare(pc)
         }
         if pc.features.contains("accuracy"), let body = try? await pc.appFeed("accuracy", feature: "accuracy"),
            let feed = MothershipFeeds.decodeAccuracy(body) {
@@ -1205,6 +1207,25 @@ final class MothershipFeedsBook {
             Self.write(feed, Self.unusedFile)
         }
         await sendOutbox(pc)
+    }
+
+    /// 「朝のまとめ 比べる」の画面を開いたとき（force でなければ 30 分に 1 回まで）。2026-12-17（R1217EBriefCompare.swift）
+    func refreshCompare(_ pc: HomePC, force: Bool = false) async {
+        guard R1217EBriefCompare.due(last: compareFetchedAt, now: .now, every: Self.every, force: force) else { return }
+        await fetchCompare(pc)
+    }
+
+    /// 写しを 1 回取りに行く。読めなかったときは前のまま
+    private func fetchCompare(_ pc: HomePC) async {
+        guard !compareFetching, pc.features.contains("briefcmp") else { return }
+        compareFetching = true
+        defer { compareFetching = false }
+        compareFetchedAt = .now
+        if let body = try? await pc.appFeed("brief-compare", feature: "briefcmp"),
+           let feed = MothershipFeeds.decodeCompare(body) {
+            compare = feed.days
+            Self.write(feed, Self.compareFile)
+        }
     }
 
     /// ためたものを古い順に送る。家の PC がまだ受けない種類は飛ばして残す。通じなければそこでやめる。
@@ -1748,6 +1769,8 @@ struct BriefCompareView: View {
     @Environment(Pipeline.self) private var pipeline
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var index = 0
+    /// 裏でも取りに行く（前の形。初めは切。2026-12-17。R1217EBriefCompare.swift）
+    @AppStorage(R1217EBriefCompare.backgroundKey) private var background = false
 
     var body: some View {
         let days: [BriefCompareDay] = pipeline.mothershipFeeds.compare
@@ -1782,9 +1805,17 @@ struct BriefCompareView: View {
                     }
                 }
             }
+            Section {
+                Toggle("裏でも取りに行く", isOn: $background)
+                    .accessibilityIdentifier("r1217e.briefCompare.background")
+            } footer: {
+                Text(R1217EBriefCompare.footer)
+            }
         }
         .navigationTitle("朝のまとめ 比べる")
         .countsOpen("briefCompare")
+        .task { await pipeline.mothershipFeeds.refreshCompare(pipeline.homePC) }
+        .refreshable { await pipeline.mothershipFeeds.refreshCompare(pipeline.homePC, force: true) }
     }
 }
 
