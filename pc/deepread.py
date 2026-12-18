@@ -586,7 +586,7 @@ def _ask(call, system: str, prompt: str, tokens: int, config: dict, today: str, 
     except claude.ClaudeError as error:
         status = getattr(error, "status", None)
         raise Stop(f"Claude が断りました（{status}）", status in FINAL_STATUS) from None
-    return got.get("data"), float(got.get("usd") or 0.0), "api"
+    return got.get("data"), float(got.get("usd") or 0.0), got.get("via") or "api"   # 2026-12-18: claude.call が定額の枠を先に試す
 
 
 def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Callable[[str], None],
