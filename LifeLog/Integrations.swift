@@ -538,6 +538,38 @@ final class HealthLink {
                                       core: total(.asleepCore), awake: total(.awake))
     }
 
+    /// 時刻つきの 1 日分（s81 の 35-A4。2026-12-19）。まわりの音の大きさ（時計が測る dB の 5 分ごとの平均）・イヤホンの音量の区間・
+    /// ワークアウトの始まりと終わり・睡眠の段（始まり・終わり・段）。読む許可は前から入っている種類だけ（足していない）。
+    /// iPhone のマイクは使わない。ヘルスケアの値だけを読む。許可が無ければどれも空のまま
+    func exportTimes(_ dayStart: Date, key: String) async -> S81HealthTimes.Day? {
+        guard enabled, available else { return nil }
+        let dayEnd = dayStart.addingTimeInterval(86400)
+        let dB = HKUnit.decibelAWeightedSoundPressureLevel()
+        var out = S81HealthTimes.Day(day: key)
+        out.environment = await collection(.environmentalAudioExposure, from: dayStart, to: dayEnd, sum: false, unit: dB,
+                                           minutes: S81HealthTimes.bucketMinutes).map { S81HealthTimes.Level(at: $0.0, db: $0.1) }
+        let headphones: [S81HealthTimes.HeadphoneSample] = await quantitySamples(.headphoneAudioExposure, from: dayStart, to: dayEnd)
+            .map { S81HealthTimes.HeadphoneSample(start: $0.startDate, end: $0.endDate, db: $0.quantity.doubleValue(for: dB)) }
+        out.headphones = S81HealthTimes.mergeIntervals(headphones)
+        out.workouts = await workouts(from: dayStart, to: dayEnd).map { S81HealthTimes.Workout(type: $0.name, start: $0.start, end: $0.end) }
+        let nightFrom = dayStart.addingTimeInterval(-6 * 3600), nightTo = dayStart.addingTimeInterval(12 * 3600)
+        let sleep = await categorySamples(.sleepAnalysis, from: nightFrom, to: nightTo)
+        out.sleepStages = S81HealthTimes.sleepStages(sleep.map { (source: $0.sourceRevision.source.bundleIdentifier, value: $0.value,
+                                                                  start: $0.startDate, end: $0.endDate) }, from: nightFrom, to: nightTo)
+        return out
+    }
+
+    private func quantitySamples(_ id: HKQuantityTypeIdentifier, from start: Date, to end: Date) async -> [HKQuantitySample] {
+        await withCheckedContinuation { continuation in
+            let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
+            let query = HKSampleQuery(sampleType: HKQuantityType(id), predicate: predicate, limit: HKObjectQueryNoLimit,
+                                      sortDescriptors: nil) { _, samples, _ in
+                continuation.resume(returning: (samples as? [HKQuantitySample]) ?? [])
+            }
+            store.execute(query)
+        }
+    }
+
     /// 1 分ごとの心拍（平均・1分あたり）と歩数（合計）。記録の無い分は入らない（2026-11-15。強化案 52。CoachTension.swift が
     /// 家の PC の POST /health/hr に送る。読む許可は前からの心拍・歩数のまま）
     func minuteSeries(from start: Date, to end: Date) async -> (heart: [(Date, Double)], steps: [(Date, Double)]) {
@@ -549,13 +581,13 @@ final class HealthLink {
     }
 
     private func collection(_ id: HKQuantityTypeIdentifier, from start: Date, to end: Date, sum: Bool,
-                            unit: HKUnit) async -> [(Date, Double)] {
+                            unit: HKUnit, minutes: Int = 1) async -> [(Date, Double)] {
         await withCheckedContinuation { continuation in
             let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
             let options: HKStatisticsOptions = sum ? .cumulativeSum : .discreteAverage
             let query = HKStatisticsCollectionQuery(quantityType: HKQuantityType(id), quantitySamplePredicate: predicate,
                                                     options: options, anchorDate: start,
-                                                    intervalComponents: DateComponents(minute: 1))
+                                                    intervalComponents: DateComponents(minute: minutes))
             query.initialResultsHandler = { _, results, _ in
                 var out: [(Date, Double)] = []
                 results?.enumerateStatistics(from: start, to: end) { stats, _ in

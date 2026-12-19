@@ -1996,6 +1996,8 @@ final class Pipeline {
             await writeWorkDigests()
             // ヘルスケアの終わった日を、母艦に渡すためドライブに書く
             await exportHealthIfDue()
+            // 時刻つきの値（音の大きさ・イヤホン・ワークアウト・睡眠の段。s81 の 35-A4）
+            await exportHealthTimesIfDue()
             // 時計の心拍と歩数の 1 分ごと（直近 24 時間）を家の PC へ（1 時間に 1 回まで。2026-11-15。強化案 52。CoachTension.swift）
             await sendHeartMinutesIfDue()
             // 位置の終わった日も、母艦に渡すためドライブに書く（2026-11-09。LocationExport.swift）
@@ -2083,6 +2085,31 @@ final class Pipeline {
             done.insert(day.day)
         }
         UserDefaults.standard.set(done.sorted(), forKey: HealthExport.doneKey)
+    }
+
+    /// ヘルスケアの時刻つきの値（音の大きさ・イヤホン・ワークアウト・睡眠の段）を、終わった日ごとに書く（s81 の 35-A4。2026-12-19）。
+    /// 読む許可は前からの種類だけ（新しく聞かない）。iPhone だけ。全部空の日は、ロック中かもしれないので数日待つ。
+    func exportHealthTimesIfDue(now: Date = .now) async {
+        guard email != nil, health.enabled, health.available, UIDevice.current.userInterfaceIdiom != .pad else { return }
+        var done = Set(UserDefaults.standard.stringArray(forKey: S81HealthTimes.doneKey) ?? [])
+        let due = S81HealthTimes.dueDays(now: now, done: done)
+        guard !due.isEmpty else { return }
+        for key in due {
+            guard let start = HealthExport.dayDate(key), let day = await health.exportTimes(start, key: key) else { break }
+            if S81HealthTimes.shouldWait(day, now: now) { break }
+            if !day.isEmpty, let data = S81HealthTimes.json(day) {
+                do {
+                    try await docs.uploadIfMissing(data, name: S81HealthTimes.fileName(key), folder: HealthExport.folderName)
+                } catch {
+                    if DriveRetry.kind(error) == .error {
+                        diagnostics.problem("ヘルスケアの時刻つきの値をドライブに書けませんでした: \(error.localizedDescription)")
+                    }
+                    break
+                }
+            }
+            done.insert(key)
+        }
+        UserDefaults.standard.set(done.sorted(), forKey: S81HealthTimes.doneKey)
     }
 
     /// 位置の終わった日を、ドライブの「LifeLog/位置」に1日1ファイルで書く（母艦が取り込む）。
@@ -3246,6 +3273,7 @@ final class Pipeline {
                         await self?.runQueue()
                         // 前の日のヘルスケアを夜中のうちに書く（日が変わって 0:30 から。2026-11-15。強化案 46。HealthExport.swift）
                         await self?.exportHealthIfDue()
+                        await self?.exportHealthTimesIfDue()
                         // 充電中の長い処理では、1日分の聞き直しもする
                         if id == Self.processingTaskID { await self?.runNightly() }
                     }
