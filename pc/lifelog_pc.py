@@ -415,7 +415,7 @@ USE_HOTWORDS = True
 
 def token_chars(tokens: Path) -> set[str]:
     """tokens.txt にある1文字のトークン。sherpa-onnx は登録語を1文字ずつのトークンにするので、
-    ここに無い文字を含む登録語を渡すと、その回の登録語がまるごと捨てられる。"""
+    ここに無い文字を含む登録語は登録されない（ほかの語は効く。2026-12-22 に 36 区間で確かめた）。"""
     chars: set[str] = set()
     for row in tokens.read_text(encoding="utf-8").splitlines():
         # 「トークン 番号」。空白でもタブでも区切られている（ReazonSpeech はタブ）
@@ -427,17 +427,21 @@ def token_chars(tokens: Path) -> set[str]:
 
 
 def hotword_string(hints: list[str], chars: set[str]) -> str:
-    """sherpa-onnx に渡す登録語（"/" 区切り）。どの文字もモデルが知っているもの・2〜15文字のものだけ。"""
+    """sherpa-onnx に渡す登録語（"/" 区切り）。どの文字もモデルが知っているもの・2〜15文字のものだけ。
+
+    sherpa-onnx（modeling_unit="cjkchar"）は、続いた英数字（「30分」の 30）を 1 つのトークンとして探し、無ければその語を登録しない。
+    Haas-ja の表に 30 は無いが 3 と 0 はあるので、英数字の間を空けて渡す（「3 0分」）と登録できる（2026-12-22 に確かめた）。
+    ":" "#" "@" は sherpa-onnx の点数などの印なので、入っている語は渡さない。"""
     words: list[str] = []
     for hint in hints:
         word = re.sub(r"\s+", "", unicodedata.normalize("NFKC", hint))
-        if not 2 <= len(word) <= 15 or "/" in word or ":" in word or word in words:
+        if not 2 <= len(word) <= 15 or any(c in word for c in "/:#@") or word in words:
             continue
         if all(c in chars for c in word):
             words.append(word)
         if len(words) >= HOTWORD_LIMIT:
             break
-    return "/".join(words)
+    return "/".join(re.sub(r"(?<=[!-~])(?=[!-~])", " ", word) for word in words)
 
 
 # MARK: - 言葉ごとの時刻（"words"）
@@ -4079,6 +4083,8 @@ def check_vote() -> None:
     failed += 0 if ok else 1
     # 言いよどみ・数字の書き方の違いは食い違いに数えない（版 5）
     failed += check_fillers()
+    # 登録語（ホットワード）の渡し方
+    failed += check_hotwords()
     # モデルの組ごとの近さ・何も書かなかった数（食い違いの多さの見立て）
     failed += check_pairs()
     # 聞き逃した声の探し方（vad=union）もモデル無しで確かめられる
@@ -4094,6 +4100,24 @@ def check_vote() -> None:
     failed += v6checks.run(sys.modules[__name__])
     if failed:
         sys.exit(1)
+
+
+def check_hotwords() -> int:
+    """登録語の渡し方を確かめる（モデル無し）。NG の数を返す。"""
+    chars = set("会議予算年分案はabc0123456789#")
+    cases = [
+        (["会議", "予算"], "会議/予算"),
+        (["30分", "2026年"], "3 0分/2 0 2 6年"),       # 続いた数字は 1 字ずつ空ける
+        (["３０分", "30 分"], "3 0分"),                 # 全角・空白の違いは同じ語
+        (["abc会議", "1案"], "a b c会議/1案"),
+        (["ABC会議", "会", "会議/予算", "#会議"], ""),  # 知らない字・短い語・印の入った語は渡さない
+    ]
+    failed = 0
+    for hints, want in cases:
+        got = hotword_string(hints, chars)
+        print(("OK " if got == want else "NG ") + json.dumps({"hints": hints, "hotwords": got}, ensure_ascii=False))
+        failed += 0 if got == want else 1
+    return failed
 
 
 def check_fillers() -> int:
