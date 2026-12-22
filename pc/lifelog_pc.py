@@ -426,11 +426,32 @@ def token_chars(tokens: Path) -> set[str]:
     return chars
 
 
-def hotword_string(hints: list[str], chars: set[str]) -> str:
+def token_runs(tokens: Path) -> set[str]:
+    """tokens.txt にある、英数字などの続いたトークン（Haas-ja は 00・10・20）。split_run で使う。"""
+    runs: set[str] = set()
+    for row in tokens.read_text(encoding="utf-8").splitlines():
+        parts = row.rsplit(None, 1)
+        if len(parts) == 2 and re.fullmatch(r"[0-9A-Za-z]{2,}", parts[0]):
+            runs.add(parts[0])
+    return runs
+
+
+def split_run(run: str, runs: set[str]) -> str:
+    """続いた英数字を、表にあるトークンの長いものから順に区切って、間を空ける（30 → "3 0"、2026 → "20 2 6"、10 → "10"）"""
+    out, i = [], 0
+    while i < len(run):
+        size = next((n for n in range(len(run) - i, 1, -1) if run[i:i + n] in runs), 1)
+        out.append(run[i:i + size])
+        i += size
+    return " ".join(out)
+
+
+def hotword_string(hints: list[str], chars: set[str], runs: set[str] | None = None) -> str:
     """sherpa-onnx に渡す登録語（"/" 区切り）。どの文字もモデルが知っているもの・2〜15文字のものだけ。
 
     sherpa-onnx（modeling_unit="cjkchar"）は、続いた英数字（「30分」の 30）を 1 つのトークンとして探し、無ければその語を登録しない。
-    Haas-ja の表に 30 は無いが 3 と 0 はあるので、英数字の間を空けて渡す（「3 0分」）と登録できる（2026-12-22 に確かめた）。
+    Haas-ja の表に 30 は無いが 3 と 0 はあるので、間を空けて渡す（「3 0分」）と登録できる。10・20・00 は表にあるので空けない
+    （空けると、モデルが実際に出すトークンと合わなくなり、かえって拾えなくなる。2026-12-22 に確かめた）。
     ":" "#" "@" は sherpa-onnx の点数などの印なので、入っている語は渡さない。"""
     words: list[str] = []
     for hint in hints:
@@ -441,7 +462,7 @@ def hotword_string(hints: list[str], chars: set[str]) -> str:
             words.append(word)
         if len(words) >= HOTWORD_LIMIT:
             break
-    return "/".join(re.sub(r"(?<=[!-~])(?=[!-~])", " ", word) for word in words)
+    return "/".join(re.sub(r"[!-~]{2,}", lambda m: split_run(m.group(), runs or set()), word) for word in words)
 
 
 # MARK: - 言葉ごとの時刻（"words"）
@@ -519,6 +540,7 @@ class Engine:
 
     name = "haas"
     label = "Haas-ja"
+    runs: set[str] = set()  # 表にある続いた英数字のトークン（split_run。持たないモデルは空のまま）
 
     def __init__(self, threads: int, provider: str) -> None:
         import sherpa_onnx
@@ -542,6 +564,7 @@ class Engine:
             provider=provider,
         )
         self.chars = token_chars(files["tokens"])
+        self.runs = token_runs(files["tokens"])
         self.tokens_path = files["tokens"]
         self.lock = threading.Lock()
         self.provider = provider
@@ -556,7 +579,7 @@ class Engine:
                   prompt: str | None) -> list[tuple[str, list | None]]:
         """区間ごとの (文, 言葉ごとの時刻)。時刻が出せなければ None。"""
         out: list[tuple[str, list | None]] = []
-        hotwords = hotword_string(hints, self.chars) if USE_HOTWORDS else ""
+        hotwords = hotword_string(hints, self.chars, self.runs) if USE_HOTWORDS else ""
         with self.lock:
             for start, end in segments:
                 a = max(0, int(start * RATE))
@@ -615,6 +638,7 @@ class ReazonEngine(Engine):
             provider=provider,
         )
         self.chars = token_chars(files["tokens"])
+        self.runs = token_runs(files["tokens"])
         self.tokens_path = files["tokens"]
         self.lock = threading.Lock()
         self.provider = provider
@@ -4010,7 +4034,7 @@ def test(path: str, engine: Ensemble, segments: str | None, hints: list[str], en
     print(f"使ったモデル: {engine.label}（{engine.provider}）")
     for e in engine.engines:
         if hasattr(e, "chars"):
-            print(f"    {e.label} の登録語: {hotword_string(hints, e.chars) or '（なし）'}"
+            print(f"    {e.label} の登録語: {hotword_string(hints, e.chars, e.runs) or '（なし）'}"
                   f"（知っている1文字のトークン {len(e.chars)} 個）")
             if not e.chars and getattr(e, "tokens_path", None):
                 # 1文字のトークンが無いモデル（BPE など）の、トークンの形と同じフォルダのファイルを見る
@@ -4104,17 +4128,19 @@ def check_vote() -> None:
 
 def check_hotwords() -> int:
     """登録語の渡し方を確かめる（モデル無し）。NG の数を返す。"""
-    chars = set("会議予算年分案はabc0123456789#")
+    chars = set("会議予算年分案は人円abc0123456789#")
+    runs = {"00", "10", "20"}
     cases = [
         (["会議", "予算"], "会議/予算"),
-        (["30分", "2026年"], "3 0分/2 0 2 6年"),       # 続いた数字は 1 字ずつ空ける
+        (["30分", "2026年"], "3 0分/20 2 6年"),         # 続いた数字は、表に無い所だけ空ける
+        (["10人", "100円", "1000"], "10人/10 0円/10 00"),  # 表にあるかたまり（10・20・00）は残す
         (["３０分", "30 分"], "3 0分"),                 # 全角・空白の違いは同じ語
         (["abc会議", "1案"], "a b c会議/1案"),
         (["ABC会議", "会", "会議/予算", "#会議"], ""),  # 知らない字・短い語・印の入った語は渡さない
     ]
     failed = 0
     for hints, want in cases:
-        got = hotword_string(hints, chars)
+        got = hotword_string(hints, chars, runs)
         print(("OK " if got == want else "NG ") + json.dumps({"hints": hints, "hotwords": got}, ensure_ascii=False))
         failed += 0 if got == want else 1
     return failed
