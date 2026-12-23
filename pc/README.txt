@@ -576,6 +576,7 @@ iPhone から届いた記録・PC で直した分・残した音声: %LOCALAPPDA
 Haas-ja-v1.0（Third Intelligence、Apache License 2.0）の ONNX 版
 oboroge0/Haas-ja-v1.0-onnx（非公式の変換、Apache License 2.0）を sherpa-onnx で動かしています。
 ReazonSpeech k2 v2（Reazon Research、Apache License 2.0）を sherpa-onnx で動かしています。
+Haas-ja-v1.5（Third Intelligence）を手元で ONNX（int8）にしたもの（手元にあるときだけ。onnxruntime で動かしています）。
 Whisper large-v3 / large-v3-turbo（OpenAI、MIT License）の CTranslate2 版を faster-whisper で動かしています。
 話し手の声の特徴: 3D-Speaker の CAM++（3dspeaker_speech_campplus_sv_en_voxceleb_16k、Apache License 2.0）。
   （版 4 までは ERes2Net の 3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k）
@@ -764,3 +765,13 @@ iPhone のタスクの「母艦のやること」に、母艦（D:\Lifelog）の
 ・母艦の見張り（毎日 1 回・新しい PLAUD の録音だけ）で当たりが下がったら、母艦が use を false に戻し、次の回から前の見本に戻ります。
 ・止める: config.json に "self_lines": {"clean_center": false}（前の見本だけで測る）。
 ・確かめ: python v37checks_s37v.py（v36checks_s36p.py の最後でも動きます）
+
+■ 2026-12-23: Haas-ja v1.5 を多数決の 1 票に足す
+・手元に v1.5 のモデル（ONNX の int8・約 690MB）があるときだけ、いつもの票（Haas-ja v1.0・Whisper）に v1.5 の票を足します。
+  見る所は %LOCALAPPDATA%\LifeLogPC\haas15、無ければ C:\LifelogASRAB\onnx\Haas-ja-v1.5-int8。配られている ONNX が無いので、
+  自動では取ってきません。無ければ今までと同じです。CPU で動きます（GPU は使いません）。
+・v1.5 の票があるときは、票の重み（iPhone が学んだ重み・PLAUD と比べた重み・"vote_primary"）を使わず、どの票も同じ重さにします。
+  v1.5 が落ちたときは、残りの票で今までどおり（重みつき）に決めます。
+・「2 つのモデルがそろったから確か」とみなす所と、聞いて直す理由・行の確かさは、今までと同じ 2 つの票で見ます。
+・止める: config.json に "haas15": false（起動し直すと効きます）。測った数は docs\haas15-vote.md。
+・確かめ: python v83checks_haas15.py（v37checks_s37v.py の最後でも動きます）

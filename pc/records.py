@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, unquote
 
+import haas15
 import jobqueue
 import s39overlap
 
@@ -513,7 +514,7 @@ def doubt_reasons(line: dict, unsure: float) -> list[str]:
     reasons = []
     if line.get("confidence") is not None and line["confidence"] < unsure:
         reasons.append("low")
-    votes = {_plain_vote(v) for v in (line.get("votes") or {}).values() if v.strip()}
+    votes = {_plain_vote(v) for v in haas15.without(line.get("votes") or {}).values() if v.strip()}
     if len(votes) >= 2 or (len(votes) == 1 and _plain_vote(line["text"]) not in votes):
         reasons.append("votes")
     doubt = line.get("speakerDoubt")

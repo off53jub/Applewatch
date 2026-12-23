@@ -57,6 +57,8 @@ from urllib.parse import parse_qs
 
 import numpy as np
 
+import haas15
+
 SWITCH = "short_recheck"
 FEATURE = "shortreplies"
 GETS = ("/short-replies",)
@@ -271,7 +273,7 @@ def agreed_short(votes: dict | None, strip: Callable[[str], str] | None = None) 
     import s22text
 
     groups: dict[str, list[tuple[str, str]]] = {}
-    for engine, text in (votes or {}).items():
+    for engine, text in haas15.without(votes or {}).items():
         if not isinstance(text, str) or not text.strip() or str(engine).endswith("_e"):
             continue
         n = judgecheck.norm(text)

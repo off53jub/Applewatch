@@ -197,6 +197,7 @@ import mothersearch  # 2026-11-15（強化案 42）: 母艦の文も意味で探
 import audioclip  # 2026-11-16（強化案 130）: 答えの出どころから元の音声の所へ（GET /audio-clip）
 import placelinks  # 2026-11-16（89・90・136・137）: 場所の名前直し・答え合わせ・夜の繋がり候補の口（母艦の inbox に足すだけ）
 import selective  # 2026-11-16（強化案 132）: 迷った区間だけ Whisper に回す（設定 "whisper_scope": "doubt"。既定は全部）
+import haas15  # 2026-12-23: Haas-ja v1.5 を多数決の 1 票に足す（手元にモデルがあるときだけ）
 import hintpolicy  # 2026-11-16（99・131）: 聞き取りのヒントの渡し方（kotoba には渡さない・地名を足す。中身は hintpolicy.py）
 import priority  # 2026-11-15: この PC の Ollama の優先度を「通常以下」に（中身は priority.py）
 import load  # 2026-11-15: PC の負荷（CPU の秒・譲った分）を毎日数える（中身は load.py）
@@ -1496,6 +1497,7 @@ class Ensemble:
                rows: list[tuple[dict[str, str], dict]]) -> list[dict]:
         """モデルごとの区間の文から、区間ごとに多数決した行（rows に区間ごとの票と近さを足す）"""
         lines = []
+        weights = haas15.use_weights(weights, results)  # 2026-12-23: Haas-ja v1.5 の票があるときは、どの票も同じ重さ
         for i, (start, end) in enumerate(segments):
             # 迷った所だけ回す設定（132）では、回さなかった区間の票は None（その区間では票を数えない）
             hypotheses = {name: (got[i][0] if i < len(got) else "") for name, got in results.items()
@@ -1597,7 +1599,32 @@ def _load_engines(names: list[str], threads: int, provider: str, whisper: str, d
         engines.extend(s22models.make_asr_engines(Engine, HOME, load_config(), max(1, threads // 2), RATE, log))
     except Exception as error:  # noqa: BLE001
         log(f"足すモデルを読み込めませんでした（今のモデルだけで続けます）: {type(error).__name__}")
-    return Ensemble(engines, room=len(names))
+    # 2026-12-23: Haas-ja v1.5 の票（haas15.py。手元にモデルがあるときだけ。config.json の "haas15": false で足さない）
+    if "haas" in names and haas15.on(load_config()):
+        extra = load_haas15(max(1, threads // 2))
+        if extra is not None:
+            engines.append(extra)
+    return Ensemble(engines, room=len(names) + 1)
+
+
+def load_haas15(threads: int):
+    """Haas-ja v1.5 のエンジン。モデルが手元に無い・読み込めないときは None（今までのモデルだけで続ける）"""
+    try:
+        real = _isolated is None and HOME == _START_HOME  # 確かめのときは本物のモデルを見に行かない
+        folder = haas15.find(HOME, haas15.SHARED if real else None)
+        if folder is None:
+            return None
+        started = time.time()
+
+        def timed(tokens, starts, lengths, offset: float, end: float, text: str):
+            return group_words(token_pieces(tokens, starts, lengths, offset, end), text) if WORD_TIMES else None
+
+        engine = haas15.Haas15Engine(folder, threads, RATE, timed)
+        log(f"{engine.label} を読み込みました（{time.time() - started:.1f} 秒、cpu、{threads} スレッド）。票の重みは使いません")
+        return engine
+    except Exception as error:  # noqa: BLE001
+        log(f"{haas15.LABEL} を読み込めませんでした（このモデル抜きで続けます）: {type(error).__name__}")
+        return None
 
 
 # MARK: - 音声
@@ -2776,7 +2803,7 @@ def is_auto_sample(row: dict) -> bool:
 
 def agreeing_line(line: dict) -> float | None:
     """精7: モデルが全部そろって同じことを書いた行なら、いちばん遠い組の近さ。そうでなければ None"""
-    votes = line.get("votes")
+    votes = haas15.without(line.get("votes"))
     if not isinstance(votes, dict) or line.get("extra") or line.get("judge"):
         return None
     texts = {k: str(v or "").strip() for k, v in votes.items()}
