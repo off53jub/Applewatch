@@ -215,6 +215,14 @@ def check_auto() -> int:
         failed += say(again.get("checked") == 0 and len(voicesplit.read(home, today=TODAY)["items"]) == 1
                       and "seen" not in voicesplit.read(home, today=TODAY),
                       f"見た声は、行が増えるまで見直さない（{again}）・見た声の控えは GET に出さない")
+        placed_file = home / voicesplit.FOLDER / voicesplit.FILE
+        older = json.loads(placed_file.read_text(encoding="utf-8"))
+        older["version"] = voicesplit.VERSION - 1
+        placed_file.write_text(json.dumps(older, ensure_ascii=False), encoding="utf-8")
+        redo = voicesplit.run(home, store, cfg, lambda _t: None, True, find_audio, load_audio, today=TODAY)
+        failed += say(redo.get("checked") == 2 and redo.get("found") == 0
+                      and len(voicesplit.read(home, today=TODAY)["items"]) == 1,
+                      f"前の版の「見た」控えは使わず、1 回だけ見直す。同じ案は増えない（{redo}）")
         later = voicesplit.read(home, today=TODAY + datetime.timedelta(days=30))
         failed += say(later.get("available") is True and later.get("items") == [], "流れた案（14 日）は出さない")
 

@@ -51,7 +51,7 @@ import voicetone
 FOLDER = splitcand.FOLDER
 FILE = "voice-split.json"
 ASKS = "voice-split-asks.json"
-VERSION = 1
+VERSION = 2  # 2（2026-12-23）: 行の時刻の形を直した。前の版で「見た」声は、1 回だけ見直す
 POSTS = ("/voice-split",)
 GETS = ("/voice-split",)
 FEATURE = "voicesplit"
@@ -456,7 +456,7 @@ def _run(home: Path, store, config: dict | None, log: Callable[[str], None], hea
         answered += 1
     found = checked = 0
     # 見た声と、そのときの行の数（行が増えていなければ見直さない。1 回の時間で見きれない分は次の回に）
-    seen = (old or {}).get("seen") if isinstance(old, dict) else None
+    seen = old.get("seen") if isinstance(old, dict) and old.get("version") == VERSION else None
     seen = {k: v for k, v in seen.items() if isinstance(v, int) and k in labels} if isinstance(seen, dict) else {}
     if do_auto and find_audio is not None and load_audio is not None:
         for label, entry in sorted(labels.items(), key=lambda kv: -len(kv[1]["vecs"])):
