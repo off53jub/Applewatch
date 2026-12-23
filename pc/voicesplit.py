@@ -420,7 +420,9 @@ def _run(home: Path, store, config: dict | None, log: Callable[[str], None], hea
     open_asks = [a for a in asks if isinstance(a, dict) and not a.get("done") and valid_number(a.get("speaker_id"))]
     stale = True
     try:
-        stale = time.time() - target.stat().st_mtime >= float(cfg["min_gap_hours"]) * 3600
+        # 書いた直後は、時計の刻みでファイルの時刻のほうが先になることがある（間隔 0 のときに休んでしまう）
+        age = max(0.0, time.time() - target.stat().st_mtime)
+        stale = age >= float(cfg["min_gap_hours"]) * 3600
     except OSError:
         pass
     do_auto = force or (heavy and stale)
