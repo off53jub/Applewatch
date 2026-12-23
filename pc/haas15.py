@@ -355,5 +355,8 @@ class Haas15Engine:
         for text, words in self.run_timed(audio, spans, [], None):
             if text and not words:
                 raise ValueError("言葉の時刻がありません")
-            out += [w for w in words or [] if close((w[0] + w[1]) / 2, (w[0] + w[1]) / 2)]
+            for word in words or []:
+                middle = (word[0] + word[1]) / 2
+                if close(middle, middle) and any(ch.isalnum() for ch in word[2]):  # 記号だけの言葉は行の文にしない
+                    out.append(word)
         return out

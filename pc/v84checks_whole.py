@@ -95,7 +95,7 @@ def check_read() -> int:
 
     def run_timed(_audio, spans, _hints, _prompt):
         seen.append(spans)
-        return [("あい", [[a + 1, a + 1.2, "あ"], [a + 6, a + 6.2, "い"]]) for a, _ in spans]
+        return [("。あい", [[a + 0.8, a + 0.9, "。"], [a + 1, a + 1.2, "あ"], [a + 6, a + 6.2, "い"]]) for a, _ in spans]
 
     engine.run_timed = run_timed
     audio = np.random.default_rng(1).normal(0, 0.1, 80 * RATE).astype(np.float32)
@@ -104,7 +104,7 @@ def check_read() -> int:
     got = engine.read(audio, [(start + 0.5, start + 2.0)], lambda a, s: cleaned.append(s) or a)
     failed += say(seen == [[spans[1]]] and cleaned == [[spans[1]]],
                   f"読む: 声かもしれない所に掛かる窓だけを、窓ごとに音をそろえて読む（{len(spans)} つのうち 1 つ）")
-    failed += say([w[2] for w in got] == ["あ"], "読む: 声かもしれない所から離れた言葉は捨てる")
+    failed += say([w[2] for w in got] == ["あ"], "読む: 声かもしれない所から離れた言葉と、記号だけの言葉は捨てる")
     failed += say(engine.read(audio, []) == [] and len(seen) == 1, "読む: 声かもしれない所が無ければ読まない")
     engine.run_timed = lambda *_: [("あい", None)] * len(spans)
     try:
