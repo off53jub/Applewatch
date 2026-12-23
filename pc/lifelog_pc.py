@@ -1350,6 +1350,8 @@ def pair_stats_line(stats: dict) -> str:
 DRAFT_ENGINES = ("haas", "reazon")
 # s75: Ensemble.transcribe が stats に入れる「本当に票を入れたモデル」の入れ物の名前（答えには入れない）
 VOTERS_KEY = "_voters"
+# 2026-12-23: 区切りをまるごと読んだときの数（行の数と秒だけ）の入れ物の名前。答えにもそのまま入る
+WHOLE_KEY = "whole"
 
 
 class Ensemble:
@@ -1369,13 +1371,16 @@ class Ensemble:
     def transcribe(self, audio: np.ndarray, segments: list[tuple[float, float]], hints: list[str] | None = None,
                    prompt: str | None = None, votes: bool = False,
                    weights: dict[str, float] | None = None, extra_from: int | None = None,
-                   enhance: bool = False, stats: dict | None = None, on_draft=None, cpu_only: bool = False) -> list[dict]:
+                   enhance: bool = False, stats: dict | None = None, on_draft=None, cpu_only: bool = False,
+                   whole: list[tuple[float, float]] | None = None) -> list[dict]:
         """extra_from を渡すと、その番号から後ろの区間（PC が見つけた、iPhone が聞き逃した声）の行に "extra": true を付け、
         全部の行を時間の順に並べ直す。enhance なら、雑音を除いた音を Haas-ja・ReazonSpeech でもう一度聞いた票も加える。
         stats に dict を渡すと、モデルの組ごとの近さ（pair_stats）を入れて返す。
         版 8: on_draft(行, モデルの名前) を渡すと、速いモデル（DRAFT_ENGINES）が書き終えたところで、それだけの多数決を
         下書きとして渡す。そのモデルの文は、あとの多数決でもそのまま使う（同じ音声を2回読まない）。
         下書きを作れなくても、多数決は続ける。
+        whole（声かもしれない所の区間）を渡すと、Haas-ja v1.5 には区切りをまるごと読ませ、その文を行の文にして、区間の外で
+        見つけた言葉も足す（haas15.py。2026-12-23）。v1.5 が無ければ何も変わらない。
         cpu_only なら（同じ仕事で2回落ちた・GPU で落ち続けた）、GPU のモデルは使わない。"""
         engines = list(self.engines)
         if cpu_only or gpu.safe_mode():
@@ -1388,13 +1393,13 @@ class Ensemble:
             guard.enter()  # 文字にしている最中に落ちたら、次に起動したときに分かるように
         try:
             return self._transcribe(engines, audio, segments, hints, prompt, votes, weights, extra_from, enhance,
-                                    stats, on_draft)
+                                    stats, on_draft, whole)
         finally:
             if guard is not None:
                 guard.leave()
 
     def _transcribe(self, engines: list, audio: np.ndarray, segments: list[tuple[float, float]], hints, prompt,
-                    votes: bool, weights, extra_from, enhance: bool, stats, on_draft) -> list[dict]:
+                    votes: bool, weights, extra_from, enhance: bool, stats, on_draft, whole=None) -> list[dict]:
         source = audio
         gain = gain_on()
         if CLEAN_AUDIO:
@@ -1405,8 +1410,12 @@ class Ensemble:
         if selective.scope(load_config()) == "doubt" and any(e.name in selective.FAST_ENGINES for e in engines):
             slow = [e for e in engines if e.name in selective.SLOW_ENGINES]
         # 版 8: いつもの票を先に始める（雑音を除くのを待たずに、速いモデルが書き始められる。答えは前と同じ）
+        reader = next((e for e in engines if e.name == haas15.NAME), None) if whole is not None else None
         jobs = {e.name: self.pool.submit(self._run, e, audio, segments, hints or [], prompt)
-                for e in engines if e not in slow}
+                for e in engines if e not in slow and e is not reader}
+        # 2026-12-23: v1.5 には区切りをまるごと読ませる（音は窓ごとにそろえる）
+        reading = None if reader is None else self.pool.submit(
+            reader.read, source, whole, (lambda a, spans: clean_audio(a, spans, gain=gain)) if CLEAN_AUDIO else None)
         denoised = None
         if enhance and any(isinstance(e, Engine) for e in engines):
             try:
@@ -1445,6 +1454,17 @@ class Ensemble:
         for name in jobs:
             collect(name)
         results = {name: results[name] for name in jobs if results.get(name) is not None}  # 前と同じ並び
+        placed = None
+        if reading is not None:
+            try:
+                placed = haas15.place(reading.result(), segments)
+                results[haas15.NAME] = [(row["core"], None) for row in placed[0]]
+            except Exception as error:  # noqa: BLE001 — まるごと読めなければ、区間ごとの 1 票に戻す
+                log(f"{haas15.LABEL} でまるごと読めませんでした（区間ごとに読みます）: {type(error).__name__}")
+                try:
+                    results[haas15.NAME] = self._run(reader, audio, segments, hints or [], prompt)
+                except Exception as again:  # noqa: BLE001 — 残りのモデルで決める
+                    log(f"{haas15.NAME} で文字にできませんでした: {type(again).__name__}")
         for e in slow:
             try:
                 results[e.name] = self._run_doubtful(e, audio, segments, results, hints or [], prompt, stats)
@@ -1453,8 +1473,12 @@ class Ensemble:
         if not results:
             raise RuntimeError("どのモデルでも文字にできませんでした")
         rows: list[tuple[dict[str, str], dict]] = []
-        lines = self._lines(results, segments, weights, votes, extra_from, rows)
+        lines = self._lines(results, segments, weights, votes, extra_from, rows, placed)
         if stats is not None:
+            if placed is not None:
+                alone = [line for line in lines if set(line.get("votes") or {}) == {haas15.NAME}]
+                stats[WHOLE_KEY] = {"lines": len(alone), "seconds": round(sum(x["end"] - x["start"] for x in alone), 1),
+                                    "led": sum(1 for row in placed[0] if row["core"]), "segments": len(segments)}
             try:
                 stats.update(pair_stats(rows))
             except Exception as error:  # noqa: BLE001 — 見立てが作れなくても、文字にした行は返す
@@ -1494,8 +1518,9 @@ class Ensemble:
     @staticmethod
     def _lines(results: dict[str, list[tuple[str, list | None]]], segments: list[tuple[float, float]],
                weights: dict[str, float] | None, votes: bool, extra_from: int | None,
-               rows: list[tuple[dict[str, str], dict]]) -> list[dict]:
-        """モデルごとの区間の文から、区間ごとに多数決した行（rows に区間ごとの票と近さを足す）"""
+               rows: list[tuple[dict[str, str], dict]], placed=None) -> list[dict]:
+        """モデルごとの区間の文から、区間ごとに多数決した行（rows に区間ごとの票と近さを足す）。
+        placed（haas15.place の答え）があれば、行の文は区切りをまるごと読んだ v1.5 のものにし、区間の外の行も足す"""
         lines = []
         weights = haas15.use_weights(weights, results)  # 2026-12-23: Haas-ja v1.5 の票があるときは、どの票も同じ重さ
         for i, (start, end) in enumerate(segments):
@@ -1506,12 +1531,19 @@ class Ensemble:
             # s22 確12: Whisper の仲間の票が決まり文句だけで、ほかのモデルの文と似ていなければ、その票は数えない（票の文は残す）
             picked = vote(s22text.drop_junk(hypotheses) if s22text.JUNK_ON else hypotheses, weights, known)
             rows.append((hypotheses, known))
+            if placed is not None:
+                picked = haas15.lead(picked, hypotheses, placed[0][i], similarity, SURFACE_SIMILAR)
             if not picked:
                 continue
             line = {"start": round(start, 2), "end": round(end, 2), "text": picked["text"]}
+            if picked.get("words"):  # 区間の外から続いていた言葉の分、行をのばす
+                line["start"] = round(min(start, picked["words"][0][0]), 2)
+                line["end"] = round(max(end, picked["words"][-1][1]), 2)
+                if WORD_TIMES:
+                    line["words"] = picked["words"]
             # 言葉ごとの時刻は、選んだ文を書いたモデルのものをそのまま使う（ほかの票で直した文 "+rover" には付けない）
             chosen = picked["engine"]
-            if WORD_TIMES and chosen in results and i < len(results[chosen]):
+            if WORD_TIMES and "words" not in line and chosen in results and i < len(results[chosen]):
                 words = results[chosen][i][1]
                 if words_fit(words, picked["text"]):
                     line["words"] = words
@@ -1524,7 +1556,10 @@ class Ensemble:
             if extra_from is not None and i >= extra_from:
                 line["extra"] = True
             lines.append(line)
-        if extra_from is not None:
+        if placed is not None:
+            alone = haas15.extras(placed[1])
+            lines += alone if WORD_TIMES else [{k: v for k, v in line.items() if k != "words"} for line in alone]
+        if extra_from is not None or placed is not None:
             lines.sort(key=lambda line: (line["start"], line["end"]))
         return lines
 
@@ -1617,7 +1652,7 @@ def load_haas15(threads: int):
         started = time.time()
 
         def timed(tokens, starts, lengths, offset: float, end: float, text: str):
-            return group_words(token_pieces(tokens, starts, lengths, offset, end), text) if WORD_TIMES else None
+            return group_words(token_pieces(tokens, starts, lengths, offset, end), text)
 
         engine = haas15.Haas15Engine(folder, threads, RATE, timed)
         log(f"{engine.label} を読み込みました（{time.time() - started:.1f} 秒、cpu、{threads} スレッド）。票の重みは使いません")
@@ -2150,13 +2185,15 @@ def download_vad() -> Path:
 class SileroVad:
     """音声全体から、声のある区間（秒）を探す。"""
 
+    threshold = VAD_THRESHOLD
+
     def __init__(self, threads: int) -> None:
         import sherpa_onnx
 
         path = download_vad()
         self.config = sherpa_onnx.VadModelConfig()
         self.config.silero_vad.model = str(path)
-        self.config.silero_vad.threshold = VAD_THRESHOLD
+        self.config.silero_vad.threshold = self.threshold
         self.config.silero_vad.min_silence_duration = VAD_MIN_SILENCE
         self.config.silero_vad.min_speech_duration = VAD_MIN_SPEECH
         self.config.silero_vad.max_speech_duration = VAD_MAX_SPEECH
@@ -2169,7 +2206,7 @@ class SileroVad:
         self.vad = sherpa_onnx.VoiceActivityDetector(self.config, buffer_size_in_seconds=60)
         self.name = path.stem
         self.lock = threading.Lock()
-        log(f"声のある所を探すモデルを読み込みました（{self.name}）")
+        log(f"声のある所を探すモデルを読み込みました（{self.name}・しきい値 {self.threshold}）")
 
     def regions(self, audio: np.ndarray) -> list[tuple[float, float]]:
         """声のある区間 [(始まり, 終わり), …]（秒、音声の頭から）"""
@@ -2192,6 +2229,25 @@ class SileroVad:
             take()
             self.vad.reset()
         return sorted(found)
+
+
+class LooseVad(SileroVad):
+    """声かもしれない所を広めに探す（区切りをまるごと読むときの歯止め。haas15.py）"""
+
+    threshold = haas15.LOOSE
+
+
+def find_loose(audio: np.ndarray, threads: int = 1) -> list[tuple[float, float]] | None:
+    """声かもしれない所の区間。Silero VAD が使えなければ None（区切りをまるごとは読まない）"""
+    global _vad_failed
+    if "vad_loose" not in _extras and time.time() - _vad_failed <= VAD_RETRY:
+        return None
+    try:
+        return extra_model("vad_loose", threads).regions(audio)
+    except Exception as error:  # noqa: BLE001 — 使えなければ、今までどおり区間ごとに読む
+        _vad_failed = time.time()
+        log(f"ゆるい声の判定を使えませんでした（区間ごとに読みます）: {type(error).__name__}")
+        return None
 
 
 def find_extra(audio: np.ndarray, segments: list[tuple[float, float]], threads: int = 1) -> list[tuple[float, float]]:
@@ -2360,7 +2416,7 @@ def train_status() -> dict:
 
 _extras: dict[str, object] = {}
 _extras_lock = threading.Lock()
-EXTRA_KINDS = {"speaker": SpeakerModel, "scene": SceneModel, "enhance": Denoiser, "vad": SileroVad}
+EXTRA_KINDS = {"speaker": SpeakerModel, "scene": SceneModel, "enhance": Denoiser, "vad": SileroVad, "vad_loose": LooseVad}
 
 
 def extra_model(kind: str, threads: int):
@@ -2571,10 +2627,11 @@ def resume_work() -> None:
 def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[float, float]], hints: list[str],
                      prompt: str | None, weights: dict[str, float], enhance: bool, union: bool, who: str, kind: str,
                      started: float, on_draft=None, cpu_only: bool = False,
-                     mark_pending: bool = False) -> tuple[dict, dict]:
+                     mark_pending: bool = False, whole: bool = False) -> tuple[dict, dict]:
     """/transcribe と後で受け取る文字起こしの共通の中身。(/transcribe の答え, 数の見立て) を返す。
     who は記録の行の頭（「100.x.x.x から 」など）。文の中身は記録に書かない。
-    版 8: on_draft(下書き) を渡すと、速いモデルだけの下書き（答えと同じ形に "draft": true）を先に渡す。"""
+    版 8: on_draft(下書き) を渡すと、速いモデルだけの下書き（答えと同じ形に "draft": true）を先に渡す。
+    whole: 音声の全部が 1 つの区切りのとき True（Haas-ja v1.5 があれば、まるごと読んで声の判定の落としを拾う。haas15.py）"""
     duration = len(audio) / RATE
     def give_draft(lines: list[dict], names: list[str]) -> None:
         took = time.time() - started
@@ -2593,20 +2650,29 @@ def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[f
         except Exception as error:  # noqa: BLE001 — 探せなくても、iPhone の区間だけで続ける
             log(f"聞き逃した声を探せませんでした（iPhone の区間だけで続けます）: {error!r}")
             extra = []
+    options: dict = {"cpu_only": True} if cpu_only else {}
+    if whole and haas15.whole_on(load_config()) and any(getattr(e, "name", "") == haas15.NAME for e in engine.engines):
+        loose = find_loose(audio)
+        if loose is not None and (loose or segments or extra):
+            options["whole"] = sorted(loose + segments + extra)
     if extra:
         lines = engine.transcribe(audio, segments + extra, hints=hints, prompt=prompt, weights=weights,
                                   extra_from=len(segments), enhance=enhance, stats=stats, on_draft=draft_hook,
-                                  **({"cpu_only": True} if cpu_only else {}))
+                                  **options)
     else:
         lines = engine.transcribe(audio, segments, hints=hints, prompt=prompt, weights=weights,
                                   enhance=enhance, stats=stats, on_draft=draft_hook,
-                                  **({"cpu_only": True} if cpu_only else {}))
+                                  **options)
     took = time.time() - started
     voiced = sum(b - a for a, b in segments)
     log(f"{who}{duration:.0f} 秒（声 {voiced:.0f} 秒）→ {len(lines)} 行、{took:.1f} 秒")
     if extra:
-        found = sum(1 for line in lines if line.get("extra"))
+        found = sum(1 for line in lines if line.get("extra") and set(line.get("votes") or {}) != {haas15.NAME})
         log(f"  iPhone が聞き逃した声: {len(extra)} 区間（{sum(b - a for a, b in extra):.0f} 秒）→ {found} 行")
+    read = stats.get(WHOLE_KEY)
+    if read:
+        log(f"  まるごと読み: 声の判定の外で見つけた行 {read['lines']}（{read['seconds']:.0f} 秒）・"
+            f"v1.5 の文にした区間 {read['led']}/{read['segments']}")
     unsure = sum(1 for line in lines if line.get("confidence", 1) < 0.5)
     timed = sum(1 for line in lines if line.get("words"))
     skip_gpu = cpu_only or gpu.safe_mode()
@@ -2711,7 +2777,7 @@ def run_job(path: Path, params: dict, name: str, draft=None) -> tuple[dict, dict
                                       weights, bool(enhance), False,
                                       f"後で受け取る文字起こし {name}: " + ("（CPU のモデルだけ）" if cpu_only else ""), "job",
                                       started, on_draft=draft, cpu_only=cpu_only or day_light,
-                                      mark_pending=light or day_light)
+                                      mark_pending=light or day_light, whole=True)
     if light:
         reply["light"] = True
         s79pc.note_light()
@@ -3831,7 +3897,7 @@ class Handler(BaseHTTPRequestHandler):
                 day_light = s79pc.day_light_only(load_config())  # s79 33-36（既定はオフ）
                 reply, _ = transcribe_reply(self.engine, audio, segments, hints, prompt, weights, enhance, union,
                                             f"{self.client_address[0]} から ", "transcribe", started,
-                                            cpu_only=day_light, mark_pending=day_light)
+                                            cpu_only=day_light, mark_pending=day_light, whole=union)
                 livecoach.feed(reply.get("lines"), started)  # 2026-11-15（強化案 50）: 会議モードのあいだだけためる
             except Exception as error:  # noqa: BLE001 — 何があっても受け付けは続ける
                 log(f"文字にできませんでした: {error!r}")

@@ -175,6 +175,7 @@ def run_all() -> int:
     failed += __import__("v81checks_r1216gain").run_all()  # 2026-12-16 小さい声の持ち上げのオン・オフと正解集の比べ
     failed += __import__("v82checks_r1216rub").run_all()  # 2026-12-16 時計の袖のこすれ（こすれた行の確からしさを下げる）
     failed += __import__("v83checks_haas15").run_all()  # 2026-12-23 Haas-ja v1.5 を多数決の 1 票に足す（haas15.py）
+    failed += __import__("v84checks_whole").run_all()  # 2026-12-23 声の判定で落とさない（v1.5 に区切りをまるごと読ませる）
     return failed
 
 

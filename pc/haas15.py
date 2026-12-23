@@ -9,6 +9,15 @@
 - 「2 つのモデルがそろったから確か」とみなす所（自動の材料・正解集の候補・短い返事の聞き直し）と、食い違いの理由・確かさ・数字の
   割れは、この票を入れずに今までと同じ 2 つで見る（without）。
 - 止める: config.json の "haas15": false（起動し直すと効く）。
+
+区切りをまるごと読む（2026-12-23 本人「すすめる」。測った数は docs/read-whole.md）:
+- 今までは、声の判定（Silero VAD・しきい値 0.5）が「声」とした区間だけを文字にしていた。小さい声はここで落ち、モデルに届かなかった。
+- v1.5 には区切りをまるごと（15〜28 秒の、いちばん静かな所で切った窓で）読ませる（read）。声の無い所に書いた言葉は、ゆるい判定
+  （しきい値 LOOSE）の区間から離れていれば捨てる。言葉は時刻で今の区間へ入れ、区間の外の言葉は足す（place）。
+- 行の文は v1.5 のものにする（lead）。確からしさは、ほかのモデルのうち読みの近いものの割合。v1.5 が何も書かなかった行は今までの
+  多数決の文を残すが、確からしさは WEAK まで。区間の外だけで見つけた行（extras）も WEAK で、"extra": true が付く。
+- 使うのは、後で受け取る文字起こしと vad=union の /transcribe だけ。止める: config.json の "haas15_whole": false（次の区切りから
+  前と同じ、区間ごとの 1 票に戻る）。
 """
 
 from __future__ import annotations
@@ -26,9 +35,24 @@ FILES = ("config.json", "vocab.json", "mel_filterbank.f32", "mel_window.f32", "e
 SHARED = Path(r"C:\LifelogASRAB\onnx\Haas-ja-v1.5-int8")
 BYTE = re.compile(r"<0x([0-9A-F]{2})>")
 
+WINDOW_MIN, WINDOW_MAX = 15.0, 28.0   # 窓の長さ（秒）。この間の、いちばん静かな所で切る
+QUIET = 0.05        # 静かな所を探す細かさ（秒）
+LOOSE = 0.35        # ゆるい声の判定のしきい値（今の区間は 0.5）
+NEAR = 0.3          # ゆるい判定の区間から、これだけ離れた言葉までは残す
+EDGE = 0.15         # 言葉の真ん中が、これだけ区間からはみ出しても、その区間の言葉とみなす
+JOIN = 0.6          # 言葉の間がこれより短ければ、続けて話しているとみなす
+LINE_MAX = 20.0     # 区間の外だけで作る行の長さの上限（今の区間の上限と同じ）
+LINE_CHARS = 2      # 区間の外だけの行は、字（記号を除く）がこれより少なければ作らない
+WEAK = 0.4          # ほかのモデルの裏付けが無い文の確からしさ（1 つのモデルだけが書いた行と同じ）
+
 
 def on(config: dict | None) -> bool:
     return (config or {}).get("haas15") is not False
+
+
+def whole_on(config: dict | None) -> bool:
+    """区切りをまるごと読むか（"haas15_whole": false で、区間ごとの 1 票に戻す）"""
+    return (config or {}).get("haas15_whole") is not False
 
 
 def ready(folder: Path) -> bool:
@@ -60,6 +84,114 @@ def without(votes):
     """v1.5 を除いた票。「モデルがそろった・割れた」を裏付けや問いに使う所は、これを通して今までと同じ 2 つで見る。
     v1.0 と v1.5 は兄弟で間違いも似るので、そろっても別々の 2 つが裏付けたことにはならない。割れた行の問いも増やさない"""
     return {k: v for k, v in votes.items() if k != NAME} if isinstance(votes, dict) else votes
+
+
+# MARK: - 区切りをまるごと読む
+
+
+def windows(audio, rate: int) -> list[tuple[float, float]]:
+    """区切りを WINDOW_MIN〜WINDOW_MAX 秒の窓に分ける。その間の、いちばん静かな所（0.3 秒ならし）で切る"""
+    import numpy as np
+
+    total, step = len(audio) / rate, int(QUIET * rate)
+    out: list[tuple[float, float]] = []
+    start = 0.0
+    if total > WINDOW_MAX:
+        count = len(audio) // step
+        frames = np.asarray(audio[:count * step], np.float32).reshape(count, step)
+        loud = np.convolve(np.sqrt((frames ** 2).mean(axis=1)), np.ones(6) / 6, "same")
+        while total - start > WINDOW_MAX:
+            a, b = int((start + WINDOW_MIN) / QUIET), int((start + WINDOW_MAX) / QUIET)
+            cut = (a + int(np.argmin(loud[a:b]))) * QUIET
+            out.append((start, cut))
+            start = cut
+    return out + [(start, total)]
+
+
+def _text(words: list) -> str:
+    return "".join(w[2] for w in words)
+
+
+def place(words: list, segments: list[tuple[float, float]]) -> tuple[list[dict], list[list]]:
+    """まるごと読んだ言葉（[始まり, 終わり, 言葉]）を、今の区間へ入れる。
+
+    返すもの: (区間ごとの {"core": 区間の中の言葉の文, "words": 行にする言葉}, 離れた所の言葉のまとまり)。
+    区間の外の言葉は、前後の区間の言葉か区間の端からすぐ続いていればその区間の行に足し（言い始め・言い終わりを声の判定が
+    切っていることが多い）、離れていれば別のまとまりにする。"""
+    order = sorted(words, key=lambda w: (w[0], w[1]))
+    rows = [{"core": "", "words": []} for _ in segments]
+    left: list[list] = []
+
+    def home(word) -> int | None:
+        middle = (word[0] + word[1]) / 2
+        return next((i for i, (a, b) in enumerate(segments) if a - EDGE <= middle <= b + EDGE), None)
+
+    where = [home(w) for w in order]
+
+    def follows(i: int) -> bool:
+        """order[i] は、その前の言葉から続けて話しているか"""
+        return 0 < i < len(order) and order[i][0] - order[i - 1][1] < JOIN
+
+    i = 0
+    while i < len(order):
+        if where[i] is not None:
+            rows[where[i]]["core"] += order[i][2]
+            rows[where[i]]["words"].append(order[i])
+            i += 1
+            continue
+        j = i + 1
+        while j < len(order) and where[j] is None and follows(j) and order[j][1] - order[i][0] <= LINE_MAX:
+            j += 1
+        target = None
+        if i and where[i - 1] is not None and (follows(i) or order[i][0] - segments[where[i - 1]][1] < JOIN):
+            target = where[i - 1]
+        elif j < len(order) and where[j] is not None and (follows(j) or segments[where[j]][0] - order[j - 1][1] < JOIN):
+            target = where[j]
+        if target is None:
+            left.append(order[i:j])
+        else:
+            rows[target]["words"] += order[i:j]
+        i = j
+    for row in rows:
+        row["words"].sort(key=lambda w: (w[0], w[1]))
+    return rows, left
+
+
+def lead(picked: dict | None, votes: dict[str, str], row: dict, similarity, same: float) -> dict | None:
+    """区間の行の文を、まるごと読んだ v1.5 の文にする（picked は今までの多数決の答え）。
+
+    確からしさは多数決と同じ数え方（ほかのモデルのうち、読みがほぼ同じものは 1・違うものは近さの半分）。区間の外から足した言葉の分は
+    裏付けが無いので WEAK まで。v1.5 が何も書かなかった所は、今までの文を残して WEAK までにする"""
+    if not row["core"]:
+        if picked is None:
+            return None
+        known = picked.get("confidence")
+        return {**picked, "confidence": WEAK if known is None else min(known, WEAK)}
+    text = _text(row["words"])
+    others = [str(v or "").strip() for k, v in votes.items() if k != NAME]
+    near = [similarity(row["core"], v) if v else 0.0 for v in others]
+    sure = sum(1.0 if s >= same else s * 0.5 for s in near) / len(near) if near else WEAK
+    added = len(text) - len(row["core"])
+    if added > 0:
+        sure = (sure * len(row["core"]) + min(sure, WEAK) * added) / len(text)
+    alternatives: list[str] = []
+    for other, close in zip(others, near):
+        if other and close < same and other not in alternatives:
+            alternatives.append(other)
+    return {"text": text, "engine": NAME, "confidence": round(sure, 2), "alternatives": alternatives,
+            "words": row["words"]}
+
+
+def extras(left: list[list]) -> list[dict]:
+    """離れた所の言葉のまとまりを行にする（v1.5 だけが聞いた。"extra": true）"""
+    out = []
+    for words in left:
+        text = _text(words)
+        if sum(ch.isalnum() for ch in text) < LINE_CHARS:
+            continue
+        out.append({"start": round(words[0][0], 2), "end": round(max(words[-1][1], words[0][0] + 0.1), 2), "text": text,
+                    "words": words, "confidence": WEAK, "votes": {NAME: text}, "extra": True})
+    return out
 
 
 class Model:
@@ -204,4 +336,24 @@ class Haas15Engine:
                     except Exception:  # noqa: BLE001 — 時刻が作れなくても文は使う
                         words = None
                 out.append((text, words))
+        return out
+
+    def read(self, audio, regions: list[tuple[float, float]], clean=None) -> list[list]:
+        """区切りをまるごと読んだ言葉 [[始まり, 終わり, 言葉], …]（秒は音声の頭から）。
+
+        regions は声かもしれない所（ゆるい判定の区間と、今の区間）。ここに掛からない窓は読まず、ここから離れた言葉は捨てる。
+        clean(音声, 窓) は聞く前に音をそろえる口。言葉の時刻が作れない窓があれば ValueError（区間ごとの読み方に戻してもらう）"""
+        def close(a: float, b: float) -> bool:
+            return any(s - NEAR <= b and a <= e + NEAR for s, e in regions)
+
+        spans = [w for w in windows(audio, self.rate) if close(*w)]
+        if not spans:
+            return []
+        if clean is not None:
+            audio = clean(audio, spans)
+        out: list[list] = []
+        for text, words in self.run_timed(audio, spans, [], None):
+            if text and not words:
+                raise ValueError("言葉の時刻がありません")
+            out += [w for w in words or [] if close((w[0] + w[1]) / 2, (w[0] + w[1]) / 2)]
         return out
