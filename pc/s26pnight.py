@@ -44,6 +44,8 @@ from pathlib import Path
 
 import numpy as np
 
+import haas15
+
 RATE = 16000
 GOLD_DIR = "goldset-machine"
 GOLD_INDEX = "index.jsonl"
@@ -162,7 +164,7 @@ def agreed(votes: dict) -> tuple[str, list[str]] | None:
     import judgecheck
 
     seen: dict[str, list[tuple[str, str]]] = {}
-    for engine, text in (votes or {}).items():
+    for engine, text in haas15.without(votes or {}).items():
         if not isinstance(text, str) or str(engine).endswith("_e"):
             continue
         n = judgecheck.norm(text)

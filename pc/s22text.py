@@ -21,6 +21,8 @@ import difflib
 import re
 import unicodedata
 
+import haas15
+
 CONF_ROUND = 2
 MAX_SHIFT = 1.5          # 確21: 行の始まり・終わりを言葉の時刻に寄せる幅（秒）
 EDGE = 0.3               # 確11: 区切りの端から何秒以内を「端にかかっている」と見るか
@@ -123,7 +125,7 @@ def number_split(votes: dict | None) -> list[str] | None:
     if not isinstance(votes, dict):
         return None
     texts = []
-    for _name, text in votes.items():
+    for _name, text in haas15.without(votes).items():
         text = str(text or "").strip()
         if text and text not in texts:
             texts.append(text)
@@ -149,6 +151,7 @@ def similarity(a: str, b: str) -> float:
 
 def agreement(votes: dict | None) -> float | None:
     """票のいちばん遠い 2 つの近さ（黙っていた票は 0 として数える）。票が 2 つ未満なら None"""
+    votes = haas15.without(votes)
     if not isinstance(votes, dict):
         return None
     texts = [str(v or "") for v in votes.values()]
