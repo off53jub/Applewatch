@@ -434,9 +434,14 @@ def _run(home: Path, store, config: dict | None, log: Callable[[str], None], hea
     items = _keep_items((old or {}).get("items") or [], today) if isinstance(old, dict) else []
     known = {i.get("id") for i in items}
     answered = 0
+    broken: list[str] = []  # つまずいた分（エラーの種類だけ）。1 つの声でつまずいても、ほかの声と頼みは進める
     for ask in open_asks:
         label = "u:" + ask["speaker_id"]
-        got = ask_plan(label, labels.get(label), cfg, find_audio, load_audio, deadline, today)
+        try:
+            got = ask_plan(label, labels.get(label), cfg, find_audio, load_audio, deadline, today)
+        except Exception as error:  # noqa: BLE001 — 頼みは残す（次の回にもう一度）
+            broken.append(type(error).__name__)
+            continue
         # 頼みの答えは頼みごとの id（自動の案を戻したあとに頼まれても、アプリが「もう片付けた」と見ないように）
         ask_id = "vsplit-ask-" + hashlib.sha256((label + "|" + str(ask.get("at", ""))).encode("utf-8")).hexdigest()[:12]
         if got.get("status") == "split":
@@ -462,7 +467,11 @@ def _run(home: Path, store, config: dict | None, log: Callable[[str], None], hea
             if time.time() > deadline:
                 break
             checked += 1
-            plan, _numbers = auto_plan(label, entry, cfg, find_audio, load_audio, deadline, today)
+            try:
+                plan, _numbers = auto_plan(label, entry, cfg, find_audio, load_audio, deadline, today)
+            except Exception as error:  # noqa: BLE001 — その声は、行が増えるまで見直さない
+                broken.append(type(error).__name__)
+                plan = None
             if time.time() <= deadline:
                 seen[label] = len(entry["vecs"])  # 時間切れで測りきれなかった声は、次の回にもう一度
             if plan and plan["id"] not in known:
@@ -473,7 +482,8 @@ def _run(home: Path, store, config: dict | None, log: Callable[[str], None], hea
     data = {"version": VERSION, "made_on": today.isoformat(),
             "generated_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
             "thresholds": {**{k: v for k, v in cfg.items() if not k.startswith("_")}, "仮": True},
-            "summary": {"checked": checked, "found": found, "asked": answered, "items": len(items)}, "items": items,
+            "summary": {"checked": checked, "found": found, "asked": answered, "items": len(items), "broken": len(broken)},
+            "items": items,
             "seen": seen}
     _write(target, data)
     if answered:
@@ -485,8 +495,9 @@ def _run(home: Path, store, config: dict | None, log: Callable[[str], None], hea
                 if isinstance(a, dict) and (a.get("speaker_id"), a.get("at")) in done:
                     a["done"] = today.isoformat()
             _write(asks_path, latest[-50:])
-    log(f"声を分ける: 見た {checked}・自動で分ける案 {found}・頼みに答えた {answered}・置いた案 {len(items)}")
-    return {"checked": checked, "found": found, "asked": answered, "items": len(items)}
+    log(f"声を分ける: 見た {checked}・自動で分ける案 {found}・頼みに答えた {answered}・置いた案 {len(items)}"
+        + (f"・つまずいた {len(broken)}（{'・'.join(sorted(set(broken)))}）" if broken else ""))
+    return {"checked": checked, "found": found, "asked": answered, "items": len(items), "broken": len(broken)}
 
 
 def read(home: Path, today: datetime.date | None = None) -> dict:

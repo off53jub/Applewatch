@@ -8,6 +8,9 @@
 - 自動: 同じ場面でかわるがわる話す 2 人（低い声と高い声・声の特徴が少し違う）は分ける案になる。少ないほうを移す・
   高さを測れなかった行は元のまま。1 人の声（高さが 1 つの山）・声の特徴がとても近いものは分けない。
 - 自分・名前のある人は、2 人が混ざっていても自動では分けない（名前を付け替えない）。
+- 作り物の記録も、本物と同じ読み方（records.parse_record）を通す。行の時刻は 1970 年からのミリ秒の数になる（2026-12-16〜23 は、
+  ここが ISO の文のままだったので、本物の記録でだけ TypeError になるのに気づけなかった）。案の時刻は ISO の文。
+- 1 つの声でつまずいても、ほかの声と頼みは進む。記録（log.txt）にはエラーの種類だけ。
 - 本人の頼み（POST /voice-split）: 形の違う頼みは 400。同じ番号のまだの頼みは 1 つ。重い所の時間でなければ待つ・
   時間になったら答える（ゆるい決まり。音声が無ければ声の特徴の 2-means）。少なすぎる声は too_few。
 - GET /voice-split: 流れた案は出さない。案に名前（話し手の名前）を入れない。knowme の口と features に乗っている。
@@ -27,6 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import knowme  # noqa: E402
+import records  # noqa: E402
 import voices  # noqa: E402
 import voicesplit  # noqa: E402
 
@@ -90,8 +94,9 @@ def make_world(home: Path, people: dict[str, dict], audios: int = 6, per_audio: 
                 pieces.append(np.zeros(int(0.2 * RATE), dtype=np.float32))
                 moment = datetime.datetime(2026, 12, 14, 1, a, 0, tzinfo=datetime.timezone.utc) + datetime.timedelta(
                     seconds=at)
-                truth[label + "|" + moment.isoformat().replace("+00:00", "Z")] = hz
-                lines.append({"time": moment.isoformat().replace("+00:00", "Z"), "audio": name, "offset": at,
+                stamp = records.iso_ms(records.parse_time(moment.isoformat(), "time"))
+                truth[label + "|" + stamp] = hz
+                lines.append({"time": stamp, "audio": name, "offset": at,
                               "end": at + seconds, "speaker": who["speaker"], "speakerID": who["speakerID"],
                               "text": f"作り物の行 {a}-{n}"})
                 store.vectors[voices.seg_key(name, at, at + seconds)] = unit(direction + rng.normal(0, 0.05, 64)
@@ -99,7 +104,7 @@ def make_world(home: Path, people: dict[str, dict], audios: int = 6, per_audio: 
                 at += seconds + 0.2
         sounds[name] = np.concatenate(pieces)
     store.save()
-    parsed = {"conversations": [{"start": "2026-12-14T01:00:00Z", "lines": lines}]}
+    parsed = records.parse_record({"conversations": [{"start": "2026-12-14T01:00:00Z", "lines": lines}]})
     return FakeStore({DAY: parsed}), sounds, truth
 
 
@@ -157,6 +162,9 @@ def check_auto() -> int:
         store, sounds, truth = make_world(home, people)
         find_audio, load_audio = audio_tools(home / "snd", sounds)
         labels = voicesplit._labels(home, store, voicesplit.settings({}), TODAY)
+        failed += say(all(isinstance(line["time"], int) for c in store.day(DAY)["conversations"] for line in c["lines"])
+                      and all(isinstance(r["time"], str) and r["time"].endswith("Z") for e in labels.values() for r in e["rows"]),
+                      "本物と同じ形の記録（行の時刻は数）から、時刻を ISO の文にそろえて集める")
         failed += say(set(labels) >= {"u:1", "u:2", "me", "n:5"} and len(labels["u:1"]["vecs"]) == 72,
                       f"作り物の記録と声の特徴が読める（{ {k: len(v['vecs']) for k, v in labels.items()} }）")
         plan, numbers = voicesplit.auto_plan("u:1", labels["u:1"], voicesplit.settings({}), find_audio, load_audio,
@@ -209,6 +217,27 @@ def check_auto() -> int:
                       f"見た声は、行が増えるまで見直さない（{again}）・見た声の控えは GET に出さない")
         later = voicesplit.read(home, today=TODAY + datetime.timedelta(days=30))
         failed += say(later.get("available") is True and later.get("items") == [], "流れた案（14 日）は出さない")
+
+        # 1 つの声でつまずいても、ほかの声は見る（つまずいた声は、行が増えるまで見直さない）
+        real, logs2 = voicesplit.auto_plan, []
+        with tempfile.TemporaryDirectory(prefix="v81r1215c-") as tmp3:
+            store3, sounds3, _truth3 = make_world(Path(tmp3), {k: people[k] for k in ("u:1", "u:2")}, hour=12)
+            sounds.update(sounds3)
+
+            def trip(label, *rest):
+                if label == "u:2":
+                    raise TypeError("作り物の中身")
+                return real(label, *rest)
+
+            voicesplit.auto_plan = trip
+            try:
+                got = voicesplit.run(Path(tmp3), store3, cfg, logs2.append, True, find_audio, load_audio, today=TODAY)
+            finally:
+                voicesplit.auto_plan = real
+            placed = [i["speaker_id"] for i in voicesplit.read(Path(tmp3), today=TODAY).get("items", [])]
+        failed += say(got.get("broken") == 1 and got.get("found") == 1 and placed == ["1"]
+                      and "TypeError" in " ".join(logs2) and "作り物の中身" not in " ".join(logs2),
+                      f"1 つの声でつまずいても、ほかの声の案は置く・記録にはエラーの種類だけ（{got}）")
 
         # 本人の頼み
         bad = FakeHandler(json.dumps({"speaker_id": "人物1"}).encode("utf-8"))

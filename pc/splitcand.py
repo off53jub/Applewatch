@@ -92,7 +92,8 @@ def _read(path: Path) -> dict | None:
 
 
 def gather(home: Path, store, days: list[str]) -> dict[str, dict]:
-    """話し手の印ごとに、声の特徴（長さ 1）と行の位置。{印: {"vecs": [..], "rows": [..], "days": set, "name": 名前}}"""
+    """話し手の印ごとに、声の特徴（長さ 1）と行の位置。{印: {"vecs": [..], "rows": [..], "days": set, "name": 名前}}。
+    rows の time は ISO の文にそろえる（store.day の行の time は 1970 年からのミリ秒の数）"""
     labels: dict[str, dict] = {}
     for day in days:
         parsed = store.day(day) if store is not None else None
@@ -114,7 +115,7 @@ def gather(home: Path, store, days: list[str]) -> dict[str, dict]:
             entry["days"].add(day)
             line = seg["line"]
             entry["rows"].append({"day": day, "audio": seg["audio"], "start": seg["start"], "end": seg["end"],
-                                  "time": line.get("time"), "text": line.get("text") or ""})
+                                  "time": _iso(line.get("time")), "text": line.get("text") or ""})
             if line.get("speaker"):
                 entry["name"] = line["speaker"]
     return labels
@@ -162,6 +163,9 @@ def is_candidate(numbers: dict, cfg: dict) -> bool:
 
 
 def _iso(moment) -> str | None:
+    """行の時刻 → ISO の文。記録の読み込み（records.parse_record）を通した行は 1970 年からのミリ秒の数なので、文に直す"""
+    if isinstance(moment, (int, float)) and not isinstance(moment, bool):
+        return voices._iso(moment)
     return moment if isinstance(moment, str) else None
 
 

@@ -195,6 +195,8 @@ def check_split_and_self() -> int:
         and {c["cluster"] for c in item["clusters"]} == {"A", "B"}
     failed += say(shape, "次5: 確かめ待ちの列の形（id・kind・question・answer yesno・evidence・expires・group）に「見立て（仮）」・"
                          "2 つの群の代表の行（根拠）を付ける")
+    failed += say(all(isinstance(e.get("line_time"), str) and e["line_time"].endswith("Z") for e in item["evidence"]),
+                  "次5: 根拠の行に時刻（ISO の文）が付く（本物の記録の行の時刻は数なので、文に直す）")
     failed += say(built["thresholds"]["仮"] is True and "split_cos" in built["thresholds"]
                   and (mother / splitcand.MOTHER_FILE).is_file()
                   and json.loads((mother / splitcand.MOTHER_FILE).read_text(encoding="utf-8"))["items"][0]["id"] == "split-u:1",
