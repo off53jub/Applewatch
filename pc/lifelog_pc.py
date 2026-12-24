@@ -4746,6 +4746,26 @@ def check_enhance(audio: np.ndarray, ranges: list[tuple[float, float]], threads:
     return failed
 
 
+HOLD_SECONDS = 60.0   # 始められなかったとき、窓を開けたまま待つ上限（秒）
+
+
+def hold_window(seconds: float | None = None) -> None:
+    """始められなかった理由を窓で読めるよう、Enter か seconds 秒まで待つ。
+    前は input() でいつまでも待っていた。タスクや入れ替えの手順は窓を見せずに起動するので、だれも Enter を押せず、
+    止まったままの 1 つがフォルダをつかみ続けて、そのあとの入れ替えが全部できなくなった（2026-12-25 の夜）。"""
+    seconds = HOLD_SECONDS if seconds is None else seconds
+    print(f"Enter を押すと閉じます（{seconds:.0f} 秒たったら自分で閉じます）", flush=True)
+    try:
+        import msvcrt
+    except ImportError:   # Windows でなければ窓は無い
+        return
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if msvcrt.kbhit() and msvcrt.getwch() in "\r\n":
+            return
+        time.sleep(0.1)
+
+
 def main() -> None:
     # 版 9: MCP サーバー（stdio）。答えの通り道（標準出力）に何も混ぜないよう、ほかの何よりも先に分ける
     if "--mcp" in sys.argv[1:]:
@@ -4961,7 +4981,7 @@ def main() -> None:
     except Exception as error:  # noqa: BLE001
         log(f"始められませんでした: {error!r}")
         if getattr(sys, "frozen", False):
-            input("Enter を押すと閉じます")
+            hold_window()
         raise
 
 
