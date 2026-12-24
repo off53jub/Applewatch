@@ -344,6 +344,10 @@ def check_split() -> int:
             {"time": t0 + 9000, "audio": "20261126-120000.m4a", "speaker": "人物5", "speakerID": "5", "text": "そうですねえ本当に", "offset": 9, "end": 11},
             {"time": t0 + 9300, "audio": "20261126-120000-w.m4a", "speaker": "人物6", "speakerID": "6", "text": "そうですね本当に", "offset": 9, "end": 11},
             {"time": t0 + 20000, "audio": "20261126-120000-w.m4a", "speaker": "人物6", "speakerID": "6", "text": "まったく別の話です", "offset": 20, "end": 22}]}]}
+    vec = s29pgate.Vectors(TMP)
+    vec.days[d] = {"a.m4a|1.00|2.50": [1.0, 0.0], "a.m4a|3.00|~4.20": [0.0, 1.0]}
+    failed += say(vec.cohort([d]) == [{"audio": "a.m4a", "start": 1.0, "end": 2.5, "_day": d}],
+                  "声25: 点の土台の声に、終わりを補った区間（~）は使わない（読めずに止まらない）")
     mic = s29pgate.mic_checks(parsed)
     failed += say(mic == {"checks": 2, "wrong": 1}, f"声25: iPhone と時計の同じ発話で、話し手の印の食い違いを数える（{mic}）")
     pairs = [{"id": "a", "same": True, "orig_same": False, "people": []}, {"id": "b", "same": False, "orig_same": False, "people": []},

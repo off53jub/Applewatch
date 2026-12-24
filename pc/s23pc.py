@@ -211,11 +211,17 @@ def light(home: Path, store, base: Path | None, config: dict, today: datetime.da
 def night(home: Path, store, base: Path | None, config: dict, today: datetime.date) -> dict:
     out: dict = {}
     yesterday = (today - datetime.timedelta(days=1)).isoformat()
+    try:   # 渡し終わって jobs から消えた区切りも「録れた」に数える（2026-12-24）
+        import s24night
+
+        logged = s24night.read_log_jobs(home, (today - datetime.timedelta(days=3)).isoformat())
+    except Exception as error:  # noqa: BLE001 — 読めなければ jobs だけで数える
+        logged, out["miss log"] = {}, type(error).__name__
     for back in (1, 2, 3):   # PLAUD は遅れて届くので 3 日前まで数え直す
         day = (today - datetime.timedelta(days=back)).isoformat()
         try:
             novoice = s23gaps.diag_day(Path(home) / "diag", day)["novoice"]
-            got = s23gaps.miss_stages(home, base, day, novoice or 0)
+            got = s23gaps.miss_stages(home, base, day, novoice or 0, logged)
             if got is not None:
                 quality.update_day(home, day, {"plaud_miss_stages": got})
             out[f"miss {day}"] = None if got is None else got["blocks"]

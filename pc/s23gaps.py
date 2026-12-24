@@ -3,12 +3,15 @@
 続4 PLAUD と合わない分の最多「抜け」（母艦の Build-MismatchTypes.py の 34%）が、どの段で落ちたか（日ごと・PLAUD の文字数）:
 - 抜け＝PLAUD の発話（8 字以上）の 2 文字の並びが、その時間（前後 MISS_WINDOW 秒）の記録の行に 12% も含まれないもの（母艦と同じ決まり）。
 - 段（上から先に当たったもの）:
-    not_recorded  録れていない      … その時刻を覆う区切り（jobs の chunk_start〜audio_seconds）が無い
+    not_recorded  録れていない      … その時刻を覆う区切り（jobs の chunk_start〜audio_seconds と、log.txt の「N 秒（声 X 秒）→ K 行」）が無い
     novoice       声が無いと捨てた（見立て）… 区切りの間の穴が区切り 1〜2 個ぶんで、その日に時計が「声が無いので捨てた」がある
                                     （時計は捨てた区切りの時刻を送らないので、時刻からの見立て。仮）
-    no_text       文字にならなかった … 区切りはあるのに、PC の文字起こし（jobs の .result）にもその発話が無い
+    pc_novoice    PC が声なしと見た  … 区切りはあるが、PC の声の判定が 0 秒で、1 行も書かなかった
+    no_text       文字にならなかった … 区切りはあるのに、PC の文字起こし（jobs の .result）にもその発話が無い・声はあるのに 0 行
     dropped_after 記録で落とした    … PC の文字起こしにはある（含まれ率 5 割以上）のに、記録（records。正本の元）に無い
-    unknown       分からない        … 区切りはあるが、文字起こしの結果がもう消えている
+    unknown       答えが消えている  … 区切りは何行かの文字になったが、答え（.result）がもう無く、PC と記録のどちらで落ちたか分からない
+  2026-12-24: 前は jobs だけを見ていた。渡し終わった区切りは jobs から消えるので、夜に数えるころには「録れていない」になっていた
+  （12/23 は 98% と出ていたが、ログで数え直すと 0%）。jobs に無い区切りは log.txt から足す（logged_spans）。
 - 置き場所: quality-daily.json のその日の "plaud_miss_stages"（{"blocks","chars","not_recorded",…}。文字数）。文は出さない。
 届7 版ごとの「1 日に録れた時間」:
 - 日ごとに、録れた時間（分。時計は diag の watchRecordedToday の日の最大、iPhone は jobs の audio_seconds の和）と、その日の終わりの版
@@ -44,9 +47,10 @@ DROP_FLOOR_MIN = 60.0  # 前の版の平均がこれより少なければ比べ�
 DAY_MIN = 1440.0
 DROP_MIN_DAYS = 2      # 仮
 RESUME = re.compile(r"^(phone|watch)Resume[A-Za-z0-9_]*$")
-STAGES = ("not_recorded", "novoice", "no_text", "dropped_after", "unknown")
-STAGE_LABEL = {"not_recorded": "録れていない", "novoice": "声が無いと捨てた（見立て）", "no_text": "文字にならなかった",
-               "dropped_after": "記録で落とした", "unknown": "分からない"}
+STAGES = ("not_recorded", "novoice", "pc_novoice", "no_text", "dropped_after", "unknown")
+STAGE_LABEL = {"not_recorded": "録れていない", "novoice": "声が無いと捨てた（見立て）",
+               "pc_novoice": "PC が声なしと見た", "no_text": "文字にならなかった",
+               "dropped_after": "記録で落とした", "unknown": "答えが消えていて分からない"}
 
 
 def _bigrams(n: str) -> set:
@@ -90,6 +94,22 @@ def chunk_spans(jobs_dir: Path, day: str) -> list[dict]:
         out.append({"name": name, "start": float(start), "end": float(start) + length, "watch": name.endswith("-w.m4a"),
                     "result": result if result.is_file() else None, "status": meta.get("status")})
     return sorted(out, key=lambda c: c["start"])
+
+
+def logged_spans(logged: dict[str, dict], day: str, have: list[dict]) -> list[dict]:
+    """jobs からもう消えた、その日の区切り（渡し終わったもの）。logged は s24night.read_log_jobs の {名前: {"dur","voice","lines"}}。
+    形は chunk_spans と同じで、"voice"（秒）・"lines"（行の数）が付く"""
+    import judgecheck
+
+    names = {c["name"] for c in have}
+    out = []
+    for name, got in logged.items():
+        start = None if name in names else judgecheck.chunk_epoch(name)
+        if start is None or datetime.datetime.fromtimestamp(float(start)).date().isoformat() != day:
+            continue
+        out.append({"name": name, "start": float(start), "end": float(start) + got["dur"], "watch": name.endswith("-w.m4a"),
+                    "result": None, "status": "gone", "voice": got["voice"], "lines": got["lines"]})
+    return out
 
 
 def job_lines(chunks: list[dict]) -> list[tuple[float, str]]:
@@ -139,7 +159,10 @@ def classify_misses(blocks: list[tuple[float, float, str]], record_lines: list[t
             hole = (after[0]["start"] - before[-1]["end"]) if before and after else None
             stage = "novoice" if dropped_novoice > 0 and hole is not None and hole <= 2.5 * typical else "not_recorded"
         elif all(c.get("result") is None for c in inside):
-            stage = "unknown"
+            if any(c.get("lines") is None or c["lines"] > 0 for c in inside):
+                stage = "unknown"
+            else:
+                stage = "no_text" if any(c.get("voice") for c in inside) else "pc_novoice"
         elif cover(text, near(pc_lines, start, end)) >= HAD_COVER:
             stage = "dropped_after"
         else:
@@ -163,8 +186,8 @@ def plaud_blocks(home: Path, base: Path, day: str) -> list[tuple[float, float, s
     return out
 
 
-def miss_stages(home: Path, base: Path | None, day: str, dropped_novoice: int = 0) -> dict | None:
-    """続4: その日の段ごとの数（PLAUD が無い日は None）"""
+def miss_stages(home: Path, base: Path | None, day: str, dropped_novoice: int = 0, logged: dict | None = None) -> dict | None:
+    """続4: その日の段ごとの数（PLAUD が無い日は None）。logged は log.txt から読んだ区切り（s24night.read_log_jobs）"""
     import judgecheck
 
     if base is None:
@@ -174,6 +197,7 @@ def miss_stages(home: Path, base: Path | None, day: str, dropped_novoice: int = 
         return None
     records = [(line["t"], line["n"]) for line in judgecheck.record_lines(home, day)]
     chunks = chunk_spans(Path(home) / "jobs", day)
+    chunks = sorted(chunks + logged_spans(logged or {}, day, chunks), key=lambda c: c["start"])
     return classify_misses(blocks, records, chunks, job_lines(chunks), dropped_novoice)
 
 
