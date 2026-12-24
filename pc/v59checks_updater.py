@@ -22,6 +22,11 @@
 - 学び直し（long_busy）のあいだは pause しない・途中で始まったら resume して待つ
 - pause のあいだ: 待ち合わせ（wait=1）は closing（＝pending を返す）・新しく預かった区切りは待ちのまま・resume で続き
 - 遅れている時の形（update_backlog_jobs・update_backlog_hours）: 既定はオフ・数と時間の両方がそろったときだけ窓の外でも
+
+2026-12-25: 止まったままの 1 つがフォルダをつかんで入れ替えられなかった夜のこと（作り物の exe・一時フォルダで）。
+- 番号が使われていて始められなかった LifeLog PC は、窓が見えなくても自分で終わる（前は Enter をいつまでも待った）
+- 番号を持たず止まったままの exe は、入れ替えの前に片づける。番号を持っているもの・新しいもの・道具（--mcp）は止めない
+- 入れ替えられなかったとき、もう動いているものがあれば 2 つ目を起動しない。結果に kept を残す
 """
 
 from __future__ import annotations
@@ -310,7 +315,8 @@ def check_script_text() -> int:
             and 'if "%hc%"=="7" goto unhealthy' in text and 'if "%hc%"=="0" goto healthok' in text \
             and order == sorted(order) and -1 not in order \
             and 'if exist "C:\\x\\LifeLogPC (1)" if exist "C:\\x\\LifeLogPC (1) 動かなかった版" rmdir' in text \
-            and 'taskkill /IM "LifeLogPC.exe" /F' in text and text.count("-EncodedCommand") == 3
+            and 'taskkill /IM "LifeLogPC.exe" /F' in text and text.count("-EncodedCommand") == 5 \
+            and 0 < text.find("outcome-310.txt\" echo kept") < text.find(":relaunch") < text.find(":startagain") < text.find(":finish")
         failed += say(ok, f".cmd の中身（タスク {task or 'なし'}）: ラベル {len(names)} 個が重ならない {not overlap}・"
                           f"飛び先がある {jumps <= set(lower)}・確かめ→戻すの順 {order == sorted(order)}")
     plain = updater.update_script(1, install, updater.staging_dir(install), updater.backup_dir(install), None, ["a"],
@@ -318,7 +324,7 @@ def check_script_text() -> int:
     quiet = updater.update_script(1, install, updater.staging_dir(install), updater.backup_dir(install), None, ["a"],
                                   install, Path(r"C:\l.txt"), health={**health, "stop_mcp": False}, stop_mcp=False)
     ok = ":unhealthy" not in plain and plain.count(":swapped") == 1 and "-EncodedCommand" in plain \
-        and quiet.count("-EncodedCommand") == 1 and "--mcp" not in quiet
+        and quiet.count("-EncodedCommand") == 3 and "--mcp" not in quiet
     failed += say(ok, "確かめなしの .cmd は前と同じ形・確かめ用（stop_mcp=False）は --mcp を止める行を入れない")
     return failed
 
@@ -349,8 +355,9 @@ class FakePC(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def run_script(name: str, port: int, seconds: int) -> dict:
-    root = TMP / name
+def run_script(name: str, port: int, seconds: int, left_after: int | None = None) -> dict:
+    """left_after を渡すと、入っているフォルダの中の exe（ping の写しに LifeLogPC.exe の名前を付けたもの）を 1 つ動かしたまま試す"""
+    root = TMP.resolve() / name
     root.mkdir(parents=True)
     install = root / "LifeLogPC (1)"
     staging = updater.staging_dir(install)
@@ -363,10 +370,19 @@ def run_script(name: str, port: int, seconds: int) -> dict:
     starter = root / "起動.cmd"
     starter.write_text('@echo off\r\nchcp 65001 >nul\r\n>> "%~dp0started.txt" echo %CD%\r\nexit\r\n', encoding="utf-8")
     log = root / "log.txt"
+    left = None
+    if left_after is not None:
+        exe = install / updater.EXE_NAME
+        shutil.copyfile(Path(os.environ["SystemRoot"]) / "System32" / "PING.EXE", exe)
+        left = subprocess.Popen([str(exe), "-n", "600", "127.0.0.1"], cwd=install, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        time.sleep(1.5)
     waiter = subprocess.Popen(["ping", "-n", "2", "127.0.0.1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     script = root / "LifeLogPC-update.cmd"
     health = {"port": port, "build": 31, "seconds": seconds, "state": state, "failed": updater.failed_dir(install),
               "image": FAKE_IMAGE, "stop_mcp": False}
+    if left_after is not None:
+        health["left_after"] = left_after
     script.write_text(updater.update_script(waiter.pid, install, staging, backup, None, [str(starter)], install, log,
                                             health=health, stop_mcp=False), encoding="utf-8")
     started = time.time()
@@ -374,11 +390,16 @@ def run_script(name: str, port: int, seconds: int) -> dict:
     while time.time() - started < seconds + 150 and script.exists():
         time.sleep(0.5)
     time.sleep(1.0)
+    left_alive = left is not None and left.poll() is None
+    if left_alive:
+        left.kill()
+        left.wait()
     read = (lambda p: p.read_text(encoding="utf-8", errors="replace").strip() if p.exists() else None)
     return {"seconds": time.time() - started, "finished": not script.exists(), "install": read(install / "版.txt"),
             "backup": read(backup / "版.txt"), "staging": staging.exists(), "failed": updater.failed_dir(install).exists(),
             "outcome": read(state / "outcome-31.txt"), "hold": (state / "hold-31.txt").exists(),
-            "started": len((read(root / "started.txt") or "").splitlines()), "log": read(log) or "", "home": root / "home"}
+            "started": len((read(root / "started.txt") or "").splitlines()), "log": read(log) or "", "home": root / "home",
+            "left": left_alive}
 
 
 def check_real_script() -> int:
@@ -424,6 +445,86 @@ def check_real_script() -> int:
     ok = got["install"] == "今の版" and got["outcome"] == "rolledback"
     failed += say(ok, f"本当に動かす（前の番号が答える）: 新しい番号でなければ戻す（結果 {got['outcome']}）")
     return failed
+
+
+# MARK: - 2026-12-25 止まったままの 1 つがフォルダをつかんでいるとき
+
+
+def decode_all(text: str) -> list[str]:
+    return [base64.b64decode(m).decode("utf-16-le") for m in re.findall(r"-EncodedCommand (\S+)", text)]
+
+
+def check_left_text() -> int:
+    install = Path(r"C:\x\it's (1)")
+    text = updater.left_script(install, 47615)
+    ok = "$_.ExecutablePath -eq 'C:\\x\\it''s (1)\\LifeLogPC.exe'" in text and "-notmatch '--(mcp|test|download)'" in text \
+        and "-LocalPort 47615 -State Listen" in text and "$own -notcontains $_.ProcessId" in text \
+        and f"AddSeconds(-{updater.LEFT_AFTER})" in text
+    failed = say(ok, "止まったままのものを片づける文: このフォルダの exe だけ・道具と試しは除く・番号を持つものと新しいものは除く")
+    health = {"port": 47615, "build": 310, "seconds": 900, "state": Path(r"C:\h"), "failed": Path(r"C:\f")}
+    script = updater.update_script(1, install, Path(r"C:\s"), Path(r"C:\b"), None, ["a"], install, Path(r"C:\l.txt"),
+                                   health=health)
+    plain = updater.update_script(1, install, Path(r"C:\s"), Path(r"C:\b"), None, ["a"], install, Path(r"C:\l.txt"))
+    decoded = decode_all(script)
+    ok = text in decoded and any("TcpClient" in d and "'127.0.0.1',47615" in d for d in decoded) \
+        and text not in decode_all(plain) and max(map(len, script.split("\r\n"))) < 8000
+    failed += say(ok, "手順の中に、片づける行と、もう動いているかを見る行が入る（1 行の長さは cmd の上限より短い）")
+    return failed
+
+
+def check_real_left() -> int:
+    """本当に動かす: 止まったままの exe があるとき"""
+    got = run_script("left-stopped", free_port(), 8, left_after=0)
+    # 答える相手がいないので最後は前の版に戻るが、見たいのは「入れ替えられた」こと（止まったままの exe が片づいた）
+    ok = got["finished"] and not got["left"] and "更新の手順: 入れ替えました" in got["log"] and got["outcome"] == "rolledback"
+    failed = say(ok, f"本当に動かす（止まったままの exe がある）: 片づけて入れ替えに進む（残っている {got['left']}・結果 {got['outcome']}）")
+    # 片づけてよいものではない（起動したばかり）とき: 入れ替えられない。もう動いているものがあるので 2 つ目は起動しない
+    server = ThreadingHTTPServer(("127.0.0.1", free_port()), type("OldPC", (FakePC,), {"build": 30}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        got = run_script("left-new", server.server_address[1], 8, left_after=100000)
+    finally:
+        server.shutdown()
+        server.server_close()
+    ok = got["finished"] and got["left"] and got["install"] == "今の版" and got["staging"] and got["outcome"] == "kept" \
+        and got["started"] == 0 and "もう動いているので" in got["log"]
+    failed += say(ok, f"本当に動かす（新しい exe がある）: 止めない {got['left']}・今の版のまま {got['install']}・"
+                      f"2 つ目を起動しない（起動 {got['started']} 回）・結果 {got['outcome']}")
+    records: list[dict] = []
+    up = updater.Updater(got["home"], 30, False, TMP / "x", True, lambda: False, lambda: None, lambda: None,
+                         lambda line: None, task=None, api="http://127.0.0.1:9/none", exit=lambda: None,
+                         record=records.append)
+    done = up.report_outcomes()
+    failed += say(records == [{"update_kept": 1}] and done == [(31, "kept")], f"入れ替えられなかったことが品質の記録に残る {records}")
+    return failed
+
+
+def check_port_taken() -> int:
+    """番号が使われているとき、窓を見せずに起動した LifeLog PC（exe の形・作り物のモデル）が自分で終わるか"""
+    home = TMP / "port-taken"
+    home.mkdir(parents=True)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("0.0.0.0", 0))
+        s.listen(5)
+        code = (f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parent)!r}); import lifelog_pc; "
+                "lifelog_pc.HOLD_SECONDS = 1.0; sys.frozen = True; "
+                f"sys.argv = ['LifeLogPC.exe', '--fake-models', '--port', '{s.getsockname()[1]}']; lifelog_pc.main()")
+        info = subprocess.STARTUPINFO()
+        info.dwFlags = subprocess.STARTF_USESHOWWINDOW
+        info.wShowWindow = 0
+        started = time.time()
+        process = subprocess.Popen([sys.executable, "-B", "-c", code], startupinfo=info,
+                                   creationflags=subprocess.CREATE_NEW_CONSOLE,
+                                   env={**os.environ, "LOCALAPPDATA": str(home), "PYTHONIOENCODING": "utf-8"})
+        try:
+            code_ = process.wait(timeout=90)
+        except subprocess.TimeoutExpired:
+            code_ = None
+            process.kill()
+    log = home / "LifeLogPC" / "log.txt"
+    text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
+    ok = code_ not in (None, 0) and "はほかのソフトが使っています" in text
+    return say(ok, f"番号が使われている: 窓が見えなくても自分で終わる（{time.time() - started:.1f} 秒・終わりの番号 {code_}）")
 
 
 # MARK: - s76 待ちが残っていても入れ替える（本物の JobQueue・作り物の係。モデルは読み込まない）
@@ -794,13 +895,13 @@ def check_backlog() -> int:
     return failed
 
 
-CHECKS = (check_window, check_hold_and_outcomes, check_apply_window, check_script_text,
+CHECKS = (check_window, check_hold_and_outcomes, check_apply_window, check_script_text, check_left_text,
           check_swap_with_queue, check_swap_limits, check_pause_for_clients, check_backlog)
 
 
 def run_all() -> int:
     failed = 0
-    checks = CHECKS + ((check_real_script,) if os.name == "nt" else ())
+    checks = CHECKS + ((check_real_script, check_real_left, check_port_taken) if os.name == "nt" else ())
     for check in checks:
         try:
             failed += check()

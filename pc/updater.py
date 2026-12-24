@@ -22,8 +22,11 @@ s59（2026-12-05）で足したもの（本人の頼み「運用で俺に手間�
   <home>/update/hold-<番号>.txt を置く（その番号は、もっと新しい番号が出るまで取らない）。
   120 秒にしなかったのは、実測で起動から受け付けまで 1 分 47 秒〜6 分 37 秒かかっていたため（2026-11-29〜12-05 の 8 回）。
   "update_health": false で確かめない（前と同じ）。
-- 結果は <home>/update/outcome-<番号>.txt（ok・rolledback・stuck・unknown）に置き、次に確かめるときに log.txt と
-  quality-daily.json（update_ok・update_rollback・update_stuck・update_unchecked）に 1 行・1 つ足して消す。知らせは出さない。
+- 結果は <home>/update/outcome-<番号>.txt（ok・rolledback・stuck・kept・unknown）に置き、次に確かめるときに log.txt と
+  quality-daily.json（update_ok・update_rollback・update_stuck・update_kept・update_unchecked）に 1 行・1 つ足して消す。
+  知らせは出さない。
+- 2026-12-25: 入れ替えの前に、番号を持たず止まったままの LifeLogPC.exe を片づける（left_script）。入れ替えられなかった
+  ときは、もう動いているものがあれば 2 つ目を起動しない（listening_command）。
 
 s76（2026-12-13。docs/s76-swap-with-queue.md）で変えたもの: 待ちが残っていても入れ替えられるようにした。
 - 前は「手が空いた瞬間」を 30 秒おきに見ていたので、文字起こしの列に待ちが何百個もあると、係が区切りを終えてすぐ次に
@@ -79,6 +82,7 @@ OUTCOME = re.compile(r"outcome-(\d+)\.txt")
 OUTCOMES = {"ok": ("update_ok", "新しい版が答えました"),
             "rolledback": ("update_rollback", "新しい版が答えなかったので、前の版に戻しました"),
             "stuck": ("update_stuck", "新しい版が答えませんでしたが、フォルダを動かせず新しい版のままです"),
+            "kept": ("update_kept", "フォルダを使っているものがあり、入れ替えられませんでした（前の版のままです）"),
             "unknown": ("update_unchecked", "新しい版が答えるかを確かめられませんでした（新しい版のままです）")}
 HEALTH_FAIL = 7              # 起動の確かめの PowerShell が「答えなかった」ときの終わりの番号（ほかの番号は「確かめられなかった」）
 # s76: 待ちが残っていても入れ替える（先に pause して、今の区切りの終わりを待つ）
@@ -369,15 +373,44 @@ def _say(log: Path, text: str) -> str:
     return f">>{_cmd_quote(log)} echo %date% %time% {text}"
 
 
+def _encoded(script: str) -> str:
+    """PowerShell の文を動かす .cmd の 1 行（.cmd の中の引用符の扱いに左右されないよう -EncodedCommand で渡す）"""
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    return f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded} >nul 2>&1"
+
+
 def _stop_mcp_lines() -> list[str]:
-    """入れ替えの前に、Claude の道具として動いている LifeLogPC.exe --mcp を止める .cmd の行。
-    PowerShell の文は -EncodedCommand で渡す（.cmd の中の引用符の扱いに左右されないように）。"""
+    """入れ替えの前に、Claude の道具として動いている LifeLogPC.exe --mcp を止める .cmd の行。"""
     script = ("Get-CimInstance Win32_Process -Filter \"Name='LifeLogPC.exe'\" -ErrorAction SilentlyContinue | "
               "Where-Object { $_.CommandLine -match '--mcp' } | "
               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    return [f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded} >nul 2>&1",
-            "ping -n 2 127.0.0.1 >nul"]
+    return [_encoded(script), "ping -n 2 127.0.0.1 >nul"]
+
+
+LEFT_AFTER = 120             # 起動してからこの秒数たっても番号を持っていない LifeLogPC.exe は「止まったまま」と見る（仮。
+                             #     ふつうは、モデルを読み込む前の数秒で番号を持つ）
+
+
+def left_script(install: Path, port: int, after: int = LEFT_AFTER) -> str:
+    """入れ替えの前に、止まったままの LifeLogPC.exe を片づける PowerShell の文。
+    番号が使われていて始められなかったものが、見えない窓で Enter を待ったまま残り、フォルダをつかみ続けたことがある
+    （2026-12-25 の夜に 3 回続けて入れ替えられなかった）。止めるのは次の 4 つが全部そろうものだけ:
+    このフォルダの exe・道具や試し（--mcp・--test・--download）でない・番号を持っていない・after 秒より前に起動した。
+    番号を持っているもの（文字にしている LifeLog PC）は、ここでは止めない。"""
+    exe = str(Path(install) / EXE_NAME).replace("'", "''")
+    return (f"$own=@(Get-NetTCPConnection -LocalPort {int(port)} -State Listen -ErrorAction SilentlyContinue | "
+            "ForEach-Object { $_.OwningProcess });"
+            f"Get-CimInstance Win32_Process -Filter \"Name='{EXE_NAME}'\" -ErrorAction SilentlyContinue | "
+            f"Where-Object {{ $_.ExecutablePath -eq '{exe}' -and $_.CommandLine -notmatch '--(mcp|test|download)' -and "
+            f"$own -notcontains $_.ProcessId -and $_.CreationDate -lt (Get-Date).AddSeconds(-{int(after)}) }} | "
+            "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+
+
+def listening_command(port: int) -> str:
+    """番号で待っているものがあれば 0、無ければ HEALTH_FAIL で終わる行（モデルを読み込んでいる最中でも分かるよう、
+    つながるかだけを見る）。PowerShell が動かないときは、そのほかの番号（＝無いとみなして起動する）。"""
+    return _encoded("try{$c=New-Object System.Net.Sockets.TcpClient;"
+                    f"$c.Connect('127.0.0.1',{int(port)});$c.Close();exit 0}}catch{{exit {HEALTH_FAIL}}}")
 
 
 def health_command(port: int, build: int, seconds: int) -> str:
@@ -392,8 +425,7 @@ def health_command(port: int, build: int, seconds: int) -> str:
               f"if($j.app -eq 'LifeLogPC' -and [int]$j.build -eq {int(build)}){{exit 0}}}}catch{{}};"
               "Start-Sleep -Seconds 3};"
               f"exit {HEALTH_FAIL}")
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    return f"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded} >nul 2>&1"
+    return _encoded(script)
 
 
 def _health_lines(health: dict, install: Path, backup: Path, task: str | None, argv: list[str], cwd: Path,
@@ -474,8 +506,15 @@ def update_script(pid: int, install: Path, staging: Path, backup: Path, task: st
     q = _cmd_quote
     if health is not None:
         failed = Path(health["failed"])
+        kept = Path(health["state"]) / f"outcome-{int(health['build'])}.txt"
         tail = [*_health_lines(health, install, backup, task, argv, cwd, log),
                 ":relaunch",
+                # 2026-12-25: 見張りなどがもう起こしていたら、2 つ目を起動しない（番号がぶつかって、止まったまま残る）
+                listening_command(int(health["port"])),
+                "if errorlevel 1 goto startagain",
+                _say(log, "更新の手順: LifeLog PC はもう動いているので、起動しません"),
+                "goto finish",
+                ":startagain",
                 *start_lines(task, argv, cwd, log, prefix="bk"),
                 _say(log, "更新の手順: 起動しました"),
                 ":finish",
@@ -494,6 +533,8 @@ def update_script(pid: int, install: Path, staging: Path, backup: Path, task: st
              # この PC の Claude が使う道具（LifeLogPC.exe --mcp）も同じフォルダを使うので、先に止める
              # （止めないと入れ替えられず、今の版のままになる。2026-11-07）
              *(_stop_mcp_lines() if stop_mcp else []),
+             *([_encoded(left_script(install, int(health["port"]), int(health.get("left_after", LEFT_AFTER))))]
+               if health is not None else []),
              f"if exist {q(backup)} rmdir /s /q {q(backup)}",
              f"if exist {q(backup)} goto keepold",
              "set /a m=0",
@@ -512,6 +553,7 @@ def update_script(pid: int, install: Path, staging: Path, backup: Path, task: st
              "goto relaunch",
              ":keepold",
              _say(log, "更新の手順: 入れ替えられませんでした（フォルダを使っているソフトがあるかもしれません）。今の版のまま起動します"),
+             *([f">{q(kept)} echo kept"] if health is not None else []),
              "goto relaunch",
              *([":swapped"] if health is not None else []),
              *tail]
