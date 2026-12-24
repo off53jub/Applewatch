@@ -1372,7 +1372,7 @@ class Ensemble:
                    prompt: str | None = None, votes: bool = False,
                    weights: dict[str, float] | None = None, extra_from: int | None = None,
                    enhance: bool = False, stats: dict | None = None, on_draft=None, cpu_only: bool = False,
-                   whole: list[tuple[float, float]] | None = None) -> list[dict]:
+                   whole: list[tuple[float, float]] | None = None, faint: bool = False) -> list[dict]:
         """extra_from を渡すと、その番号から後ろの区間（PC が見つけた、iPhone が聞き逃した声）の行に "extra": true を付け、
         全部の行を時間の順に並べ直す。enhance なら、雑音を除いた音を Haas-ja・ReazonSpeech でもう一度聞いた票も加える。
         stats に dict を渡すと、モデルの組ごとの近さ（pair_stats）を入れて返す。
@@ -1381,6 +1381,7 @@ class Ensemble:
         下書きを作れなくても、多数決は続ける。
         whole（声かもしれない所の区間）を渡すと、Haas-ja v1.5 には区切りをまるごと読ませ、その文を行の文にして、区間の外で
         見つけた言葉も足す（haas15.py。2026-12-23）。v1.5 が無ければ何も変わらない。
+        faint なら、whole から離れた言葉も、v1.5 の自信があれば残す（2026-12-24）。
         cpu_only なら（同じ仕事で2回落ちた・GPU で落ち続けた）、GPU のモデルは使わない。"""
         engines = list(self.engines)
         if cpu_only or gpu.safe_mode():
@@ -1393,13 +1394,14 @@ class Ensemble:
             guard.enter()  # 文字にしている最中に落ちたら、次に起動したときに分かるように
         try:
             return self._transcribe(engines, audio, segments, hints, prompt, votes, weights, extra_from, enhance,
-                                    stats, on_draft, whole)
+                                    stats, on_draft, whole, faint)
         finally:
             if guard is not None:
                 guard.leave()
 
     def _transcribe(self, engines: list, audio: np.ndarray, segments: list[tuple[float, float]], hints, prompt,
-                    votes: bool, weights, extra_from, enhance: bool, stats, on_draft, whole=None) -> list[dict]:
+                    votes: bool, weights, extra_from, enhance: bool, stats, on_draft, whole=None,
+                    faint: bool = False) -> list[dict]:
         source = audio
         gain = gain_on()
         if CLEAN_AUDIO:
@@ -1415,7 +1417,7 @@ class Ensemble:
                 for e in engines if e not in slow and e is not reader}
         # 2026-12-23: v1.5 には区切りをまるごと読ませる（音は窓ごとにそろえる）
         reading = None if reader is None else self.pool.submit(
-            reader.read, source, whole, (lambda a, spans: clean_audio(a, spans, gain=gain)) if CLEAN_AUDIO else None)
+            reader.read, source, whole, (lambda a, spans: clean_audio(a, spans, gain=gain)) if CLEAN_AUDIO else None, faint)
         denoised = None
         if enhance and any(isinstance(e, Engine) for e in engines):
             try:
@@ -1479,6 +1481,8 @@ class Ensemble:
                 alone = [line for line in lines if set(line.get("votes") or {}) == {haas15.NAME}]
                 stats[WHOLE_KEY] = {"lines": len(alone), "seconds": round(sum(x["end"] - x["start"] for x in alone), 1),
                                     "led": sum(1 for row in placed[0] if row["core"]), "segments": len(segments)}
+                if faint:
+                    stats[WHOLE_KEY]["faint"] = sum(1 for x in alone if haas15.away(x["start"], x["end"], whole))
             try:
                 stats.update(pair_stats(rows))
             except Exception as error:  # noqa: BLE001 — 見立てが作れなくても、文字にした行は返す
@@ -2250,6 +2254,21 @@ def find_loose(audio: np.ndarray, threads: int = 1) -> list[tuple[float, float]]
         return None
 
 
+class FaintVad(SileroVad):
+    """声が少しでもありそうな区切りか（判定から離れた言葉も、自信があれば残すとき。haas15.py）"""
+
+    threshold = haas15.FAINT
+
+
+def find_faint(audio: np.ndarray, threads: int = 1) -> bool:
+    """声が少しでもありそうか。モデルが使えなければ False（判定から離れた言葉は、今までどおり捨てる）"""
+    try:
+        return bool(extra_model("vad_faint", threads).regions(audio))
+    except Exception as error:  # noqa: BLE001 — 使えなければ、離れた言葉は残さない
+        log(f"いちばんゆるい声の判定を使えませんでした（離れた言葉は残しません）: {type(error).__name__}")
+        return False
+
+
 def find_extra(audio: np.ndarray, segments: list[tuple[float, float]], threads: int = 1) -> list[tuple[float, float]]:
     """vad=union の、iPhone が聞き逃した声の区間。Silero VAD で探し、使えなければ音の大きさで探す。"""
     global _vad_failed
@@ -2416,7 +2435,8 @@ def train_status() -> dict:
 
 _extras: dict[str, object] = {}
 _extras_lock = threading.Lock()
-EXTRA_KINDS = {"speaker": SpeakerModel, "scene": SceneModel, "enhance": Denoiser, "vad": SileroVad, "vad_loose": LooseVad}
+EXTRA_KINDS = {"speaker": SpeakerModel, "scene": SceneModel, "enhance": Denoiser, "vad": SileroVad, "vad_loose": LooseVad,
+               "vad_faint": FaintVad}
 
 
 def extra_model(kind: str, threads: int):
@@ -2653,8 +2673,12 @@ def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[f
     options: dict = {"cpu_only": True} if cpu_only else {}
     if whole and haas15.whole_on(load_config()) and any(getattr(e, "name", "") == haas15.NAME for e in engine.engines):
         loose = find_loose(audio)
-        if loose is not None and (loose or segments or extra):
+        # 2026-12-24: 判定から離れた言葉も、v1.5 の自信があれば残す（"haas15_sure": false で、全部捨てる形に戻す）
+        faint = loose is not None and haas15.sure_on(load_config()) and find_faint(audio)
+        if loose is not None and (loose or segments or extra or faint):
             options["whole"] = sorted(loose + segments + extra)
+            if faint:
+                options["faint"] = True
     if extra:
         lines = engine.transcribe(audio, segments + extra, hints=hints, prompt=prompt, weights=weights,
                                   extra_from=len(segments), enhance=enhance, stats=stats, on_draft=draft_hook,
@@ -2671,7 +2695,8 @@ def transcribe_reply(engine: Ensemble, audio: np.ndarray, segments: list[tuple[f
         log(f"  iPhone が聞き逃した声: {len(extra)} 区間（{sum(b - a for a, b in extra):.0f} 秒）→ {found} 行")
     read = stats.get(WHOLE_KEY)
     if read:
-        log(f"  まるごと読み: 声の判定の外で見つけた行 {read['lines']}（{read['seconds']:.0f} 秒）・"
+        kept = f"うち自信で残した行 {read['faint']}・" if read.get("faint") else ""
+        log(f"  まるごと読み: 声の判定の外で見つけた行 {read['lines']}（{read['seconds']:.0f} 秒）・{kept}"
             f"v1.5 の文にした区間 {read['led']}/{read['segments']}")
     unsure = sum(1 for line in lines if line.get("confidence", 1) < 0.5)
     timed = sum(1 for line in lines if line.get("words"))
