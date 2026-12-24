@@ -18,11 +18,18 @@
   多数決の文を残すが、確からしさは WEAK まで。区間の外だけで見つけた行（extras）も WEAK で、"extra": true が付く。
 - 使うのは、後で受け取る文字起こしと vad=union の /transcribe だけ。止める: config.json の "haas15_whole": false（次の区切りから
   前と同じ、区間ごとの 1 票に戻る）。
+
+判定から離れた言葉も、自信があれば残す（2026-12-24。測った数は docs/read-whole.md）:
+- ゆるい判定（LOOSE）は、本物の小さい声の言葉まで捨てていた。いちばんゆるい判定（FAINT）の声が少しでもある区切りは全部の窓を
+  読み、判定から離れた言葉は、続き（JOIN より短い間）ごとに、モデルの自信が SURE 以上で SURE_CHARS 字以上なら残す（sure_runs）。
+- 止める: config.json の "haas15_sure": false（次の区切りから、離れた言葉は全部捨てる形に戻る）。
 """
 
 from __future__ import annotations
 
+import bisect
 import json
+import math
 import re
 import threading
 from pathlib import Path
@@ -43,6 +50,9 @@ EDGE = 0.15         # 言葉の真ん中が、これだけ区間からはみ出�
 JOIN = 0.6          # 言葉の間がこれより短ければ、続けて話しているとみなす
 LINE_MAX = 20.0     # 区間の外だけで作る行の長さの上限（今の区間の上限と同じ）
 LINE_CHARS = 2      # 区間の外だけの行は、字（記号を除く）がこれより少なければ作らない
+FAINT = 0.2         # この判定の声が少しも無い区切りは、判定から離れた所を読まない（寝ている間の仕事を増やさない）
+SURE = 0.86         # 判定から離れた言葉の続きを残す、モデルの自信（字ごとの確率を掛けた平均）の下限
+SURE_CHARS = 4      # 同じく、字（記号を除く）の数の下限
 WEAK = 0.4          # ほかのモデルの裏付けが無い文の確からしさ（1 つのモデルだけが書いた行と同じ）
 
 
@@ -53,6 +63,11 @@ def on(config: dict | None) -> bool:
 def whole_on(config: dict | None) -> bool:
     """区切りをまるごと読むか（"haas15_whole": false で、区間ごとの 1 票に戻す）"""
     return (config or {}).get("haas15_whole") is not False
+
+
+def sure_on(config: dict | None) -> bool:
+    """判定から離れた言葉も、自信があれば残すか（"haas15_sure": false で、全部捨てる形に戻す）"""
+    return (config or {}).get("haas15_sure") is not False
 
 
 def ready(folder: Path) -> bool:
@@ -182,6 +197,40 @@ def lead(picked: dict | None, votes: dict[str, str], row: dict, similarity, same
             "words": row["words"]}
 
 
+def sure_runs(words: list, scores: list[tuple[float, float]]) -> list:
+    """声の判定から離れた言葉のうち、残すもの。words は時刻の順、scores は [(字の秒, 確率の対数), …]（時刻の順）。
+
+    続けて話した言葉（間が JOIN より短い）をまとめて見て、モデルの自信が SURE 以上で SURE_CHARS 字以上のものだけを返す。
+    自信が分からないものは残さない"""
+    runs: list[list] = []
+    for word in words:
+        if runs and word[0] - runs[-1][-1][1] < JOIN:
+            runs[-1].append(word)
+        else:
+            runs.append([word])
+    times = [t for t, _ in scores]
+    out: list = []
+    for run in runs:
+        found = [p for _, p in scores[bisect.bisect_left(times, run[0][0] - 0.05):bisect.bisect_right(times, run[-1][1] + 0.05)]]
+        if found and sum(ch.isalnum() for ch in _text(run)) >= SURE_CHARS and sum(found) / len(found) >= math.log(SURE):
+            out += run
+    return out
+
+
+def away(start: float, end: float, regions: list[tuple[float, float]]) -> bool:
+    """声の判定の区間から離れているか"""
+    return not any(a - NEAR <= end and start <= b + NEAR for a, b in regions)
+
+
+def _log_prob(logits, token: int) -> float:
+    """選んだ字の確率の対数"""
+    import numpy as np
+
+    row = np.asarray(logits[0], np.float64)
+    row = row - row.max()
+    return float(row[token] - np.log(np.exp(row).sum()))
+
+
 def extras(left: list[list]) -> list[dict]:
     """離れた所の言葉のまとまりを行にする（v1.5 だけが聞いた。"extra": true）"""
     out = []
@@ -237,8 +286,8 @@ class Model:
         spread = out.std(axis=1, ddof=1, keepdims=True) + self.mel_info["std_eps"]
         return ((out - mean) / spread).astype(np.float32)
 
-    def tokens(self, audio) -> list[tuple[int, int, int]]:
-        """[(字の番号, 始まりのこま, 長さのこま), …]"""
+    def tokens(self, audio, scores: list | None = None) -> list[tuple[int, int, int]]:
+        """[(字の番号, 始まりのこま, 長さのこま), …]。scores を渡すと、字ごとの (秒, 確率の対数) を足す"""
         import numpy as np
 
         if len(audio) < 2 * self.hop:
@@ -254,16 +303,18 @@ class Model:
         while at < int(count[0]):
             now = encoded[:, at]
             if projected is None:
-                projected, following, token, skip, _ = self.step.run(None, {
+                projected, following, token, skip, logits = self.step.run(None, {
                     "label": np.array([label], np.int32), "decoder_state": state, "mode": self.mode,
                     "encoded_projected": now})
             else:
-                token, skip, _ = self.joint.run(None, {"encoded_projected": now, "decoder_projected": projected})
+                token, skip, logits = self.joint.run(None, {"encoded_projected": now, "decoder_projected": projected})
             token, skip = int(token[0]), int(skip[0])
             if token == blank:
                 at, here = at + max(1, skip), 0
                 continue
             out.append((token, at, skip))
+            if scores is not None:
+                scores.append((at * self.frame, _log_prob(logits, token)))
             label, state, projected = token, following, None
             here = here + 1 if skip == 0 else 0
             if here >= self.info["max_symbols"]:  # 同じ所で書き続けないように
@@ -297,8 +348,8 @@ class Model:
             flush(tokens[-1][1] + tokens[-1][2])
         return out
 
-    def __call__(self, audio) -> tuple[str, list[tuple[str, float, float]]]:
-        pieces = self.pieces(self.tokens(audio))
+    def __call__(self, audio, scores: list | None = None) -> tuple[str, list[tuple[str, float, float]]]:
+        pieces = self.pieces(self.tokens(audio, scores))
         return "".join(p[0] for p in pieces).replace("▁", " ").strip(), pieces
 
 
@@ -319,7 +370,8 @@ class Haas15Engine:
     def run(self, audio, segments, hints, prompt) -> list[str]:
         return [text for text, _ in self.run_timed(audio, segments, hints, prompt)]
 
-    def run_timed(self, audio, segments, hints, prompt) -> list[tuple[str, list | None]]:
+    def run_timed(self, audio, segments, hints, prompt, scores: list | None = None) -> list[tuple[str, list | None]]:
+        """scores を渡すと、字ごとの (音声の頭からの秒, 確率の対数) を足す"""
         out: list[tuple[str, list | None]] = []
         with self.lock:
             for start, end in segments:
@@ -327,7 +379,10 @@ class Haas15Engine:
                 if b - a < int(0.3 * self.rate):
                     out.append(("", None))
                     continue
-                text, pieces = self.model(audio[a:b])
+                heard: list | None = None if scores is None else []
+                text, pieces = self.model(audio[a:b], heard)
+                if scores is not None:
+                    scores += [(a / self.rate + at, p) for at, p in heard]
                 words = None
                 if text and self.timed is not None:
                     try:
@@ -338,25 +393,25 @@ class Haas15Engine:
                 out.append((text, words))
         return out
 
-    def read(self, audio, regions: list[tuple[float, float]], clean=None) -> list[list]:
+    def read(self, audio, regions: list[tuple[float, float]], clean=None, faint: bool = False) -> list[list]:
         """区切りをまるごと読んだ言葉 [[始まり, 終わり, 言葉], …]（秒は音声の頭から）。
 
         regions は声かもしれない所（ゆるい判定の区間と、今の区間）。ここに掛からない窓は読まず、ここから離れた言葉は捨てる。
+        faint なら全部の窓を読み、regions から離れた言葉も、モデルの自信があれば残す（sure_runs）。
         clean(音声, 窓) は聞く前に音をそろえる口。言葉の時刻が作れない窓があれば ValueError（区間ごとの読み方に戻してもらう）"""
-        def close(a: float, b: float) -> bool:
-            return any(s - NEAR <= b and a <= e + NEAR for s, e in regions)
-
-        spans = [w for w in windows(audio, self.rate) if close(*w)]
+        spans = [w for w in windows(audio, self.rate) if faint or not away(*w, regions)]
         if not spans:
             return []
         if clean is not None:
             audio = clean(audio, spans)
         out: list[list] = []
-        for text, words in self.run_timed(audio, spans, [], None):
+        far: list[list] = []
+        scores: list[tuple[float, float]] = []
+        for text, words in self.run_timed(audio, spans, [], None, scores if faint else None):
             if text and not words:
                 raise ValueError("言葉の時刻がありません")
             for word in words or []:
                 middle = (word[0] + word[1]) / 2
-                if close(middle, middle) and any(ch.isalnum() for ch in word[2]):  # 記号だけの言葉は行の文にしない
-                    out.append(word)
-        return out
+                if any(ch.isalnum() for ch in word[2]):  # 記号だけの言葉は行の文にしない
+                    (far if away(middle, middle, regions) else out).append(word)
+        return out + sure_runs(far, scores) if faint else out
