@@ -140,7 +140,8 @@ class Vectors:
         return None
 
     def cohort(self, days: list[str], limit: int = COHORT) -> list[dict]:
-        keys = [(d, k) for d in sorted(set(days)) for k in sorted(self.day(d))]
+        # 終わりを補った区間（"音声|始まり|~終わり"・voices.GUESS）は使わない。終わりが数として読めず、12/11 から毎晩ここで止まっていた
+        keys = [(d, k) for d in sorted(set(days)) for k in sorted(self.day(d)) if not voices.is_guessed(k)]
         step = max(1, len(keys) // max(1, limit))
         rows = []
         for d, key in keys[::step][:limit]:

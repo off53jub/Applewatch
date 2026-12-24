@@ -241,6 +241,12 @@ def check_gaps() -> int:
                   f"続4: 抜けを段に分ける（文字数）（{got}）")
     none = s23gaps.classify_misses(blocks, record, chunks, pc, dropped_novoice=0)
     failed += say(none["novoice"] == 0 and none["not_recorded"] == 29, "続4: 時計が捨てていない日は、穴は「録れていない」")
+    gone = [{"name": "g", "start": t + 5000, "end": t + 5300, "watch": True, "result": None, "voice": v, "lines": n}
+            for v, n in ((0, 0), (9, 0), (9, 3))]
+    said = [(t + 5010, t + 5014, "わたしおわったくぎりのはなし")]
+    failed += say([next(s for s in s23gaps.STAGES if s23gaps.classify_misses(said, [], [g], [])[s]) for g in gone]
+                  == ["pc_novoice", "no_text", "unknown"],
+                  "続4: jobs から消えた区切りは「録れていない」にせず、声なし・0 行・答えが消えている、に分ける")
     line = s23gaps.stage_line({"2026-11-20": got})
     failed += say(line is not None and "録れていない" in line and "11-20" in line, "続4: summary.md の 1 行")
     # jobs から区切りの時間
@@ -254,6 +260,11 @@ def check_gaps() -> int:
     failed += say(len(spans) == 2 and spans[0]["end"] - spans[0]["start"] == 290.0 and spans[0]["result"] is not None
                   and spans[1]["watch"] is False, "続4: jobs の区切りの時間（chunk_start が無ければ名前の時刻）")
     failed += say(s23gaps.job_lines(spans) == [(t + 1.0, "テストです")], "続4: PC の文字起こしの行の時刻")
+    more = s23gaps.logged_spans({"20261120-100000-w.m4a": {"dur": 290, "voice": 5, "lines": 1},
+                                 "20261120-120000-w.m4a": {"dur": 45, "voice": 0, "lines": 0},
+                                 "20261121-120000-w.m4a": {"dur": 45, "voice": 0, "lines": 0}}, "2026-11-20", spans)
+    failed += say([(c["name"], c["end"] - c["start"], c["voice"], c["lines"], c["result"]) for c in more]
+                  == [("20261120-120000-w.m4a", 45.0, 0, 0, None)], "続4: 記録（log.txt）から足すのは、jobs に無いその日の区切りだけ")
     failed += say(s23gaps.recorded_minutes(spans, None) == {"watch": 4.8, "phone": 1.0}
                   and s23gaps.recorded_minutes(spans, 3600) == {"watch": 60.0, "phone": 1.0},
                   "届7: 録れた時間（時計が数えた秒があればそれ）")
