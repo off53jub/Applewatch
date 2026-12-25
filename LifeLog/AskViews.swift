@@ -262,6 +262,21 @@ struct HitRow: View {
     }
 }
 
+/// 「今日」のいちばん上に置く「記録に質問する」の入口（2026-12-26。本人の頼み）。
+/// 前は「記録」の画面の探す所にしか無く、ほとんど開かれていなかった。
+/// 押した数は開いた先で数える（行に数え方を重ねると、押しても開かないことがあった。s70）
+struct TodayAskRow: View {
+    var body: some View {
+        Section {
+            NavigationLink {
+                AskView(startsTyping: true).onAppear { Tally.add("today.ask") }
+            } label: {
+                Label("記録に質問する", systemImage: "questionmark.bubble")
+            }
+        }
+    }
+}
+
 struct AskView: View {
     @Environment(Pipeline.self) private var pipeline
     @State private var question = ""
@@ -280,9 +295,13 @@ struct AskView: View {
     @State private var motherAnswer: MothershipAnswer?
     /// s36（大4・K36-4）: "work" なら仕事タブの「仕事のことを聞く」。家の PC に scope "work" を付け、母艦から探す（出どころの表示は今のまま）
     private let scope: String?
+    /// 「今日」の入口から来たとき: 開いたらすぐ打てる（話せる）ように、質問の欄を選んでおく（2026-12-26）
+    private let startsTyping: Bool
+    @FocusState private var typing: Bool
 
-    init(scope: String? = nil) {
+    init(scope: String? = nil, startsTyping: Bool = false) {
         self.scope = scope
+        self.startsTyping = startsTyping
     }
 
     private var isWork: Bool { scope == "work" }
@@ -298,6 +317,7 @@ struct AskView: View {
                 TextField(isWork ? "例: W-001 は誰待ち？ 先週の定例で決まったことは？" : "例: 先週田中さんと何を決めた？",
                           text: $question, axis: .vertical)
                     .lineLimit(1...4)
+                    .focused($typing)
                 Button(working ? "探しています…" : "質問する") { run() }
                     .disabled(working || question.trimmingCharacters(in: .whitespaces).isEmpty)
                 if !isWork {
@@ -391,6 +411,7 @@ struct AskView: View {
         }
         .navigationTitle(isWork ? "仕事のことを聞く" : "記録に質問する")
         .countsOpen(isWork ? "s36aAskWork" : "ask")
+        .task { if startsTyping && question.isEmpty && asked.isEmpty { typing = true } }
     }
 
     private var motherUsable: Bool {
