@@ -321,6 +321,10 @@ PC の版の番号は 10 です。古い iPhone のアプリも、これまで�
   hits の形は変わりません）。ドライブの「LifeLog/同期/仕事のまとめ.json」を読むだけで、書きません（場所は config.json の
   "work_digest_file" でも決められます）。職場の話なので --exclude-work のときは出しません。意味で探す（POST /search）は
   "include_digest": true のときだけ、仕事のまとめの行（kind は work-digest・日と見出し・時刻なし）も返します。
+  2026-12-25 から: search_text は PLAUD の録音の行も plaud_hits に付けます（母艦の 1 日の正本を読むだけ。--exclude-work では出しません）。
+  続きは、行の conversation を get_conversation に渡して読みます（around に時刻を入れると前後 10 分）。1 件も無いときだけ、
+  ひらがな・カタカナの違いをそろえて探し直します。conversations_with は、母艦の人の対応表で 1 人に決まれば、同じ人の別の名前でも
+  探します（決まらなければ candidates に候補）。中身は askwide.py、説明は docs/ask-wider.md。
 ・%LOCALAPPDATA%\LifeLogPC には何も書きません。LifeLog PC が動いていても、止まっていても使えます
   （意味で探すだけは、この PC の Ollama が動いているときだけ）。
 ・登録のしかた（Claude Code。コマンドプロンプトで1行。exe の場所は自分の置いた所に替えます）:
