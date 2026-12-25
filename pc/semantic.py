@@ -390,6 +390,7 @@ class SemanticIndex:
                         f"SELECT id, model, hash FROM items WHERE id IN ({marks})", part):
                     known[ident] = (model, digest)
         need = [item for item in rows if known.get(item["id"]) != (self.model, text_hash(item["text"]))]
+        self.embedded = len(need)  # この回に数の並びを作った数（convindex が 1 回の量を見る）
         vectors = self.embedder.embed([item["text"] for item in need]) if need else None
         with self.lock, self.connect() as db:
             for n, item in enumerate(need):

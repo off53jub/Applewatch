@@ -158,6 +158,8 @@ Haas-ja と ReazonSpeech にも「ホットワード」として効かせます�
   数の並びにして、%LOCALAPPDATA%\LifeLogPC\semantic.db に置きます。言葉が同じでなくても、意味の近い行を探せます。
   Ollama が動いていて bge-m3 が無ければ、起動したときに Ollama に取ってきてもらいます（1回だけ）。
   Ollama はこの PC の中（http://127.0.0.1:11434）だけを使い、文はこの PC の外には送りません。
+  2026-12-25 から: 会話ごとの見出しと要点も、別のファイル（semantic-conv.db）に置きます。Claude の道具（MCP の search_meaning）が、
+  行のほかに、見出しと要点の近い会話を 5 つまで返します。止めるのは config.json の "conversation_semantic": false。
   使わないときは  LifeLogPC.exe --no-semantic（config.json の "semantic": false でも同じ）。
   試すときは  LifeLogPC.exe --check-semantic（一時のフォルダで、本物の bge-m3 に日本語の文を置いて探します）
 
