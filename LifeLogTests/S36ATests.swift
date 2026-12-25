@@ -182,6 +182,41 @@ final class S36ATests: XCTestCase {
 
     // MARK: 大3 よく使う設定
 
+    /// 母艦で止めた知らせの種類だけを読み、大事な知らせは写しに入っていても止めない（2026-12-25）
+    func testStoppedNoticesAreReadAndImportantOnesNeverStop() throws {
+        let json = """
+        {"items":[
+          {"id":"n-1","kind":"notice","title":"夜の気分の問い","state":"stopped","key":"night-mood"},
+          {"id":"n-2","kind":"notice","title":"まだ選んでいない","state":"candidate","key":"good-tonight"},
+          {"id":"n-3","kind":"notice","title":"時計が録音していない","state":"stopped","key":"watch-not-recording"},
+          {"id":"n-4","kind":"notice","title":"会う前の 1 枚","state":"stopped","key":"brief"},
+          {"id":"n-5","kind":"notice","title":"種類が無い（前の母艦）","state":"stopped"},
+          {"id":"n-6","kind":"build","title":"知らせではない","state":"stopped","key":"placeAsk"},
+          {"id":"n-7","kind":"notice","title":"空の種類","state":"stopped","key":" "}
+        ]}
+        """
+        let stop = try JSONDecoder().decode(S36AStop.self, from: Data(json.utf8))
+        XCTAssertEqual(stop.items.count, 7)
+        XCTAssertEqual(S36AStopNotices.kinds(stop), ["night-mood"])
+        XCTAssertTrue(S36AStopNotices.kinds(S36AStop()).isEmpty)
+
+        let suite = "s36a.stopNotices.test"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertFalse(S36AStopNotices.isStopped("night-mood", defaults: defaults))
+        defaults.set(["night-mood", "urgent", "watch-silent"], forKey: S36AStopNotices.storeKey)
+        XCTAssertTrue(S36AStopNotices.isStopped("night-mood", defaults: defaults))
+        XCTAssertFalse(S36AStopNotices.isStopped("morning-brief", defaults: defaults))
+        for kind in ["urgent", "watch-silent", "phone-stopped", "taskDue", "promise"] {
+            XCTAssertFalse(S36AStopNotices.isStopped(kind, defaults: defaults), kind)
+        }
+        // 止める種類の名前は、知らせを数えるときの名前と同じ
+        XCTAssertEqual(NoticeBundle.kind(identifier: NightMood.noticeID, category: ""), "night-mood")
+        XCTAssertEqual(NoticeBundle.kind(identifier: PlaceAssistRules.askPrefix + "1", category: PlaceAssistRules.askCategory), "placeAsk")
+        XCTAssertEqual(NoticeBundle.kind(identifier: KnowMeRules.weeklyTalkID, category: ""), "know-weekly-talk")
+        XCTAssertEqual(NoticeBundle.kind(identifier: NoticeDigestRules.morningID, category: ""), "digest-morning")
+    }
+
     func testSettingsTopMatchesWhereEntries() throws {
         let nav = try XCTUnwrap(feed(full)?.nav)
         let rows = S36ARules.settingsTop(nav, in: S33AWhere.entries)

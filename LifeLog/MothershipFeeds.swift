@@ -989,6 +989,8 @@ enum NightMood {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [noticeID])
         guard reminderOn, UIDevice.current.userInterfaceIdiom != .pad else { return }
+        // 本人が「止める」にした知らせ（2026-12-25。S36ARules.swift の S36AStopNotices）
+        guard !S36AStopNotices.isStopped(noticeID) else { return }
         // 開かれないので機械が便りへ下げた種類なら、頼まない（知らせの履歴から戻せる。2026-12-13。s79 の 33-1）
         guard !S79AutoQuietBook.swallow(kind: NoticeBundle.kind(identifier: noticeID, category: ""),
                                         title: "夜の10秒（気分の記録）") else { return }

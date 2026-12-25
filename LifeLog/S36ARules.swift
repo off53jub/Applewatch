@@ -224,11 +224,14 @@ struct S36AStopItem: Decodable, Equatable, Identifiable, Sendable {
     var state: String?
     /// おすすめ（止めても困らない見込み。母艦の s36n-Stop-Candidates.py が書く・省ける。2026-11-28。s37 の K37-3）
     var recommend: Bool?
+    /// 知らせの種類（kind が notice のときだけ。NoticeBundle.kind と同じ名前・省ける。2026-12-25）
+    var key: String?
 
-    enum CodingKeys: String, CodingKey { case id, kind, title, why, saves, state, recommend }
+    enum CodingKeys: String, CodingKey { case id, kind, title, why, saves, state, recommend, key }
 
     init(id: String, kind: String? = nil, title: String, why: String? = nil, saves: String? = nil, state: String? = nil,
-         recommend: Bool? = nil) {
+         recommend: Bool? = nil, key: String? = nil) {
+        self.key = key
         self.id = id
         self.kind = kind
         self.title = title
@@ -247,6 +250,7 @@ struct S36AStopItem: Decodable, Equatable, Identifiable, Sendable {
         saves = c.s27w(.saves)
         state = c.s27w(.state)
         recommend = c.s27w(.recommend)
+        key = c.s27w(.key)
     }
 }
 
@@ -330,6 +334,35 @@ struct S36AFeed: Decodable, Equatable, Sendable {
         voiceMemos = c.contains(.voiceMemos) ? (c.s27wList(.voiceMemos) as [S38AVoiceMemo]) : nil
         let later: String? = c.s27w(.laterDoneAt)
         laterDoneAt = later.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+    }
+}
+
+/// 本人が「止める」にした知らせの種類（2026-12-25）。
+/// 前は、母艦で止めてもアプリが読んでいなかったので、知らせは出続けていた。
+enum S36AStopNotices {
+    static let storeKey = "s36a.stoppedNotices"
+
+    /// 写しに入っていても止めない種類（録音が止まった系・急ぎ・期限・朝の 1 通・会う前の 1 枚）
+    static let never: Set<String> = [
+        "phone-stopped", "watch-silent", "watch-not-recording", "not-recording", "stopped", "stall", "s23resumephone",
+        "watch-battery", "urgent", "remote", "home-pc", "fresh", "signExpiry", "taskDue", "promise", "morning-brief", "brief",
+        "bundle", "other",
+    ]
+
+    /// 写しから、止める種類を読む
+    static func kinds(_ stop: S36AStop) -> Set<String> {
+        var out: Set<String> = []
+        for item in stop.items where item.kind == "notice" && item.state == "stopped" {
+            guard let key = item.key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty,
+                  !never.contains(key) else { continue }
+            out.insert(key)
+        }
+        return out
+    }
+
+    /// いま止めている種類か（知らせを頼む所が見る）
+    static func isStopped(_ kind: String, defaults: UserDefaults = .standard) -> Bool {
+        !never.contains(kind) && (defaults.stringArray(forKey: storeKey) ?? []).contains(kind)
     }
 }
 

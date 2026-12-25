@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UserNotifications
 
 // s36（2026-11-28）アプリ担当 S36A の動き。決まりは S36ARules.swift、画面は S36AViews.swift。
 // - K36-1: 家の PC の features に "s36" があるとき、GET /s36 を 10 分（仮）に 1 回（S34ABook.tick から）と、仕事タブを開いたとき
@@ -10,6 +11,8 @@ import Observation
 // - K36-2: 表・一覧の写真は、まとめとは別の新しい id で POST /work/photo に送る（POST /work/digest は送らない）
 // - K36-3: 止める候補の「止める／残す」を POST /s36/stop（"s36stop" があるときだけ）。押したものは端末に覚え、次の写しで
 //   state が変わったら忘れる
+// - 止めた知らせ（2026-12-25）: 止める候補のうち kind が notice で state が stopped のものは、その種類（key）を端末に覚え、
+//   知らせを頼む所（NoticeGate.add と、門を通らずに頼む所）で止める。もう頼んである分は取り下げる
 // 知らせ・問いは足さない。中身の文は記録（ログ）に書かない（Tally は数と種類の名前だけ）。
 
 @MainActor
@@ -119,6 +122,7 @@ final class S36ABook {
                 fetchedAt = now
                 UserDefaults.standard.set(now, forKey: Self.fetchedKey)
                 forgetSettled(next.stop)
+                await Self.applyStoppedNotices(next.stop)
                 await Self.write(data)
                 Tally.add("s36a.read")
             case .none:
@@ -230,6 +234,28 @@ final class S36ABook {
         guard next != answered else { return }
         answered = next
         UserDefaults.standard.set(next, forKey: Self.answeredKey)
+    }
+
+    /// 止めた知らせの種類を覚え、もう頼んである分を取り下げる（2026-12-25）。欄が無い写しでは、前の覚えのまま。
+    /// 「戻す」にした種類は、次にその知らせを頼むとき（アプリの起動・次の問い）から、また出る
+    private static func applyStoppedNotices(_ stop: S36AStop?) async {
+        guard let stop else { return }
+        let next: Set<String> = S36AStopNotices.kinds(stop)
+        let now: Set<String> = Set(UserDefaults.standard.stringArray(forKey: S36AStopNotices.storeKey) ?? [])
+        if next != now {
+            UserDefaults.standard.set(next.sorted(), forKey: S36AStopNotices.storeKey)
+            Tally.add("s36a.stopNotices.changed")
+        }
+        guard !next.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        var ids: [String] = []
+        for request in await center.pendingNotificationRequests() {
+            let kind: String = NoticeBundle.kind(identifier: request.identifier, category: request.content.categoryIdentifier)
+            if next.contains(kind) { ids.append(request.identifier) }
+        }
+        guard !ids.isEmpty else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        Tally.add("s36a.stopNotices.removed", ids.count)
     }
 
     // MARK: 置き場（中身は端末の中だけ）
