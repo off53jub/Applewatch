@@ -406,6 +406,8 @@ extension Pipeline {
 
     /// 質問ができたことを知らせる。聞く時刻より前に作ったときは、その時刻に知らせる。
     private func notifyQuestions(_ count: Int, label: String) {
+        // 本人が「止める」にした知らせ（質問そのものは画面に残る。2026-12-25）
+        guard !S36AStopNotices.isStopped(Self.askNotifyID) else { return }
         let content = UNMutableNotificationContent()
         content.title = "AI から \(count) つ質問があります"
         content.body = "\(label)の記録で、合っているか分からないところです。答えると、見出しやまとめが正しくなり、次からも覚えておきます。"

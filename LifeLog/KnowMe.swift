@@ -785,7 +785,8 @@ final class KnowMeBook {
     /// 週の振り返りの促し（11。日曜 20:00。仮。設定で切れる）
     static func scheduleWeeklyTalk() {
         let center = UNUserNotificationCenter.current()
-        guard UserDefaults.standard.object(forKey: KnowMeSettings.weeklyTalkKey) as? Bool ?? true else {
+        guard UserDefaults.standard.object(forKey: KnowMeSettings.weeklyTalkKey) as? Bool ?? true,
+              !S36AStopNotices.isStopped(KnowMeRules.weeklyTalkID) else {  // 後ろは、本人が「止める」にした知らせ（2026-12-25）
             center.removePendingNotificationRequests(withIdentifiers: [KnowMeRules.weeklyTalkID])
             return
         }

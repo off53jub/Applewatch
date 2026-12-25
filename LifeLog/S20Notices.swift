@@ -89,6 +89,8 @@ enum S20Notices {
         // 朝のまとめ（昨日と今日）にもう載せた題は、朝の便りには載せない（s79 の 33-2）
         let titles: [String] = morningOnly && morning ? S79MorningFold.left(rows: rows, previousSlot: previous) : rows.map { $0.title }
         guard !titles.isEmpty else { return }
+        // 本人が「止める」にした便り（題は知らせの履歴に残る。朝のまとめに混ぜる分はそのまま。2026-12-25）
+        guard !S36AStopNotices.isStopped(morning ? NoticeDigestRules.morningID : NoticeDigestRules.eveningID) else { return }
         let text = NoticeDigestRules.digest(titles: titles, morning: morning)
         let content = UNMutableNotificationContent()
         content.title = text.title

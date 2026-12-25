@@ -106,6 +106,12 @@ enum NoticeGate {
     static func add(_ original: UNNotificationRequest, now: Date = .now) {
         // 押すとどうなるか・長押しの 1 行を文に足し、質問なら答えそびれの控えに残す（2026-11-23。s23 の 知8・知9・知13）
         let prepared: UNNotificationRequest = S23Notices.prepared(original)
+        // 本人が「止める」にした種類（母艦の止める候補から。2026-12-25。S36ARules.swift の S36AStopNotices）
+        let stoppedKind: String = NoticeBundle.kind(identifier: prepared.identifier, category: prepared.content.categoryIdentifier)
+        if S36AStopNotices.isStopped(stoppedKind) {
+            Tally.add("notice.stopped." + stoppedKind)
+            return
+        }
         // 問いは知らせで出さない・開かれない種類は便りへ下げる（2026-12-13。s79 の 33-1・33-3。S79Book.swift）
         if S79Gate.swallow(prepared, now: now) { return }
         // 止めた種類・朝夕の便りに回すもの（2026-11-21。s20 の 体16・体19。S20Notices.swift）

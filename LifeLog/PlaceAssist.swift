@@ -324,6 +324,8 @@ final class PlaceAssist {
             Tally.add("s79.ask.inApp." + PlaceAssistRules.askCategory)
             return
         }
+        // 本人が「止める」にした知らせ（2026-12-25。S36ARules.swift の S36AStopNotices）
+        guard !S36AStopNotices.isStopped(PlaceAssistRules.askCategory) else { return }
         // 問いの全体の上限・「今週は聞かないで」・題の印（2026-11-24。s24 の 減1・減10・形7。S24Book.swift）
         guard S24Gate.admit(identifier: id, category: content.categoryIdentifier, userInfo: content.userInfo, trigger: nil) == .pass
         else { return }
