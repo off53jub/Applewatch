@@ -54,6 +54,7 @@ import motherquery  # 2026-11-16（強化案 129）: 場所・年表・約束・
 import records
 import s63pmcp_links  # 2026-12-06（s63・案 32-19）: 会話に、母艦が結んだ相手（支払い・写真・LINE・予定・場所）を添える
 import s26pmcp  # 2026-11-25（s26 結7）: 体・LINE・写真・予定の実績・出来事の流れと、候補を置く道具
+import convindex  # 2026-12-25: 会話ごとの見出しと要点の索引（読むだけ）
 import semantic
 
 NAME = "lifelog"
@@ -63,6 +64,7 @@ OLLAMA_URL = "http://127.0.0.1:11434"
 LIMIT_DEFAULT = 50
 LIMIT_MAX = 300
 K_DEFAULT = 10
+CONV_K = 5           # search_meaning に付ける、見出しと要点の近い会話の数
 K_MAX = 50
 TEXT_LIMIT = 200          # 探す言葉の長さの上限
 CONTEXT = 2               # 意味で探すときに前後に付ける行の数
@@ -305,6 +307,8 @@ TOOLS = [
          "limit": {"type": "integer", "description": f"出す行の数（{LIMIT_MAX} まで。既定 {LIMIT_DEFAULT}）"}}}},
     {"name": "search_meaning",
      "description": "意味で探す（言葉が同じでなくても意味の近い行。この PC の Ollama の bge-m3 を使う）。前後の行も付ける。"
+                    "conversations には、見出しと要点が近い会話を 5 つまで付ける（どの話だったかを探すときは、こちらを先に見る）。"
+                    "日が分かるときは from と to でしぼると、よく当たる。"
                     "職場の会話と分からない会話は出さない。",
      "inputSchema": {"type": "object", "required": ["query"], "properties": {
          "query": {"type": "string", "description": "探したいこと"},
@@ -385,6 +389,8 @@ class Tools:
         self.digest_cache: tuple | None = None
         self.reader = Reader(self.home)
         self.index = ReadOnlyIndex(self.home / "semantic.db", embedder) if embedder is not None else None
+        # 2026-12-25: 会話ごとの見出しと要点（convindex.py が作る。無ければ使わない）
+        self.conv_index = ReadOnlyIndex(self.home / convindex.FILE, embedder) if embedder is not None else None
 
     def call(self, name: str, args: dict) -> dict:
         if not isinstance(args, dict):
@@ -671,6 +677,30 @@ class Tools:
             pass
         return {"conversation": out, "excluded_work": 0}
 
+    def _near_conversations(self, query: str, start: str | None, end: str | None) -> list[dict]:
+        """見出しと要点が問いに近い会話（CONV_K 個まで・近い順。2026-12-25）。索引がまだ無い・つまずいたときは空"""
+        index = self.conv_index
+        if index is None or not index.path.exists():
+            return []
+        try:
+            raw = index.search({"query": query, "k": CONV_K * 3, "from": start, "to": end, "speaker": None,
+                                "include_work": INCLUDE_WORK})
+        except Exception as error:  # noqa: BLE001 — 行の答えは今までどおり返す
+            note(f"会話ごとの索引を使えませんでした: {type(error).__name__}")
+            return []
+        out = []
+        for hit in raw:
+            try:
+                day, c, _ = self._find(hit.get("conversation") or "")
+            except ValueError:
+                continue
+            if c is None or not is_open(c):
+                continue   # 記録が変わって無くなった会話・出してはいけない会話
+            out.append(dict(brief(day, c), score=round(float(hit.get("score") or 0), 4)))
+            if len(out) >= CONV_K:
+                break
+        return out
+
     def search_meaning(self, args: dict) -> dict:
         query = _text(args, "query", required=True, limit=semantic.TEXT_MAX)
         start, end = _range(args)
@@ -714,6 +744,9 @@ class Tools:
             item["after"] = [line_out(line) for line in lines[index + 1:index + 1 + CONTEXT]]
             hits.append(item)
         out = {"hits": hits, "excluded_work": excluded}
+        near = self._near_conversations(query, start, end)
+        if near:
+            out["conversations"] = near
         if args.get("include_digest", True) is not False and INCLUDE_WORK:
             # 仕事のまとめの行は、会話の行と競わないよう別に探す（行ごとに kind は work-digest。時刻・前後の行は無い）
             request.update({"k": k, "include_digest": True, "only_digest": True})
