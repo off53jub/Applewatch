@@ -344,19 +344,25 @@ def check_wait(main, folder: Path) -> int:
         thread.join(10)
         answer = box.get("answer") or {}
         timing = answer.get("timing") or {}
+        # 「渡した」の印は、受け取る側が閉じたのを見てから付く。すぐ見ると、遅い機械では間に合わない（2026-12-25 に CI で落ちた）
+        wait_until(lambda: (queue.jobs.get("w1.m4a") or {}).get("handed"), 5)
         meta = dict(queue.jobs.get("w1.m4a") or {})
-        ok = box.get("status") == 200 and box.get("spaces", 0) >= 2 and box.get("first_space") is not None \
-            and box["first_space"] < box["took"] - 0.3 and answer.get("status") == "done" \
-            and (answer.get("result") or {}).get("lines", [{}])[0].get("text") == "でき上がり" \
-            and "draft" not in answer and timing.get("chunk_end") == sent_at \
-            and set(timing) == {"chunk_start", "chunk_end", "arrived", "sent", "received", "started", "draft_at",
-                                "finished"} \
-            and middle[0] == 200 and middle[1].get("status") == "working" \
-            and (middle[1].get("draft") or {}).get("draft") is True and "draft_at" in (middle[1].get("timing") or {}) \
-            and meta.get("handed") is True and "connection: close" in box.get("header", "").lower()
-        failed += say(ok, f"待ち合わせ: 空白 {box.get('spaces')} 個が先に届き（最初は {box.get('first_space') or 0:.1f} 秒）、"
+        parts = {   # 2026-12-25: 落ちたとき、どれで落ちたかが分かるように分ける（CI で 1 度落ちたが、分からなかった）
+            "200 と空白": box.get("status") == 200 and box.get("spaces", 0) >= 2 and box.get("first_space") is not None,
+            "空白はでき上がりより前": (box.get("first_space") or 99) < (box.get("took") or 0) - 0.3,
+            "でき上がりの中身": answer.get("status") == "done"
+            and (answer.get("result") or {}).get("lines", [{}])[0].get("text") == "でき上がり" and "draft" not in answer,
+            "時刻": timing.get("chunk_end") == sent_at
+            and set(timing) == {"chunk_start", "chunk_end", "arrived", "sent", "received", "started", "draft_at", "finished"},
+            "途中の答え": middle[0] == 200 and middle[1].get("status") == "working"
+            and (middle[1].get("draft") or {}).get("draft") is True and "draft_at" in (middle[1].get("timing") or {}),
+            "渡した印": meta.get("handed") is True,
+            "接続を閉じる": "connection: close" in box.get("header", "").lower()}
+        wrong = [name for name, good in parts.items() if not good]
+        failed += say(not wrong, f"待ち合わせ: 空白 {box.get('spaces')} 個が先に届き（最初は {box.get('first_space') or 0:.1f} 秒）、"
                           f"でき上がりで GET と同じ形（{answer.get('status')}・timing {len(timing)} 個）。待っているあいだの GET は "
-                          f"{middle[1].get('status') if isinstance(middle[1], dict) else middle[0]} と下書き")
+                          f"{middle[1].get('status') if isinstance(middle[1], dict) else middle[0]} と下書き"
+                          + (f"（合わない: {'・'.join(wrong)}・全部で {box.get('took') or 0:.1f} 秒）" if wrong else ""))
         # 2. 渡した仕事には通知しない。待ち合わせでない仕事には通知する
         gates.pop("plain.m4a", None)
         plain = client.call("POST", "/jobs?name=plain.m4a", b"audio")
