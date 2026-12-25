@@ -3054,7 +3054,7 @@ final class Pipeline {
                     guard sure >= (heard[i].isEmpty ? 0.85 : 0.66) else { continue }
                     var fixed = text
                     for fix in vocabulary.fixes(for: context) {
-                        fixed = fixed.replacingOccurrences(of: fix.wrong, with: fix.right)
+                        fixed = CorrectionGuard.replacing(fixed, wrong: fix.wrong, right: fix.right)
                     }
                     guard Self.mayRewrite(lines[i].text, fixed, sure: sure) else { continue }
                     texts[i] = fixed
@@ -3082,7 +3082,7 @@ final class Pipeline {
                             guard sure >= max(0.66, (confidence[i] ?? 0) + 0.1) else { continue }
                             var fixed = text
                             for fix in vocabulary.fixes(for: context) {
-                                fixed = fixed.replacingOccurrences(of: fix.wrong, with: fix.right)
+                                fixed = CorrectionGuard.replacing(fixed, wrong: fix.wrong, right: fix.right)
                             }
                             guard Self.mayRewrite(lines[i].text, fixed, sure: sure) else { continue }
                             texts[i] = fixed
@@ -3105,7 +3105,7 @@ final class Pipeline {
                         if newScore >= oldScore + 0.15 {
                             var fixed = text
                             for fix in vocabulary.fixes(for: context) {
-                                fixed = fixed.replacingOccurrences(of: fix.wrong, with: fix.right)
+                                fixed = CorrectionGuard.replacing(fixed, wrong: fix.wrong, right: fix.right)
                             }
                             guard Self.mayRewrite(lines[i].text, fixed, sure: newScore) else { continue }
                             texts[i] = fixed
@@ -3191,6 +3191,12 @@ final class Pipeline {
         var changes: [ConversationLog.TextChange] = []
         for item in items {
             for i in item.lines.indices where item.texts[i] != item.lines[i].text {
+                // となりの行の分まで入った書き換えは使わない（同じ文が二重になり、元の言葉が消える。2026-12-25。CorrectionGuard.swift）
+                let others = item.texts.indices.filter { $0 != i }.map { item.texts[$0] }
+                if CorrectionGuard.spills(old: item.lines[i].text, new: item.texts[i], others: others) {
+                    Tally.add("night.spill")
+                    continue
+                }
                 changes.append(ConversationLog.TextChange(line: item.lines[i], text: item.texts[i], confidence: item.confidence[i],
                                                           manual: false, by: "夜の聞き直し"))
             }
@@ -3698,8 +3704,11 @@ final class Pipeline {
         // 登録した「間違えやすい書き方」は、そのまま正しい書き方に置き換える
         for fix in vocabulary.fixes(for: context) {
             for i in entries.indices where entries[i].text.contains(fix.wrong) {
+                // 英字の言葉は、ほかの英単語の途中には当てない（2026-12-25。CorrectionGuard.swift）
+                let replaced = CorrectionGuard.replacing(entries[i].text, wrong: fix.wrong, right: fix.right)
+                guard replaced != entries[i].text else { continue }
                 if originals[i] == nil { originals[i] = entries[i].text }
-                entries[i].text = entries[i].text.replacingOccurrences(of: fix.wrong, with: fix.right)
+                entries[i].text = replaced
                 if !rewrittenBy[i].contains("登録した書き方") { rewrittenBy[i].append("登録した書き方") }
             }
         }
@@ -3711,7 +3720,7 @@ final class Pipeline {
                })
            }) {
             // 落ちやすい型の直し（句読点だけ・行の大部分の書き換え）は、出す前に元に戻す（2026-11-22。s21 の 精5）
-            fixed = Self.preFilterFixes(original: entries.map(\.text), fixed: fixed)
+            fixed = Self.preFilterFixes(original: entries.map(\.text), fixed: fixed, alternatives: others)
             let firstFixed = fixed
             // 直した行は、もう1つの言語モデル（iPhone の中）も同じように直したか、家の PC のほかのモデルの文に合うときだけ使う（2026-11-06）
             let changedAny = entries.indices.contains { fixed[$0] != entries[$0].text && !fixed[$0].isEmpty }
@@ -3923,8 +3932,11 @@ final class Pipeline {
         // 登録した「間違えやすい書き方」は、そのまま正しい書き方に置き換える
         for fix in vocabulary.fixes(for: context) {
             for i in entries.indices where entries[i].text.contains(fix.wrong) {
+                // 英字の言葉は、ほかの英単語の途中には当てない（2026-12-25。CorrectionGuard.swift）
+                let replaced = CorrectionGuard.replacing(entries[i].text, wrong: fix.wrong, right: fix.right)
+                guard replaced != entries[i].text else { continue }
                 if originals[i] == nil { originals[i] = entries[i].text }
-                entries[i].text = entries[i].text.replacingOccurrences(of: fix.wrong, with: fix.right)
+                entries[i].text = replaced
                 if !rewrittenBy[i].contains("登録した書き方") { rewrittenBy[i].append("登録した書き方") }
             }
         }
@@ -3938,7 +3950,7 @@ final class Pipeline {
                })
            }), fixed.count == entries.count {
             // 落ちやすい型の直しは、出す前に元に戻す（s21 の 精5）
-            fixed = Self.preFilterFixes(original: entries.map(\.text), fixed: fixed)
+            fixed = Self.preFilterFixes(original: entries.map(\.text), fixed: fixed, alternatives: others)
             let firstFixed = fixed
             let changedAny = entries.indices.contains { fixed[$0] != entries[$0].text && !fixed[$0].isEmpty }
             let proposed = entries.indices.filter { fixed[$0] != entries[$0].text && !fixed[$0].isEmpty }.count

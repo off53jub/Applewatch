@@ -77,7 +77,7 @@ final class LiveTranscriber {
             if useHaas() && !noisy {
                 do {
                     var text = try await HaasRunner.shared.transcribe(samples: samples)
-                    for fix in fixes() { text = text.replacingOccurrences(of: fix.wrong, with: fix.right) }
+                    for fix in fixes() { text = CorrectionGuard.replacing(text, wrong: fix.wrong, right: fix.right) }
                     if !text.isEmpty, !CloudTranscriber.isFiller(text) {
                         lines.append(Line(time: start, text: text))
                         if lines.count > 300 { lines.removeFirst(lines.count - 300) }
