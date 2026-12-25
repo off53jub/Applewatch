@@ -337,13 +337,24 @@ extension Pipeline {
 // MARK: - 精5 誤変換直しの落ちる型
 
 extension Pipeline {
-    /// 出す前に弾く直しを元に戻す（弾いたわけを fix.pre.<型> に数える）。長さが合わない分はそのまま
-    nonisolated static func preFilterFixes(original: [String], fixed: [String]) -> [String] {
+    /// 出す前に弾く直しを元に戻す（弾いたわけを fix.pre.<型> に数える）。長さが合わない分はそのまま。
+    /// 音の手がかりの無い直し（言葉を足しただけ・かなの書き換え）も戻す。ただし alternatives（ほかの音声認識の文）も
+    /// そう聞いていれば残す（2026-12-25。CorrectionGuard.swift）
+    nonisolated static func preFilterFixes(original: [String], fixed: [String], alternatives: [String]? = nil) -> [String] {
         var out = fixed
         for i in out.indices where i < original.count {
-            guard let reason = S21Rules.preReject(original: original[i], fixed: out[i]) else { continue }
+            var reason = S21Rules.preReject(original: original[i], fixed: out[i])
+            if reason == nil, let baseless = CorrectionGuard.baseless(original: original[i], fixed: out[i]) {
+                let heard = alternatives.flatMap { i < $0.count ? $0[i] : nil }
+                if CorrectionGuard.isHeard(out[i], alternatives: heard) {
+                    Tally.add("fix.pre.heard")
+                } else {
+                    reason = baseless
+                }
+            }
+            guard let why = reason else { continue }
             out[i] = original[i]
-            Tally.add("fix.pre." + reason)
+            Tally.add("fix.pre." + why)
         }
         return out
     }
