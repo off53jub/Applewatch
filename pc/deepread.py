@@ -52,6 +52,7 @@ from typing import Callable
 
 import claude
 import judgecheck
+import notme
 import s63pmcp_links
 
 PURPOSE = "deep-read"
@@ -255,8 +256,9 @@ def window(day: str, slot: str, times: dict) -> tuple[float, float]:
 # MARK: - 材料
 
 
-def app_rows(parsed: dict | None) -> list[dict]:
-    """アプリの記録の文（テレビなどの声は外す）。{"t"（秒）, "src": "A", "who", "text"}"""
+def app_rows(parsed: dict | None, off: dict | None = None) -> list[dict]:
+    """アプリの記録の文（テレビなどの声は外す）。{"t"（秒）, "src": "A", "who", "text"}
+    off（notme.off_times）にある行は、声が本人と違うので「自分」と書かない（2026-12-25。宿題が別の人の分になっていた）"""
     out = []
     for conversation in (parsed or {}).get("conversations") or []:
         if not isinstance(conversation, dict) or conversation.get("media"):
@@ -270,7 +272,8 @@ def app_rows(parsed: dict | None) -> list[dict]:
             except (KeyError, TypeError, ValueError):
                 continue
             if text:
-                out.append({"t": epoch, "src": "A", "who": str(line.get("speaker") or ""), "text": text})
+                wrong = bool(off) and line.get("speakerID") == "me" and line["time"] in off
+                out.append({"t": epoch, "src": "A", "who": "" if wrong else str(line.get("speaker") or ""), "text": text})
     return out
 
 
@@ -607,7 +610,7 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
     config = config or settings()
     start, end = window(day, slot, config["times"])
     parsed = store.day(day) if store is not None else None
-    rows = app_rows(parsed)
+    rows = app_rows(parsed, notme.off_times(home, day))
     prows, recordings, placed = plaud_rows(home, base, day)
     rows += prows
     text, counts = material(rows, start, end)

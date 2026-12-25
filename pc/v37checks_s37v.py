@@ -179,6 +179,7 @@ def run_all() -> int:
     failed += __import__("v85checks_conv").run_all()  # 2026-12-25 会話ごとの見出しと要点でも意味で探す（convindex.py）
     failed += __import__("v86checks_askwide").run_all()  # 2026-12-25 PLAUD の行・呼び名・かなの違いでも探す（askwide.py）
     failed += __import__("v87checks_notme").run_all()  # 2026-12-25 声が本人と違う行の「自分」を外して読む（notme.py）
+    failed += __import__("v88checks_opentext").run_all()  # 2026-12-25 会話を開いたとき PLAUD の文で見せる（askwide.py）
     return failed
 
 

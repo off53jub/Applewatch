@@ -5,6 +5,9 @@
 2. **呼び名と、記録の話し手の名前が違う** — 母艦の人の対応表（state/people-index.md）で、同じ人の名前へ広げる（names_for）
 3. **ひらがな・カタカナの違い** — ふつうに探して 0 件のときだけ、かなをそろえて探し直す（wide）
 
+会話を開いたとき（get_conversation）も、同じ時間に PLAUD の文があれば、正本の行で見せる（PlaudLines.merged。2026-12-25）。
+実際に開かれた会話 37 回のうち 25 回は PLAUD の文があったのに、PLAUD と 47% しか合わない家の PC の文だけを見せていた。
+
 どれも読むだけ。PLAUD の行には職場の印が無いので、--exclude-work のときは呼ばない（lifelog_mcp.py が見る）。
 母艦が無い・壊れているときは、何も足さない（答えは今までどおり）。
 """
@@ -23,6 +26,11 @@ PLAUD_LIMIT = 20          # search_text に付ける PLAUD の行の数の上限
 PLAUD_TEXT = 240          # 1 行に出す字の数（当たった所のまわり。全部は get_conversation で）
 PLAUD_LINES = 300         # get_conversation で 1 度に出す PLAUD の行の数
 AROUND = 10 * 60          # around（時刻）のまわりに出す秒
+MERGE_MIN = 3             # 会話の時間に PLAUD の行がこれより少なければ、正本の行では見せない
+MERGE_PAD = 10            # 会話の始まりと終わりの前後に足す秒
+ALIKE_N = 5               # 同じ話かを見る字の並びの長さ
+ALIKE_MIN = 0.065         # 同じ話とみる重なり（2026-11-08〜12-25 の 392 会話: 別の日の文と組むと 95% がこれ以下・本物で下回るのは 16）
+NUMBERED = re.compile(r"(?:話者|話し手|発言者|スピーカー|Speaker)\s*\d+", re.I)   # PLAUD は持ち主の声だけに名前を付ける
 DAY_FILE = re.compile(r"\d{4}-\d{2}-\d{2}")
 PLAUD_ID = re.compile(r"(\d{4}-\d{2}-\d{2})\|plaud\|(\d{1,3})")
 CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?")
@@ -41,6 +49,16 @@ def wide(text: str) -> str:
     for a, b in (("ヴァ", "バ"), ("ヴィ", "ビ"), ("ヴェ", "ベ"), ("ヴォ", "ボ"), ("ヴ", "ブ")):
         text = text.replace(a, b)
     return text
+
+
+def alike(a: str, b: str) -> float:
+    """2 つの文の重なり（短い方の、ALIKE_N 字の並びのうち、もう片方にもある割合。0〜1）"""
+    sets = []
+    for text in (a, b):
+        bare = re.sub(r"[\W_]+", "", records.fold(text))
+        sets.append({bare[i:i + ALIKE_N] for i in range(len(bare) - ALIKE_N + 1)})
+    least = min(len(s) for s in sets)
+    return len(sets[0] & sets[1]) / least if least else 0.0
 
 
 # MARK: - 呼び名 → 記録の話し手の名前
@@ -107,6 +125,7 @@ class PlaudLines:
     def __init__(self, base: Path | None) -> None:
         self.folder = Path(base) / "digests" / "canonical" if base is not None else None
         self.cache: dict[str, tuple[tuple, list[dict]]] = {}
+        self.opened: tuple[str, tuple, dict] | None = None   # 最後に開いた 1 日の正本（merged 用。全部の日は控えない）
         self.lock = threading.Lock()
 
     def days(self, start: str | None = None, end: str | None = None) -> list[str]:
@@ -149,6 +168,67 @@ class PlaudLines:
                 rows.append(row)
             self.cache[day] = (stamp, rows)
             return rows
+
+    def _open(self, day: str) -> dict | None:
+        """その日の正本の全部（最後の 1 日だけ控える）。無い・読めないときは None"""
+        if self.folder is None or not DAY_FILE.fullmatch(day):
+            return None
+        path = self.folder / f"{day}.json"
+        try:
+            stat = path.stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            with self.lock:
+                if self.opened is not None and self.opened[:2] == (day, stamp):
+                    return self.opened[2]
+            body = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(body, dict) or not isinstance(body.get("lines"), list):
+            return None
+        with self.lock:
+            self.opened = (day, stamp, body)
+        return body
+
+    def merged(self, day: str, start: int, end: int) -> dict | None:
+        """start〜end（その日の 0 時からの秒）の正本の行。PLAUD の文と、PLAUD が拾わなかったアプリの行を時刻の順に並べたもの。
+
+        PLAUD の行が MERGE_MIN より少ない・その録音の時刻をアプリに合わせられていないときは None（今までの行で見せる）"""
+        body = self._open(day)
+        if body is None:
+            return None
+        recordings = body.get("recordings") or []
+        placed = {i for i, r in enumerate(recordings) if isinstance(r, dict) and r.get("clock") == "aligned"}
+        rows, used, weak = [], set(), 0
+        for line in body["lines"]:
+            if not isinstance(line, dict) or not isinstance(line.get("text"), str):
+                continue
+            at = _seconds(str(line.get("time") or ""))
+            if at is None or not start - MERGE_PAD <= at <= end + MERGE_PAD:
+                continue
+            plaud = line.get("source") == "plaud"
+            if plaud and line.get("rec") not in placed:
+                return None        # 時刻の合っていない録音が混ざる所では、別の時間の文を見せてしまう
+            if not plaud and line.get("weak"):
+                weak += 1          # 聞き取りが弱い行（正本でも文を載せない）
+                continue
+            out = {"local": line["time"], "speaker": line.get("speaker") or None, "text": line["text"],
+                   "from": "plaud" if plaud else "app"}
+            voice = str(line.get("plaud_speaker") or "").strip()
+            if out["speaker"] is None and voice:
+                if NUMBERED.fullmatch(voice):
+                    out["voice"] = voice                    # だれかは分からないが、同じ録音の中で同じ番号なら同じ声
+                else:
+                    out["speaker"] = records.SELF_NAME      # PLAUD が持ち主と名付けた声
+            if line.get("conflict_with"):
+                out["unsure"] = True
+            if isinstance(line.get("self_off"), dict) and out["speaker"] is None:
+                out["speaker_was"] = line["self_off"].get("was") or records.SELF_NAME
+            rows.append(out)
+            if plaud:
+                used.add(line["rec"])
+        if sum(1 for r in rows if r["from"] == "plaud") < MERGE_MIN:
+            return None
+        return {"lines": rows, "recordings": [f"{day}|plaud|{i}" for i in sorted(used)], "weak": weak}
 
     @staticmethod
     def _out(row: dict, text: str | None = None) -> dict:

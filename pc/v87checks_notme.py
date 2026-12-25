@@ -140,7 +140,7 @@ def run_all() -> int:
         failed += say(logs and all("見本 本人" not in t and "見本の文" not in t for t in logs), "記録（log.txt）は数だけ")
 
         # 読む側
-        tools = lifelog_mcp.Tools(home, None, {"mothership": str(mother)})
+        tools = lifelog_mcp.Tools(home, None, {"lifelog_home": str(mother)})
         day = tools.reader.day(DAYS[0])
         lines = {line["time"]: line for c in day["conversations"] for line in c["lines"]}
         gone = lifelog_mcp.line_out(lines[moment(400)])
@@ -151,7 +151,7 @@ def run_all() -> int:
         again = {line["time"]: line for c in tools.reader.day(DAYS[0])["conversations"] for line in c["lines"]}
         failed += say(again[moment(400)]["speaker"] == "自分", "一覧が無くなれば、覚えた分も読み直して元の札に戻る")
         notme.run(home, store, mother, {}, logs.append, True, TODAY)
-        stopped = lifelog_mcp.Tools(home, None, {"not_me": {"enabled": False}})
+        stopped = lifelog_mcp.Tools(home, None, {"lifelog_home": str(mother), "not_me": {"enabled": False}})
         failed += say(all(line["speaker"] for c in stopped.reader.day(DAYS[0])["conversations"] for line in c["lines"])
                       and notme.run(home, store, mother, {"not_me": {"enabled": False}}, logs.append, True, TODAY) == {"skipped": "stopped"},
                       "\"not_me\": {\"enabled\": false} で、一覧があっても元の札のまま")

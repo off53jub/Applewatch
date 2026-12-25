@@ -804,3 +804,12 @@ iPhone のタスクの「母艦のやること」に、母艦（D:\Lifelog）の
 ・本人が手で直した行、PLAUD が本人と言っている時間の行、声を測れていない行は外しません。1 日の 75%（仮）より多くが外れる日も外しません。
 ・止める: config.json に "not_me": {"enabled": false}（どこも元の札に戻ります）。測った数は docs\not-me.md。
 ・確かめ: python v87checks_notme.py（v37checks_s37v.py の最後でも動きます）
+
+■ 2026-12-25: 会話を開いたとき、PLAUD の文で見せる（Claude から記録を探す道具）
+・get_conversation で会話を開いたとき、同じ時間に PLAUD の文があれば、母艦の 1 日の正本（digests\canonical）の行で返します
+  （PLAUD の文と、PLAUD が拾わなかった家の PC の文を時刻の順に。行の from が plaud か app）。家の PC の元の行は raw: true で。
+・時刻をアプリに合わせていない録音・PLAUD の行が 3 行より少ない会話は、今までどおり家の PC の文です。同じ時間のはずなのに文が
+  重ならないとき（5 字の並びの重なりが 0.065 未満・仮）は、差し替えずに PLAUD の録音の id だけを添えます。
+・--exclude-work で起動したときは使いません（PLAUD の行には職場の印が無いため）。
+・Opus のまとめ（deepread.py）でも、声が本人と違う行には「自分」と書かなくしました（一覧は not-me。止め方は上と同じ）。
+・測った数は docs\open-best-text.md。確かめ: python v88checks_opentext.py（v37checks_s37v.py の最後でも動きます）
