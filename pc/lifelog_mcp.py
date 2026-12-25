@@ -58,6 +58,7 @@ import askwide  # 2026-12-25: PLAUD の行・呼び名から話し手の名前�
 import gpu
 import mothership
 import motherquery  # 2026-11-16（強化案 129）: 場所・年表・約束・人と場所のページ（母艦を読むだけ）
+import notme  # 2026-12-25: 声が本人と違う行の「自分」を外して読む
 import records
 import s63pmcp_links  # 2026-12-06（s63・案 32-19）: 会話に、母艦が結んだ相手（支払い・写真・LINE・予定・場所）を添える
 import s26pmcp  # 2026-11-25（s26 結7）: 体・LINE・写真・予定の実績・出来事の流れと、候補を置く道具
@@ -80,6 +81,7 @@ DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 INSTRUCTIONS = ("家の PC（LifeLog PC）にある会話の記録を読むための道具です。読むだけで、記録は変えられません。"
                 "{WORK}"
                 "時刻の local はこの PC の時刻です。会話の id は get_conversation に渡します。"
+                "行の speaker_was は、声が本人と違うので外した前の札です（機械の見立て。その行は本人の発言として扱わない）。"
                 "add_note・add_person_fact は候補を置くだけで、台帳や人物ノートは変えません（決めるのは本人）。")
 
 # 道具の説明の {WORK} に入る文。前は、職場の会話も返しているのに「返しません」と書いてあった（2026-12-25 に直した）
@@ -120,8 +122,9 @@ def local_time(ms: int) -> str:
 class Reader:
     """HOME/records/<日>.json を読むだけ（置き換え・一覧の書き直し・片付けをしない。records.RecordStore は使わない）"""
 
-    def __init__(self, home: Path) -> None:
+    def __init__(self, home: Path, config: dict | None = None) -> None:
         self.home = Path(home)
+        self.config = config or {}
         self.folder = self.home / "records"
         self.lock = threading.Lock()
         self.cache: dict[str, tuple[tuple, dict | None]] = {}
@@ -143,13 +146,14 @@ class Reader:
             stat = path.stat()
         except OSError:
             return None
-        stamp = (stat.st_mtime_ns, stat.st_size)
+        stamp = (stat.st_mtime_ns, stat.st_size, notme.stamp(self.home, day))
         with self.lock:
             hit = self.cache.get(day)
             if hit is not None and hit[0] == stamp:
                 return hit[1]
         try:
             parsed = records.parse_record(json.loads(path.read_bytes().decode("utf-8")))
+            notme.apply(parsed, notme.off_times(self.home, day, self.config))   # 記録のファイルは変えない
         except (OSError, UnicodeDecodeError, ValueError) as error:
             note(f"記録 {day} を読めませんでした: {type(error).__name__}")
             parsed = None
@@ -194,6 +198,8 @@ def line_out(line: dict) -> dict:
     """行の1つ分（音声の名前・位置は入れない）"""
     out = {"time": records.iso_ms(line["time"]), "local": local_time(line["time"])[11:], "speaker": line.get("speaker"),
            "text": line["text"]}
+    if line.get("speaker_was"):
+        out["speaker_was"] = line["speaker_was"]
     if line.get("media"):
         out["media"] = line["media"]
     if line.get("marked"):
@@ -420,7 +426,7 @@ class Tools:
         self.home = Path(home)
         self.config = config if config is not None else load_config(self.home)
         self.digest_cache: tuple | None = None
-        self.reader = Reader(self.home)
+        self.reader = Reader(self.home, self.config)
         self.index = ReadOnlyIndex(self.home / "semantic.db", embedder) if embedder is not None else None
         # 2026-12-25: 会話ごとの見出しと要点（convindex.py が作る。無ければ使わない）
         self.conv_index = ReadOnlyIndex(self.home / convindex.FILE, embedder) if embedder is not None else None
