@@ -177,6 +177,7 @@ def run_all() -> int:
     failed += __import__("v83checks_haas15").run_all()  # 2026-12-23 Haas-ja v1.5 を多数決の 1 票に足す（haas15.py）
     failed += __import__("v84checks_whole").run_all()  # 2026-12-23 声の判定で落とさない（v1.5 に区切りをまるごと読ませる）
     failed += __import__("v85checks_conv").run_all()  # 2026-12-25 会話ごとの見出しと要点でも意味で探す（convindex.py）
+    failed += __import__("v86checks_askwide").run_all()  # 2026-12-25 PLAUD の行・呼び名・かなの違いでも探す（askwide.py）
     return failed
 
 

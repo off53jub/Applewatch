@@ -28,7 +28,13 @@
   （search_text・search_meaning も、include_digest（既定 true）なら digest_hits に仕事のまとめの行を別に付ける。
    hits の形は変えない。仕事のまとめは職場の話なので、--exclude-work のときは出さない。ファイルは読むだけ）
 
-**職場の会話は、どの道具からも返さない。** 職場の印（iPhone が POST /records/<日> の "work" で送る）が付いた会話と、
+  2026-12-25（中身は askwide.py。母艦を読むだけ）:
+- search_text に PLAUD の行（plaud_hits）・0 件のときだけ、かなをそろえた探し直し
+- conversations_with は、母艦の人の対応表で同じ人の別の名前へ広げる
+- get_conversation は PLAUD の録音（id が "日|plaud|番号"）も読める
+
+**職場の会話は、既定では返す**（2026-11-07 本人の決定）。--exclude-work で起動したときだけ、どの道具からも返さない:
+職場の印（iPhone が POST /records/<日> の "work" で送る）が付いた会話と、
 印が分からない会話（古い iPhone から来た日・PC に記録が無い日の、意味で探すの行）は、返す前に必ず外す。外した数だけ返す。
 1日のまとめ（1日の流れ・決まったことなど）は、職場の会話も混ぜて作られているので、その日に職場の会話も
 分からない会話も無いときだけ返す。
@@ -48,6 +54,7 @@ import threading
 import time
 from pathlib import Path
 
+import askwide  # 2026-12-25: PLAUD の行・呼び名から話し手の名前・かなの違い（母艦を読むだけ）
 import gpu
 import mothership
 import motherquery  # 2026-11-16（強化案 129）: 場所・年表・約束・人と場所のページ（母艦を読むだけ）
@@ -68,11 +75,26 @@ CONV_K = 5           # search_meaning に付ける、見出しと要点の近い
 K_MAX = 50
 TEXT_LIMIT = 200          # 探す言葉の長さの上限
 CONTEXT = 2               # 意味で探すときに前後に付ける行の数
+CACHE_DAYS = 64           # 読んだ記録を控えておく日の数
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 INSTRUCTIONS = ("家の PC（LifeLog PC）にある会話の記録を読むための道具です。読むだけで、記録は変えられません。"
-                "職場の会話と、職場かどうか分からない会話は返しません（外した数だけ返します）。"
+                "{WORK}"
                 "時刻の local はこの PC の時刻です。会話の id は get_conversation に渡します。"
                 "add_note・add_person_fact は候補を置くだけで、台帳や人物ノートは変えません（決めるのは本人）。")
+
+# 道具の説明の {WORK} に入る文。前は、職場の会話も返しているのに「返しません」と書いてあった（2026-12-25 に直した）
+WORK_WORDS = {True: "職場の会話も返します（中身を、ほかの人に見せる物や公開の場所へ写さないこと）。",
+              False: "職場の会話と、職場かどうか分からない会話は返しません（外した数を excluded_work に返します）。"}
+
+
+def told(text: str) -> str:
+    """{WORK} を、今の起動のしかたの文にする"""
+    return text.replace("{WORK}", WORK_WORDS[INCLUDE_WORK])
+
+
+def tool_list() -> list[dict]:
+    """tools/list の答え（説明だけ、今の起動のしかたに合わせる）"""
+    return [dict(tool, description=told(tool["description"])) for tool in TOOLS]
 
 
 def default_home() -> Path:
@@ -132,8 +154,13 @@ class Reader:
             note(f"記録 {day} を読めませんでした: {type(error).__name__}")
             parsed = None
         with self.lock:
-            if len(self.cache) > 64:
-                self.cache.clear()
+            # 2026-12-25: 前は、いっぱいになると全部捨てていた。記録が 65 日を超えると、探すたびに全部の日を読み直していた
+            # （約 4 秒）。いまは新しい日を優先して残し、古い日は控えない（控える数は同じなので、メモリは増えない）
+            if day not in self.cache and len(self.cache) >= CACHE_DAYS:
+                oldest = min(self.cache)
+                if day < oldest:
+                    return parsed
+                del self.cache[oldest]
             self.cache[day] = (stamp, parsed)
         return parsed
 
@@ -291,7 +318,7 @@ DIGEST_PROP = {"type": "boolean", "description": "仕事のまとめの行も di
 TOOLS = [
     {"name": "list_conversations",
      "description": "日付で会話の一覧を出す（1日なら day、何日かなら from と to。新しい日から）。"
-                    "職場の会話と職場かどうか分からない会話は出さず、外した数を excluded_work に返す。",
+                    "{WORK}",
      "inputSchema": {"type": "object", "properties": {
          "day": {"type": "string", "description": "日（YYYY-MM-DD）"},
          "from": {"type": "string", "description": "始めの日（YYYY-MM-DD）"},
@@ -299,7 +326,10 @@ TOOLS = [
          "limit": {"type": "integer", "description": f"出す会話の数（{LIMIT_MAX} まで。既定 {LIMIT_DEFAULT}）"}}}},
     {"name": "search_text",
      "description": "言葉で探す（空白で区切った言葉が全部ある行。話し手の名前でも当たる。全角・半角と大文字・小文字は同じとみなす）。"
-                    "新しい日から。職場の会話と分からない会話は探さない。",
+                    "新しい日から。{WORK}"
+                    "plaud_hits には、PLAUD の録音の行を付ける（文字は PLAUD のほうが正確なことが多い。speaker が null の行は、だれか分からない）。"
+                    "続きは、行の conversation を get_conversation に渡して読む。"
+                    "1 件も無いときは、ひらがな・カタカナの違いをそろえて探し直し、当たれば widened を付ける。",
      "inputSchema": {"type": "object", "required": ["query"], "properties": {
          "query": {"type": "string", "description": "探す言葉"},
          "from": {"type": "string"}, "to": {"type": "string"},
@@ -308,8 +338,8 @@ TOOLS = [
     {"name": "search_meaning",
      "description": "意味で探す（言葉が同じでなくても意味の近い行。この PC の Ollama の bge-m3 を使う）。前後の行も付ける。"
                     "conversations には、見出しと要点が近い会話を 5 つまで付ける（どの話だったかを探すときは、こちらを先に見る）。"
-                    "日が分かるときは from と to でしぼると、よく当たる。"
-                    "職場の会話と分からない会話は出さない。",
+                    "日が分かるときは from と to でしぼると、よく当たる。PLAUD の行は探さない（それは search_text で）。"
+                    "{WORK}",
      "inputSchema": {"type": "object", "required": ["query"], "properties": {
          "query": {"type": "string", "description": "探したいこと"},
          "from": {"type": "string"}, "to": {"type": "string"},
@@ -317,19 +347,22 @@ TOOLS = [
          "k": {"type": "integer", "description": f"出す数（{K_MAX} まで。既定 {K_DEFAULT}）"}}}},
     {"name": "conversations_with",
      "description": "人の名前で、その人と話した会話を探す（名前の一部でもよい。「自分」は探せない）。新しい日から。"
-                    "職場の会話と分からない会話は出さない。",
+                    "呼び名が人の対応表で 1 人に決まれば、同じ人の別の名前でも探す（matched に、当たった話し手の名前）。"
+                    "決まらなければ candidates に候補を返す。{WORK}",
      "inputSchema": {"type": "object", "required": ["name"], "properties": {
          "name": {"type": "string", "description": "人の名前"},
          "from": {"type": "string"}, "to": {"type": "string"},
          "limit": {"type": "integer", "description": f"出す会話の数（{LIMIT_MAX} まで。既定 {LIMIT_DEFAULT}）"}}}},
     {"name": "get_conversation",
      "description": "1つの会話の中身（行ごとの時刻・話し手・文）。id はほかの道具が返す \"日|始まりのミリ秒\"。"
-                    "職場の会話と分からない会話は出さない。"
+                    "PLAUD の録音は \"日|plaud|番号\"（search_text の plaud_hits）。長いので around に時刻を入れると、その前後 10 分だけ返す。"
+                    "{WORK}"
                     "職場ではないと分かっている会話には、母艦が結んだ相手（支払い・写真・LINE・予定・場所・相手の推し）を"
                     "\"linked\"（{note, items, more?}。10 件まで）で添える。tier の「確か」は時刻や中身が強く合うもの"
                     "（既定では「確か」だけを添える。「たぶん」は当たらないことがあるもの）。職場のものは添えない。無ければ linked は付かない。",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {
-         "id": {"type": "string", "description": "会話の id（例 2026-11-07|1762498800000）"}}}},
+         "id": {"type": "string", "description": "会話の id（例 2026-11-07|1762498800000・PLAUD は 2026-11-07|plaud|0）"},
+         "around": {"type": "string", "description": "PLAUD の録音だけ: この時刻（HH:MM）の前後 10 分にしぼる"}}}},
     {"name": "search_digest",
      "description": "仕事のまとめ（取り込んだ会議などの、決まったこと・自分の宿題など）の行を、言葉で探す"
                     "（空白で区切った言葉が全部ある行。全角・半角と大文字・小文字は同じとみなす）。新しい日から。"
@@ -391,6 +424,7 @@ class Tools:
         self.index = ReadOnlyIndex(self.home / "semantic.db", embedder) if embedder is not None else None
         # 2026-12-25: 会話ごとの見出しと要点（convindex.py が作る。無ければ使わない）
         self.conv_index = ReadOnlyIndex(self.home / convindex.FILE, embedder) if embedder is not None else None
+        self.plaud = askwide.PlaudLines(self._mother())   # 2026-12-25: 母艦の 1 日の正本の PLAUD の行
 
     def call(self, name: str, args: dict) -> dict:
         if not isinstance(args, dict):
@@ -431,13 +465,14 @@ class Tools:
     def _digest_out(line: dict) -> dict:
         return {"kind": "work-digest", "day": line["day"], "heading": line["heading"], "text": line["text"]}
 
-    def _digest_words(self, query: str, start: str | None, end: str | None, limit: int) -> tuple[list[dict], bool]:
-        terms = [records.fold(t) for t in query.split() if t.strip()]
+    def _digest_words(self, query: str, start: str | None, end: str | None, limit: int,
+                      form=records.fold) -> tuple[list[dict], bool]:
+        terms = [form(t) for t in query.split() if t.strip()]
         hits, more = [], False
         for line in self._digests():
             if (start and line["day"] < start) or (end and line["day"] > end):
                 continue
-            folded = records.fold(f"{line['heading']} {line['text']}")
+            folded = form(f"{line['heading']} {line['text']}")
             if all(term in folded for term in terms):
                 if len(hits) >= limit:
                     more = True
@@ -586,13 +621,26 @@ class Tools:
         query = _text(args, "query", required=True)
         start, end = _range(args)
         limit = _count(args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
-        terms = [records.fold(t) for t in query.split() if t.strip()]
         found, excluded = self._scan(start, end)
+        out = self._words(found, query, start, end, limit, args, records.fold)
+        if not any(out.get(key) for key in ("hits", "plaud_hits", "digest_hits")):
+            # 2026-12-25: 1 件も無いときだけ、ひらがな・カタカナの違いをそろえて探し直す（いつもだと「ハイ」で「はい」が全部当たる）
+            again = self._words(found, query, start, end, limit, args, askwide.wide)
+            if any(again.get(key) for key in ("hits", "plaud_hits", "digest_hits")):
+                out = dict(again, widened="ひらがな・カタカナの違いをそろえて探しました")
+            else:
+                out["message"] = "1 件もありません。文字起こしでは別の字になっていることがあります（search_meaning か、別の書き方で）"
+        out["excluded_work"] = excluded
+        return out
+
+    def _words(self, found, query: str, start: str | None, end: str | None, limit: int, args: dict, form) -> dict:
+        """言葉が全部ある行（form は比べ方）。会話の行・PLAUD の行・仕事のまとめの行"""
+        terms = [form(t) for t in query.split() if t.strip()]
         hits = []
         more = False
         for day, c in found:
             for line in c["lines"]:
-                folded = records.fold(f"{line.get('speaker') or ''} {line['text']}")
+                folded = form(f"{line.get('speaker') or ''} {line['text']}")
                 if all(term in folded for term in terms):
                     if len(hits) >= limit:
                         more = True
@@ -600,11 +648,17 @@ class Tools:
                     hits.append(dict(line_out(line), day=day, conversation=conversation_id(day, c), title=c.get("title")))
             if more:
                 break
-        out = {"hits": hits, "excluded_work": excluded}
+        out: dict = {"hits": hits}
         if more:
             out["more"] = True
+        if INCLUDE_WORK:   # PLAUD の行には職場の印が無いので、--exclude-work では出さない
+            plaud, plaud_more = self.plaud.search(query, start, end, min(limit, askwide.PLAUD_LIMIT), form)
+            if plaud:
+                out["plaud_hits"] = plaud
+            if plaud_more:
+                out["plaud_more"] = True
         if args.get("include_digest", True) is not False and INCLUDE_WORK:
-            digest, digest_more = self._digest_words(query, start, end, limit)
+            digest, digest_more = self._digest_words(query, start, end, limit, form)
             out["digest_hits"] = digest
             if digest_more:
                 out["digest_more"] = True
@@ -618,10 +672,11 @@ class Tools:
         start, end = _range(args)
         limit = _count(args, "limit", LIMIT_DEFAULT, LIMIT_MAX)
         found, excluded = self._scan(start, end)
+        known, candidates = askwide.names_for(self._mother(), name)   # 2026-12-25: 人の対応表で、同じ人の別の名前へ
         items = []
         total = 0
         for day, c in found:
-            matched = [p for p in records.people(c) if wanted in records.fold(p)]
+            matched = [p for p in records.people(c) if wanted in records.fold(p) or askwide.same_person(p, known)]
             if not matched:
                 continue
             total += 1
@@ -629,6 +684,8 @@ class Tools:
                 said = sum(1 for line in c["lines"] if line.get("speaker") in matched)
                 items.append(dict(brief(day, c), matched=matched, their_lines=said))
         out = {"conversations": items, "count": total, "excluded_work": excluded}
+        if candidates:
+            out["candidates"] = candidates   # 同じ呼び名の人が 2 人以上。混ぜないで、どの人かを確かめる
         if total > len(items):
             out["more"] = total - len(items)
         return out
@@ -649,6 +706,14 @@ class Tools:
 
     def get_conversation(self, args: dict) -> dict:
         ident = _text(args, "id", required=True)
+        if askwide.PLAUD_ID.fullmatch(ident):
+            if not INCLUDE_WORK:
+                return {"conversation": None, "excluded_work": 1,
+                        "message": "PLAUD の録音には職場の話も混ざるので、この起動（--exclude-work）では出せません"}
+            recording = self.plaud.recording(ident, _text(args, "around", limit=10))
+            if recording is None:
+                raise LookupError("その録音は母艦の正本にありません")
+            return {"conversation": recording, "excluded_work": 0}
         day, c, _ = self._find(ident)
         if c is None:
             raise LookupError("その会話は PC の記録にありません")
@@ -791,11 +856,11 @@ class Server:
                                "capabilities": {"tools": {"listChanged": False}},
                                "serverInfo": {"name": NAME, "title": "LifeLog の記録（家の PC・読むだけ）",
                                               "version": SERVER_VERSION},
-                               "instructions": INSTRUCTIONS})
+                               "instructions": told(INSTRUCTIONS)})
         elif method == "ping":
             self.reply(ident, {})
         elif method == "tools/list":
-            self.reply(ident, {"tools": TOOLS})
+            self.reply(ident, {"tools": tool_list()})
         elif method == "tools/call":
             name = params.get("name")
             args = params.get("arguments") or {}
