@@ -361,6 +361,8 @@ TOOLS = [
          "limit": {"type": "integer", "description": f"出す会話の数（{LIMIT_MAX} まで。既定 {LIMIT_DEFAULT}）"}}}},
     {"name": "get_conversation",
      "description": "1つの会話の中身（行ごとの時刻・話し手・文）。id はほかの道具が返す \"日|始まりのミリ秒\"。"
+                    "同じ時間に PLAUD の文があれば、聞き違いの少ない PLAUD の文で返す（行の from が plaud。話し手が分からない行の voice は、"
+                    "同じ録音の中で同じ番号なら同じ声。PLAUD の無い会話は、今までどおり家の PC の文）。"
                     "PLAUD の録音は \"日|plaud|番号\"（search_text の plaud_hits）。長いので around に時刻を入れると、その前後 10 分だけ返す。"
                     "{WORK}"
                     "職場ではないと分かっている会話には、母艦が結んだ相手（支払い・写真・LINE・予定・場所・相手の推し）を"
@@ -368,7 +370,8 @@ TOOLS = [
                     "（既定では「確か」だけを添える。「たぶん」は当たらないことがあるもの）。職場のものは添えない。無ければ linked は付かない。",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {
          "id": {"type": "string", "description": "会話の id（例 2026-11-07|1762498800000・PLAUD は 2026-11-07|plaud|0）"},
-         "around": {"type": "string", "description": "PLAUD の録音だけ: この時刻（HH:MM）の前後 10 分にしぼる"}}}},
+         "around": {"type": "string", "description": "PLAUD の録音だけ: この時刻（HH:MM）の前後 10 分にしぼる"},
+         "raw": {"type": "boolean", "description": "true で、PLAUD の文を使わず、家の PC の元の行を返す（既定 false）"}}}},
     {"name": "search_digest",
      "description": "仕事のまとめ（取り込んだ会議などの、決まったこと・自分の宿題など）の行を、言葉で探す"
                     "（空白で区切った言葉が全部ある行。全角・半角と大文字・小文字は同じとみなす）。新しい日から。"
@@ -728,6 +731,10 @@ class Tools:
             return {"conversation": None, "excluded_work": 1,
                     "message": "この会話は出せません（職場の会話か、職場かどうか分からない会話です）"}
         out = dict(brief(day, c), lines=[line_out(line) for line in c["lines"]])
+        if INCLUDE_WORK and args.get("raw") is not True:   # 2026-12-25: 同じ時間に PLAUD の文があれば、正本の行で見せる
+            best = self._best_lines(day, c)
+            if best:
+                out.update(best)
         try:  # s26 結1: 場面の見込みを声で確かめた「たぶん」（確定ではない・本人の答えが上）
             import s26pvoice
 
@@ -747,6 +754,32 @@ class Tools:
         except Exception:  # noqa: BLE001
             pass
         return {"conversation": out, "excluded_work": 0}
+
+    def _best_lines(self, day: str, c: dict) -> dict | None:
+        """会話の時間の正本の行（PLAUD の文＋PLAUD が拾わなかったアプリの行）。PLAUD が無い・読めないときは None"""
+        clock = lambda ms: time.localtime(ms / 1000)  # noqa: E731
+        begin, finish = clock(c["start"]), clock(c["end"])
+        start = begin.tm_hour * 3600 + begin.tm_min * 60 + begin.tm_sec
+        end = finish.tm_hour * 3600 + finish.tm_min * 60 + finish.tm_sec
+        if time.strftime("%Y-%m-%d", begin) != day:
+            return None
+        if time.strftime("%Y-%m-%d", finish) != day:
+            end = 24 * 3600        # 日をまたいだ会話は、その日の終わりまで
+        try:
+            got = self.plaud.merged(day, start, end)
+        except Exception as error:  # noqa: BLE001 — 今までの行で答える
+            note(f"正本の行を使えませんでした: {type(error).__name__}")
+            return None
+        if not got:
+            return None
+        said = "\n".join(line["text"] for line in c["lines"] if not line.get("media"))
+        if askwide.alike(said, "\n".join(x["text"] for x in got["lines"] if x["from"] == "plaud")) < askwide.ALIKE_MIN:
+            # 時刻がずれている（別の話）のか、家の PC がほとんど聞き取れなかったのかを決められない。差し替えずに、在りかだけ添える
+            return {"plaud": got["recordings"],
+                    "plaud_note": "同じ時間に PLAUD の録音もあるが、文があまり重ならない。必要なら plaud の id と around（この会話の時刻）で開く"}
+        return {"lines": got["lines"], "plaud": got["recordings"], "app_lines": len(c["lines"]),
+                "text_from": "PLAUD の文と、PLAUD が拾わなかった家の PC の文を時刻の順に並べたもの（行の from）。"
+                             "家の PC の元の文は raw: true で"}
 
     def _near_conversations(self, query: str, start: str | None, end: str | None) -> list[dict]:
         """見出しと要点が問いに近い会話（CONV_K 個まで・近い順。2026-12-25）。索引がまだ無い・つまずいたときは空"""

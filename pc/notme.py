@@ -334,7 +334,9 @@ def stamp(home: Path, day: str) -> str:
 
 
 def off_times(home: Path, day: str, config: dict | None = None) -> dict[int, float | None]:
-    """その日の「自分」を外して読む行（時刻のミリ秒 → 近さ）。止めてあるとき・無いときは空"""
+    """その日の「自分」を外して読む行（時刻のミリ秒 → 近さ）。止めてあるとき・無いときは空。config が None なら HOME の設定を読む"""
+    if config is None:
+        config = _read(Path(home) / "config.json")
     if not settings(config)["enabled"] or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
         return {}
     data = _read(Path(home) / FOLDER / f"{day}.json") or {}
