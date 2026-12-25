@@ -289,6 +289,7 @@ struct TodayView: View {
                 // 「録音の状態」「次にやること」「本人の対応が要ること」の 3 つだけにする（入らないものは「ほかのカード」に畳む）。
                 // 切ったときは前の並びのまま。下の録音の帯（録る・印・会議・ライブ字幕）は、どちらでも同じ場所
                 let layout = S33ABook.shared.layout(S24Today.layout(fold: todayFold, part: part))
+                TodayAskRow()  // 記録に質問する（2026-12-26。AskViews.swift）
                 if todayFold {
                     let plan: R1215TodayPlan = R1217Slim.todayPlan(R1215Today.plan(top: layout.top, more: layout.more), slim: R1217Slim.active(slim, tabs: tabsOn))
                     ForEach(plan.frames, id: \.frame) { f in
