@@ -5,8 +5,10 @@
 
 - 記録（records）は書き換えない。「この行の「自分」は外して読む」という一覧を HOME/not-me/<日>.json に置くだけ。
   読む側（記録を探す道具 lifelog_mcp.py・母艦の正本）が重ねる。config.json の "not_me": {"enabled": false} で、どこも元の札に戻る。
-- 決め方: voices/<日>.npz にある声の特徴から、その日の全部の区間の平均（マイク・部屋の癖）を引き、本人の声の真ん中との近さを見る。
-  cut 未満の「自分」の行を外す。
+- 決め方: voices/<日>.npz にある声の特徴から、マイクと部屋の癖（平均）を引き、本人の声の真ん中との近さを見る。
+  引く平均は「その日の全部の区間」と「ほかの日」の 2 通りで、どちらで見ても cut 未満の「自分」の行だけを外す。
+  その日の平均だけだと、一日中ひとりで話していた日に、本人の声が平均になってしまい、本人の行を外す（2026-11-27 の記録で 229 行中 60 行）。
+  ほかの日の平均だけだと、マイクが替わった日に全部がずれる。
 - 本人の声の真ん中: PLAUD が本人と名付けた発話（母艦の正本 digests/canonical の plaud_speaker が「話者N」でないもの）と
   重なる区間の平均。アプリの「自分」の札は使わない（間違いの混ざった札で作ると、間違いを正しいと見てしまう）。
   その日を除いた、ほかの日の分だけで作る。
@@ -39,10 +41,11 @@ LABEL = "自分"
 
 DEFAULTS = {
     "enabled": True,
-    "cut": 0.05,          # 仮: 本人の声の真ん中との近さがこれ未満なら、本人ではないと見る（12/18 までで選び、12/19〜25 で確かめた）
+    "cut": 0.10,          # 仮: 本人の声の真ん中との近さがこれ未満なら、本人ではないと見る（12/18 までで選び、12/19〜25 で確かめた）
     "min_seconds": 1.5,   # これより短い区間は、声の特徴がぶれるので単独では決めない（voices.CLIP_MIN と同じ）
     "min_day": 40,        # その日の平均を引くのに要る区間の数
     "min_center": 40,     # 本人の声の真ん中に要る区間の数（ほかの日の分）
+    "min_days": 3,        # ほかの日の平均に要る日数
     "scan_days": 30,      # さかのぼる日数（声の特徴は voices.KEEP_DAYS 日だけある）
     "center_days": 60,    # 真ん中に使う日ごとの控えを残す日数
     "edge_seconds": 1.0,  # 真ん中を作るとき、発話の境目からこれより近い区間は使わない（PLAUD の時刻は 1 秒きざみ）
@@ -156,7 +159,7 @@ def _middle(seg: dict) -> float:
 
 
 def measure(home: Path, store, day: str, cfg: dict) -> tuple[list[dict], np.ndarray | None]:
-    """その日の測れた区間と、日の平均を引いて長さ 1 にした声の特徴。足りない日は ([], None)"""
+    """その日の測れた区間と、長さ 1 にそろえた声の特徴（平均はまだ引かない）。足りない日は ([], None)"""
     parsed = store.day(day) if store is not None else None
     if parsed is None:
         return [], None
@@ -173,42 +176,57 @@ def measure(home: Path, store, day: str, cfg: dict) -> tuple[list[dict], np.ndar
             rows.append(unit)
     if len(rows) < int(cfg["min_day"]):
         return [], None
-    matrix = np.stack(rows)
-    matrix = matrix - matrix.mean(axis=0)
-    size = np.linalg.norm(matrix, axis=1, keepdims=True)
-    return segs, matrix / np.where(size > 0, size, 1.0)
+    return segs, np.stack(rows)
 
 
-def own_sum(segs: list[dict], matrix: np.ndarray, spans: list[tuple[int, int]], cfg: dict) -> tuple[np.ndarray | None, int]:
-    """PLAUD が本人と名付けた区間の合計と数（真ん中の材料）"""
+def day_part(segs: list[dict], matrix: np.ndarray | None, spans: list[tuple[int, int]], cfg: dict) -> dict:
+    """その日の控え（真ん中と平均の材料）: 全部の区間の平均 mean・PLAUD が本人と名付けた区間の合計 sum と数 n"""
+    if matrix is None:
+        return {"n": 0, "sum": [], "mean": []}
     edge = float(cfg["edge_seconds"]) * 1000
     pick = [i for i, seg in enumerate(segs) if _inside(_middle(seg), spans, edge)]
-    return (matrix[pick].sum(axis=0), len(pick)) if pick else (None, 0)
+    nums = lambda v: [round(float(x), 5) for x in v]  # noqa: E731
+    return {"n": len(pick), "sum": nums(matrix[pick].sum(axis=0)) if pick else [], "mean": nums(matrix.mean(axis=0))}
 
 
-def center_for(parts: dict[str, dict], day: str, cfg: dict) -> tuple[np.ndarray | None, int]:
-    """その日を除いた、本人の声の真ん中と、使った区間の数"""
-    rows = [p for d, p in parts.items() if d != day and p.get("model") == voices.MODEL and p.get("n")]
-    count = sum(int(p["n"]) for p in rows)
-    if count < int(cfg["min_center"]):
-        return None, count
-    return voices._unit(np.sum([np.asarray(p["sum"], dtype=np.float64) for p in rows], axis=0)), count
+def frames(parts: dict[str, dict], day: str, matrix: np.ndarray, cfg: dict) -> tuple[list[tuple[np.ndarray, np.ndarray]], int]:
+    """[(引く平均, 本人の声の真ん中)] を 2 通り（その日の平均・ほかの日の平均）と、真ん中に使った区間の数。足りなければ空"""
+    size = matrix.shape[1]
+    rows = [p for d, p in parts.items() if d != day and p.get("model") == voices.MODEL and len(p.get("mean") or []) == size]
+    owned = [p for p in rows if p.get("n") and len(p["sum"]) == size]
+    count = sum(int(p["n"]) for p in owned)
+    if count < int(cfg["min_center"]) or len(rows) < int(cfg["min_days"]):
+        return [], count
+    total = np.sum([np.asarray(p["sum"], dtype=np.float64) for p in owned], axis=0)
+    shift = np.sum([np.asarray(p["mean"], dtype=np.float64) * int(p["n"]) for p in owned], axis=0)
+    others = np.mean([np.asarray(p["mean"], dtype=np.float64) for p in rows], axis=0)
+    out = [(matrix.mean(axis=0), voices._unit(total - shift)), (others, voices._unit(total / count - others))]
+    return ([] if any(center is None for _, center in out) else out), count
 
 
-def judge(parsed: dict, segs: list[dict], matrix: np.ndarray, center: np.ndarray, spans: list[tuple[int, int]],
-          hand: set[int], cfg: dict) -> dict:
+def closeness(matrix: np.ndarray, pairs: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:
+    """区間ごとの、本人の声との近さ（2 通りのうち近いほう。どちらでも遠いときだけ小さくなる）"""
+    seen = []
+    for mean, center in pairs:
+        moved = matrix - mean
+        size = np.linalg.norm(moved, axis=1, keepdims=True)
+        seen.append((moved / np.where(size > 0, size, 1.0)) @ center)
+    return np.max(seen, axis=0)
+
+
+def judge(parsed: dict, segs: list[dict], sims: np.ndarray, spans: list[tuple[int, int]], hand: set[int], cfg: dict) -> dict:
     """「自分」の行を見て、外す行を返す"""
     cut = float(cfg["cut"])
     off: list[list] = []
     protected = 0
     heard: dict[str, list[bool]] = {}      # 音の名前 → 測れた「自分」の行が外れたか
     known: set[int] = set()
-    for seg, row in zip(segs, matrix):
+    for seg, near in zip(segs, sims):
         if seg["label"] != voices.SELF_LABEL:
             continue
         when = seg["line"]["time"]
         known.add(when)
-        sim = float(row @ center)
+        sim = float(near)
         gone = sim < cut
         if gone and (when in hand or _inside(_middle(seg), spans)):
             gone, protected = False, protected + 1
@@ -234,10 +252,10 @@ def build_day(home: Path, store, mother: Path | None, day: str, parts: dict[str,
     segs, matrix = measure(home, store, day, cfg)
     if matrix is None:
         return None
-    center, count = center_for(parts, day, cfg)
-    if center is None or len(center) != matrix.shape[1]:
+    pairs, count = frames(parts, day, matrix, cfg)
+    if not pairs:
         return None
-    got = judge(store.day(day), segs, matrix, center, own_spans(mother, day), hand_times(home, day), cfg)
+    got = judge(store.day(day), segs, closeness(matrix, pairs), own_spans(mother, day), hand_times(home, day), cfg)
     sure = sum(1 for _, sim in got["off"] if sim is not None)
     held = got["judged"] >= int(cfg["min_day"]) and sure > float(cfg["max_share"]) * got["judged"]
     return {"version": VERSION, "day": day, "model": voices.MODEL, "cut": float(cfg["cut"]), "center_lines": count,
@@ -272,14 +290,8 @@ def run(home: Path, store, mother: Path | None, config: dict | None, log: Callab
         stamps[day] = "/".join([rule, *(_stamp(p) for p in source)])
         if (parts.get(day) or {}).get("stamp") == stamps[day]:
             continue
-        spans = own_spans(mother, day)
-        total, count = None, 0
-        if spans:
-            segs, matrix = measure(home, store, day, cfg)
-            if matrix is not None:
-                total, count = own_sum(segs, matrix, spans, cfg)
-        parts[day] = {"stamp": stamps[day], "model": voices.MODEL, "n": count,
-                      "sum": [round(float(x), 5) for x in total] if total is not None else []}
+        segs, matrix = measure(home, store, day, cfg)
+        parts[day] = {"stamp": stamps[day], "model": voices.MODEL, **day_part(segs, matrix, own_spans(mother, day), cfg)}
         changed = True
     if changed or set(parts) != set(saved.get("days") or {}):
         _write(base / CENTER_FILE, {"version": VERSION, "made_on": today.isoformat(), "days": parts})

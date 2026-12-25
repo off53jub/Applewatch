@@ -24,7 +24,7 @@ import voices  # noqa: E402
 from v6checks import say  # noqa: E402
 
 TODAY = datetime.date(2026, 12, 25)
-DAYS = [(TODAY - datetime.timedelta(days=i)).isoformat() for i in range(4)]
+DAYS = [(TODAY - datetime.timedelta(days=i)).isoformat() for i in range(6)]
 DIM = 24
 RNG = np.random.default_rng(5)
 WHO = {"own": 0, "a": 1, "b": 2}
@@ -114,13 +114,14 @@ def run_all() -> int:
         failed += say(got["days"] == 0 and notme.off_times(home, DAYS[0]) == {}, "本人の見本が足りないあいだは、何も外さない")
         past(DAYS[1], home, mother)
         past(DAYS[2], home, mother)
+        past(DAYS[4], home, mother)
         before = {p.name: p.read_bytes() for p in (home / "records").glob("*.json")}
         failed += say(notme.run(home, store, mother, {}, logs.append, False, TODAY).get("skipped") == "not heavy time",
                       "重い所の時間でなければ何もしない")
         got = notme.run(home, store, mother, {}, logs.append, True, TODAY)
         off = notme.off_times(home, DAYS[0])
         moment = lambda sec: at(DAYS[0], sec)  # noqa: E731
-        failed += say(got["days"] == 3 and all(moment(400 + i * 10) in off for i in range(20)), "ほかの人の声の「自分」を外す")
+        failed += say(got["days"] == 4 and all(moment(400 + i * 10) in off for i in range(20)), "ほかの人の声の「自分」を外す")
         failed += say(not any(moment(i * 10) in off for i in range(30)), "本人の声の「自分」は外さない")
         failed += say(not any(moment(700 + i * 10) in off for i in range(20)), "「自分」でない札には触らない")
         failed += say(moment(1000) in off and off[moment(1000)] is None and moment(1010) not in off,
@@ -173,6 +174,25 @@ def run_all() -> int:
         notme.run(home, store, mother, {}, logs.append, True, TODAY)
         body = json.loads((home / notme.FOLDER / f"{DAYS[3]}.json").read_text(encoding="utf-8"))
         failed += say(body.get("held") is True and body["off"] == [] and body["count"] > 0, "ほとんどが外れる日は、その日は外さない（held）")
+
+        # 一日中ひとりで話していた日: 本人の声が「その日の平均」になっても、本人の行は外さない（2026-11-27 に見つけた）
+        rows = [{"sec": i * 10, "who": "own", "me": True, "audio": f"s{i}.m4a"} for i in range(90)]
+        rows += [{"sec": 1000 + i * 10, "who": "a", "me": True, "audio": f"t{i}.m4a"} for i in range(4)]
+        write_day(home, mother, DAYS[5], rows, [])
+        notme.run(home, store, mother, {}, logs.append, True, TODAY)
+        alone = notme.off_times(home, DAYS[5])
+        failed += say(len([m for m in alone if m < at(DAYS[5], 990)]) == 0, "ひとりで話していた日は、本人の行を外さない")
+        failed += say(all(at(DAYS[5], 1000 + i * 10) in alone for i in range(4)), "その日でも、ほかの人の声の行は外す")
+        # マイクが替わった日: どの声も同じだけずれても、本人の行は外さない
+        cfg = notme.settings({})
+        parts = json.loads((home / notme.FOLDER / notme.CENTER_FILE).read_text(encoding="utf-8"))["days"]
+        segs, matrix = notme.measure(home, store, DAYS[1], cfg)
+        shift = np.zeros(DIM)
+        shift[3] = 3.0
+        moved = matrix + shift
+        sims = notme.closeness(moved, notme.frames(parts, DAYS[1], moved, cfg)[0])
+        own = np.array([int(seg["audio"][1:-4]) % 2 == 0 for seg in segs])
+        failed += say(bool((sims[own] >= cfg["cut"]).all()), "マイクが替わって声が全部ずれた日も、本人の行は外さない")
     source = Path(knowme.__file__).read_text(encoding="utf-8")
     failed += say('("notme", lambda: notme.run(' in source, "見回り（knowme）に乗っている")
     return failed
