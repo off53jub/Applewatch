@@ -699,6 +699,16 @@ def whisper_wait_gpu(config: dict | None = None) -> bool:
     return not (value is False or (isinstance(value, str) and value.strip().lower() in ("false", "off", "no", "cpu")))
 
 
+def first_window(pieces):
+    """最初の窓（seek 0）の文だけを返す。
+
+    2026-12-26: 前は「2 つ目の窓の文が来たら止める」だったので、捨てるための窓を毎回 1 つ余分に読んでいた
+    （調べた 14 区間のうち 10。文は変わらず、時間だけかかる）。時刻の印を付けない読み方（without_timestamps）では、
+    1 つの窓から出る文は 1 つなので、1 つ目を受け取ったら続きを頼まない"""
+    piece = next(iter(pieces), None)
+    return [] if piece is None or getattr(piece, "seek", 0) > 0 else [piece]
+
+
 class WhisperEngine:
     """faster-whisper で Whisper を動かす。登録した言葉をヒント（initial_prompt）として渡せる
     （Haas-ja・ReazonSpeech にも、登録した言葉はホットワードとして渡している。USE_HOTWORDS・--no-hotwords）。
@@ -880,11 +890,9 @@ class WhisperEngine:
                         audio[a:b], language="ja", beam_size=5, initial_prompt=initial or None,
                         condition_on_previous_text=False, without_timestamps=True, vad_filter=False,
                         temperature=0.0, word_timestamps=WORD_TIMES)
-                    for piece in pieces:
-                        # 言葉の時刻を付けると、faster-whisper は最後の言葉の後ろをもう一度聞き直すことがある。
-                        # 区間は 30 秒の窓1つに収まるので、最初の窓（seek 0）だけを使えば、時刻を付けないときと同じ文になる
-                        if WORD_TIMES and getattr(piece, "seek", 0) > 0:
-                            break
+                    # 言葉の時刻を付けると、faster-whisper は最後の言葉の後ろをもう一度聞き直すことがある。
+                    # 区間は 30 秒の窓1つに収まるので、最初の窓（seek 0）だけを使えば、時刻を付けないときと同じ文になる
+                    for piece in (first_window(pieces) if WORD_TIMES else pieces):
                         text = piece.text.strip()
                         # 声が無いのに作った文（無音らしさが高く、自信が低い）と決まり文句は捨てる
                         if piece.no_speech_prob > 0.6 and piece.avg_logprob < -1.0:

@@ -813,3 +813,9 @@ iPhone のタスクの「母艦のやること」に、母艦（D:\Lifelog）の
 ・--exclude-work で起動したときは使いません（PLAUD の行には職場の印が無いため）。
 ・Opus のまとめ（deepread.py）でも、声が本人と違う行には「自分」と書かなくしました（一覧は not-me。止め方は上と同じ）。
 ・測った数は docs\open-best-text.md。確かめ: python v88checks_opentext.py（v37checks_s37v.py の最後でも動きます）
+
+■ 2026-12-26: Whisper に、捨てるための窓を読ませない
+・言葉の時刻を付ける読み方では、Whisper が文の後ろをもう一度読みます。前は、その 2 つ目の窓を読んでから捨てていました。
+  1 つ目の文を受け取ったら続きを頼まないようにしました。使う文は前と同じで、読む窓の数だけが減ります。
+・Whisper の票が空になる理由も調べました（決まり文句を捨てた分と、区間がきつく切れた分）。docs\whisper-silent.md
+・確かめ: python v89checks_onewindow.py（v37checks_s37v.py の最後でも動きます）
