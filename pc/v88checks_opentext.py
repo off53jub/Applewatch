@@ -76,6 +76,7 @@ def check_open(tools, base: Path) -> int:
                   "PLAUD の文と、PLAUD が拾わなかった家の PC の文を時刻の順に（前後の会話・弱い行は入れない）")
     failed += say([x["from"] for x in got["lines"]] == ["plaud", "plaud", "plaud", "app", "plaud"] and got["plaud"] == [f"{DAY}|plaud|0"]
                   and got["app_lines"] == 2 and got["text_from"], "どちらの文か・PLAUD の録音の id・元の行の数を添える")
+    failed += say(got["left_out"] == 1, "省いた弱い行の数を書く（黙って落とさない）")
     who = [(x["speaker"], x.get("voice")) for x in got["lines"]]
     failed += say(who == [("自分", None), ("ハナ", None), (None, "話者3"), ("ハナ", None), (None, "話者2")],
                   "PLAUD が持ち主と名付けた声は自分・番号だけの声は voice に残す")

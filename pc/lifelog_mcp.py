@@ -778,8 +778,9 @@ class Tools:
             return {"plaud": got["recordings"],
                     "plaud_note": "同じ時間に PLAUD の録音もあるが、文があまり重ならない。必要なら plaud の id と around（この会話の時刻）で開く"}
         return {"lines": got["lines"], "plaud": got["recordings"], "app_lines": len(c["lines"]),
+                **({"left_out": got["weak"]} if got["weak"] else {}),   # 聞き取りが弱くて省いた行の数（raw なら見える）
                 "text_from": "PLAUD の文と、PLAUD が拾わなかった家の PC の文を時刻の順に並べたもの（行の from）。"
-                             "家の PC の元の文は raw: true で"}
+                             "聞き取りが弱い行は省いた（数は left_out）。家の PC の元の文は raw: true で"}
 
     def _near_conversations(self, query: str, start: str | None, end: str | None) -> list[dict]:
         """見出しと要点が問いに近い会話（CONV_K 個まで・近い順。2026-12-25）。索引がまだ無い・つまずいたときは空"""
