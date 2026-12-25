@@ -30,6 +30,7 @@ import asrlearn
 import forget  # s20 次11（控えの掃除だけ）
 import holidaymarks
 import honne
+import notme  # 2026-12-25: 「自分」の札が、本人と違う声に付いている行を見つける（読む側が外して見る。記録は変えない）
 import jobfirst  # s21 速3: 新しい区切りが待っているあいだは、重い所をしない
 import plauddoubt
 import selflines  # s20 次6
@@ -121,6 +122,7 @@ def tick(now: datetime.datetime | None = None) -> dict:
         # s20 次6・次5: 自分の行の近さの印・声が集まりすぎた話し手の候補（重い所は heavy_ok の時間だけ・言語モデルは使わない）
         ("selflines", lambda: selflines.run(State.home, State.store, base, config, State.log, _days(2, today), heavy,
                                             mother_copy=copy, today=today)),
+        ("notme", lambda: notme.run(State.home, State.store, base, config, State.log, heavy, today=today)),   # 2026-12-25
         ("splitcand", lambda: splitcand.run(State.home, State.store, base, config, State.log, heavy, mother_copy=copy,
                                             today=today)),
         # 2026-12-15: 2 人が混ざった声を分ける案（音声を読むのは重い所の時間だけ。頼みもその時間に答える）
