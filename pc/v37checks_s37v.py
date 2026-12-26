@@ -182,6 +182,7 @@ def run_all() -> int:
     failed += __import__("v88checks_opentext").run_all()  # 2026-12-25 会話を開いたとき PLAUD の文で見せる（askwide.py）
     failed += __import__("v89checks_onewindow").run_all()  # 2026-12-26 Whisper に捨てるための窓を読ませない
     failed += __import__("v90checks_voicename").run_all()  # 2026-12-26 名前の無い声に、声の近さで「たぶん〇〇」を添える（voicename.py）
+    failed += __import__("v91checks_kari").run_all()       # 2026-12-26 会話の「いつ」を日にする関数と門（kari.py）
     return failed
 
 
