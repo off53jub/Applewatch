@@ -266,6 +266,8 @@ class PlaudLines:
                 out["unsure"] = True
             if isinstance(line.get("self_off"), dict) and out["speaker"] is None:
                 out["speaker_was"] = line["self_off"].get("was") or records.SELF_NAME
+            if line.get("speaker_maybe"):
+                out["speaker_maybe"] = line["speaker_maybe"]     # 2026-12-26: 声の近さで、たぶんこの人（母艦の正本の印）
             rows.append(out)
             if plaud:
                 used.add(line["rec"])

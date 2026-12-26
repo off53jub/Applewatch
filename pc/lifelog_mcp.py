@@ -31,6 +31,7 @@
   2026-12-25（中身は askwide.py。母艦を読むだけ）:
 - search_text に PLAUD の行（plaud_hits）・0 件のときだけ、かなをそろえた探し直し
 - conversations_with は、母艦の人の対応表で同じ人の別の名前へ広げる・母艦の会った記録を met_days に添える（2026-12-26）
+- 名前の無い声（人物N）に、声の近さで「たぶん〇〇」（speaker_maybe・maybe_people・maybe_lines。2026-12-26・中身は voicename.py）
 - get_conversation は PLAUD の録音（id が "日|plaud|番号"）も読める
 
 **職場の会話は、既定では返す**（2026-11-07 本人の決定）。--exclude-work で起動したときだけ、どの道具からも返さない:
@@ -59,6 +60,7 @@ import gpu
 import mothership
 import motherquery  # 2026-11-16（強化案 129）: 場所・年表・約束・人と場所のページ（母艦を読むだけ）
 import notme  # 2026-12-25: 声が本人と違う行の「自分」を外して読む
+import voicename  # 2026-12-26: 名前の無い声に、声の近さで「たぶん〇〇」を添えて読む
 import records
 import s63pmcp_links  # 2026-12-06（s63・案 32-19）: 会話に、母艦が結んだ相手（支払い・写真・LINE・予定・場所）を添える
 import s26pmcp  # 2026-11-25（s26 結7）: 体・LINE・写真・予定の実績・出来事の流れと、候補を置く道具
@@ -82,6 +84,7 @@ INSTRUCTIONS = ("家の PC（LifeLog PC）にある会話の記録を読むた�
                 "{WORK}"
                 "時刻の local はこの PC の時刻です。会話の id は get_conversation に渡します。"
                 "行の speaker_was は、声が本人と違うので外した前の札です（機械の見立て。その行は本人の発言として扱わない）。"
+                "行の speaker_maybe は、名前の無い声が、声の近さでたぶんその人という印です（確定ではない。答えるときは「たぶん」を付ける）。"
                 "add_note・add_person_fact は候補を置くだけで、台帳や人物ノートは変えません（決めるのは本人）。")
 
 # 道具の説明の {WORK} に入る文。前は、職場の会話も返しているのに「返しません」と書いてあった（2026-12-25 に直した）
@@ -146,7 +149,7 @@ class Reader:
             stat = path.stat()
         except OSError:
             return None
-        stamp = (stat.st_mtime_ns, stat.st_size, notme.stamp(self.home, day))
+        stamp = (stat.st_mtime_ns, stat.st_size, notme.stamp(self.home, day), voicename.stamp(self.home, day))
         with self.lock:
             hit = self.cache.get(day)
             if hit is not None and hit[0] == stamp:
@@ -154,6 +157,7 @@ class Reader:
         try:
             parsed = records.parse_record(json.loads(path.read_bytes().decode("utf-8")))
             notme.apply(parsed, notme.off_times(self.home, day, self.config))   # 記録のファイルは変えない
+            voicename.apply(parsed, voicename.names(self.home, day, self.config))
         except (OSError, UnicodeDecodeError, ValueError) as error:
             note(f"記録 {day} を読めませんでした: {type(error).__name__}")
             parsed = None
@@ -188,6 +192,9 @@ def brief(day: str, c: dict) -> dict:
     out = {"id": conversation_id(day, c), "day": day, "start": records.iso_ms(c["start"]), "end": records.iso_ms(c["end"]),
            "local": f"{local_time(c['start'])}〜{local_time(c['end'])[11:]}", "title": c.get("title"),
            "points": list(c.get("points") or []), "people": records.people(c), "lines": len(c["lines"])}
+    maybe = [name for name in voicename.maybe_people(c) if name not in out["people"]]
+    if maybe:
+        out["maybe_people"] = maybe
     for key in ("place", "scene", "event", "movement", "media", "program"):
         if c.get(key):
             out[key] = c[key]
@@ -200,6 +207,8 @@ def line_out(line: dict) -> dict:
            "text": line["text"]}
     if line.get("speaker_was"):
         out["speaker_was"] = line["speaker_was"]
+    if line.get("speaker_maybe"):
+        out["speaker_maybe"] = line["speaker_maybe"]
     if line.get("media"):
         out["media"] = line["media"]
     if line.get("marked"):
@@ -354,6 +363,7 @@ TOOLS = [
     {"name": "conversations_with",
      "description": "人の名前で、その人と話した会話を探す（名前の一部でもよい。「自分」は探せない）。新しい日から。"
                     "呼び名が人の対応表で 1 人に決まれば、同じ人の別の名前でも探す（matched に、当たった話し手の名前）。"
+                    "maybe_lines は、名前の無い声のうち、声の近さでたぶんその人の行の数（確定ではない）。"
                     "決まらなければ candidates に候補を返す。"
                     "声に名前が付かない会話が多いので、met_days に母艦の会った記録（会った・通話した日）を新しい日から付ける。"
                     "最後に会った日・会った回数は、conversations ではなく met_days と met_count で答える（met_until の日まで見終わっている）。"
@@ -366,6 +376,7 @@ TOOLS = [
      "description": "1つの会話の中身（行ごとの時刻・話し手・文）。id はほかの道具が返す \"日|始まりのミリ秒\"。"
                     "同じ時間に PLAUD の文があれば、聞き違いの少ない PLAUD の文で返す（行の from が plaud。話し手が分からない行の voice は、"
                     "同じ録音の中で同じ番号なら同じ声。PLAUD の無い会話は、今までどおり家の PC の文）。"
+                    "行の speaker_maybe は、声の近さでたぶんその人（確定ではない）。"
                     "PLAUD の録音は \"日|plaud|番号\"（search_text の plaud_hits）。長いので around に時刻を入れると、その前後 10 分だけ返す。"
                     "{WORK}"
                     "職場ではないと分かっている会話には、母艦が結んだ相手（支払い・写真・LINE・予定・場所・相手の推し）を"
@@ -652,7 +663,7 @@ class Tools:
         more = False
         for day, c in found:
             for line in c["lines"]:
-                folded = form(f"{line.get('speaker') or ''} {line['text']}")
+                folded = form(f"{line.get('speaker') or ''} {line.get('speaker_maybe') or ''} {line['text']}")
                 if all(term in folded for term in terms):
                     if len(hits) >= limit:
                         more = True
@@ -688,13 +699,15 @@ class Tools:
         items = []
         total = 0
         for day, c in found:
-            matched = [p for p in records.people(c) if wanted in records.fold(p) or askwide.same_person(p, known)]
-            if not matched:
+            matched, likely = ([p for p in people if wanted in records.fold(p) or askwide.same_person(p, known)]
+                               for people in (records.people(c), voicename.maybe_people(c)))
+            if not matched and not likely:
                 continue
             total += 1
             if len(items) < limit:
                 said = sum(1 for line in c["lines"] if line.get("speaker") in matched)
-                items.append(dict(brief(day, c), matched=matched, their_lines=said))
+                maybe = sum(1 for line in c["lines"] if line.get("speaker_maybe") in likely)
+                items.append(dict(brief(day, c), matched=matched or likely, their_lines=said, **({"maybe_lines": maybe} if maybe else {})))
         out = {"conversations": items, "count": total, "excluded_work": excluded}
         if candidates:
             out["candidates"] = candidates   # 同じ呼び名の人が 2 人以上。混ぜないで、どの人かを確かめる

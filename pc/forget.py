@@ -6,7 +6,7 @@ POST /records/<日>/forget  {"from": "ISO 8601（時差つき）", "to": "…"} 
     題・要点・議事録の文（消した行の中身が混ざっているかもしれない）を空にする。ほかの項目・形は変えない（iPhone の形のまま。省略可能な欄だけ動く）。
   - 音声（audio/<日>/・仕事の置き場 jobs/ の .audio・答え）のうち、その時間にすっぽり入る区切りを消す。
     一部だけ重なる区切りは音声を切れないので残し、数（audio_partial）を返す。
-  - 意味で探す索引（semantic.db）のその時間の行・その音声の声の特徴（voices/<日>.npz）。
+  - 意味で探す索引（semantic.db）のその時間の行・その音声の声の特徴（voices/<日>.npz）・その日の声の見本（voicename.py の帳）。
   消す前に、消すものの控えを HOME/forget-backup/<id>/ に 7 日だけ残す（BACKUP_DAYS。そのあと自動で消える）。
   答え: {"ok", "id", "day", "removed_lines", "removed_conversations", "touched_conversations", "audio_removed", "audio_partial",
         "backup_until"}。何も消すものが無くても 200（数は 0。控えは作らない）。
@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable
 
 import records
+import voicename
 import voices
 
 BACKUP_FOLDER = "forget-backup"
@@ -346,6 +347,7 @@ def forget(store, day: str, start: int, end: int, semantic=None, jobs=None, now:
             device_path.write_bytes(_dump(device_new))
     _drop_index(semantic, start, end)
     _drop_voices(home, moved)
+    voicename.drop_day(home, day)   # 2026-12-26: 長く残す声の見本からも、その日の分を外す
     meta = {"id": ident, "day": day, "from": records.iso_ms(start), "to": records.iso_ms(end), "at": now,
             "until_ts": until, "after_sha": after_sha, "audio": moved, "partial": plan["partial"], **stats}
     (folder / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
