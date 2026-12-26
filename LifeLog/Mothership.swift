@@ -94,9 +94,13 @@ struct MothershipExport: Codable, Equatable, Sendable {
         var generatedAt: String? = nil
         /// どの日の分か（yyyy-MM-dd）
         var day: String? = nil
+        /// 仕事のものは入れない（2026-12-26。前の家の PC の答えには無い）
+        var noWork: Bool? = nil
+        /// 1 つも済まない週が 2 週続いたので、今日の三つを休んでいる（2026-12-26）
+        var rest: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
-            case source, generatedAt = "generated_at", day
+            case source, generatedAt = "generated_at", day, noWork = "no_work", rest
         }
     }
 

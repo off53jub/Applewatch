@@ -312,6 +312,10 @@ extension Pipeline {
 
     /// 今日の三つ（タスクの「やる」の上にも出す）
     func todayThree(on day: Date = .now) -> [MorningBrief.Pick] {
+        let plan = mothership.export?.plan
+        // 済まない週が 2 週続いて休んでいるあいだは出さない。仕事を外す設定なら、平日も休みの日と同じに選ぶ（2026-12-26）
+        if plan?.rest == true { return [] }
+        let lifeOnly: Bool = isDayOff(day) || plan?.noWork == true
         let items = mothership.export?.items ?? []
         let workIDs = Set(items.filter { $0.work == true }.map(\.id))
         let ids = Set(items.map(\.id))
@@ -320,7 +324,7 @@ extension Pipeline {
         let chosen = mothership.export?.chosenFromSituation(day: briefDayKey.string(from: day)) ?? false
         let threes = chosen ? mothership.todayThree : mothership.todayThree.filter { ids.contains($0.id) }
         var picks = MorningBrief.pickThree(open: tasks.todo, mothership: threes, mothershipWork: workIDs,
-                                           recent: mothership.open(.all), dayOff: isDayOff(day), now: day, chosen: chosen)
+                                           recent: mothership.open(.all), dayOff: lifeOnly, now: day, chosen: chosen)
         // 家の PC で済みにできるのは、家の PC のやることにあるものだけ
         for i in picks.indices {
             if let id = picks[i].homeID, !ids.contains(id) { picks[i].homeID = nil }
