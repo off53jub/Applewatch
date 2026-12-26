@@ -30,7 +30,7 @@
 
   2026-12-25（中身は askwide.py。母艦を読むだけ）:
 - search_text に PLAUD の行（plaud_hits）・0 件のときだけ、かなをそろえた探し直し
-- conversations_with は、母艦の人の対応表で同じ人の別の名前へ広げる
+- conversations_with は、母艦の人の対応表で同じ人の別の名前へ広げる・母艦の会った記録を met_days に添える（2026-12-26）
 - get_conversation は PLAUD の録音（id が "日|plaud|番号"）も読める
 
 **職場の会話は、既定では返す**（2026-11-07 本人の決定）。--exclude-work で起動したときだけ、どの道具からも返さない:
@@ -354,7 +354,10 @@ TOOLS = [
     {"name": "conversations_with",
      "description": "人の名前で、その人と話した会話を探す（名前の一部でもよい。「自分」は探せない）。新しい日から。"
                     "呼び名が人の対応表で 1 人に決まれば、同じ人の別の名前でも探す（matched に、当たった話し手の名前）。"
-                    "決まらなければ candidates に候補を返す。{WORK}",
+                    "決まらなければ candidates に候補を返す。"
+                    "声に名前が付かない会話が多いので、met_days に母艦の会った記録（会った・通話した日）を新しい日から付ける。"
+                    "最後に会った日・会った回数は、conversations ではなく met_days と met_count で答える（met_until の日まで見終わっている）。"
+                    "talks は、その時間の会話（相手の声に名前が付いていないことがある。中身は get_conversation で確かめる）。{WORK}",
      "inputSchema": {"type": "object", "required": ["name"], "properties": {
          "name": {"type": "string", "description": "人の名前"},
          "from": {"type": "string"}, "to": {"type": "string"},
@@ -695,9 +698,47 @@ class Tools:
         out = {"conversations": items, "count": total, "excluded_work": excluded}
         if candidates:
             out["candidates"] = candidates   # 同じ呼び名の人が 2 人以上。混ぜないで、どの人かを確かめる
+        elif INCLUDE_WORK:   # 台帳には職場の印が無いので、--exclude-work では付けない
+            out.update(self._met(name, known, start, end, found, items[0]["day"] if items else ""))
         if total > len(items):
             out["more"] = total - len(items)
         return out
+
+    def _met(self, name: str, known: set[str], start: str | None, end: str | None, found: list, newest: str) -> dict:
+        """母艦の会った記録（2026-12-26。声に名前が付いていない日も分かる）。無ければ空。newest は、声の名前で見つかった最後の日"""
+        rows, until = askwide.met_rows(self._mother(), name, known, start, end)
+        if not rows:
+            return {}
+        for row in rows[:askwide.MET_OPEN]:
+            talks = self._talks_then(row, found)
+            if talks:
+                row["talks"] = talks
+        out = {"met_days": rows[:askwide.MET_LIMIT], "met_count": len({row["day"] for row in rows}), "met_until": until}
+        if rows[0]["day"] > newest:
+            out["note"] = "声に名前が付いていない会話があります。最後に会った日は met_days の 1 つ目です"
+        return out
+
+    @staticmethod
+    def _talks_then(row: dict, found: list) -> list[dict]:
+        """会った時間に重なる会話（重なりの長いものを MET_TALKS 個まで・時刻の順）。片方の時刻しか無ければ、そこから 1 時間とみる"""
+        def at(clock: str) -> int:
+            return int(time.mktime(time.strptime(f"{row['day']} {clock[:5]}", "%Y-%m-%d %H:%M")) * 1000)
+
+        if not row.get("from") and not row.get("to"):
+            return []
+        try:
+            begin = at(row["from"]) if row.get("from") else at(row["to"]) - 3_600_000
+            finish = at(row["to"]) if row.get("to") else begin + 3_600_000
+        except (ValueError, OverflowError):
+            return []
+        if finish <= begin:
+            finish += 24 * 3_600_000        # 日をまたいだ
+        near = [(min(c["end"], finish) - max(c["start"], begin), day, c) for day, c in found
+                if c["start"] < finish and c["end"] > begin]
+        near = sorted(near, key=lambda x: -x[0])[:askwide.MET_TALKS]
+        return [{"id": conversation_id(day, c), "local": f"{local_time(c['start'])[11:16]}〜{local_time(c['end'])[11:16]}",
+                 "title": c.get("title"), **({"media": c["media"]} if c.get("media") else {})}
+                for _, day, c in sorted(near, key=lambda x: x[2]["start"])]
 
     def _find(self, ident: str):
         """会話の id（"日|ミリ秒"）→ (日, 会話, その日の記録)。無ければ (日, None, 記録)"""
