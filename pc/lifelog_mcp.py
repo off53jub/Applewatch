@@ -58,6 +58,7 @@ from pathlib import Path
 import askwide  # 2026-12-25: PLAUD の行・呼び名から話し手の名前・かなの違い（母艦を読むだけ）
 import gpu
 import mothership
+import plaudmeaning  # 2026-12-26: PLAUD の録音も意味で探す・録れていない時間の一言（読むだけ）
 import motherquery  # 2026-11-16（強化案 129）: 場所・年表・約束・人と場所のページ（母艦を読むだけ）
 import notme  # 2026-12-25: 声が本人と違う行の「自分」を外して読む
 import voicename  # 2026-12-26: 名前の無い声に、声の近さで「たぶん〇〇」を添えて読む
@@ -353,7 +354,9 @@ TOOLS = [
     {"name": "search_meaning",
      "description": "意味で探す（言葉が同じでなくても意味の近い行。この PC の Ollama の bge-m3 を使う）。前後の行も付ける。"
                     "conversations には、見出しと要点が近い会話を 5 つまで付ける（どの話だったかを探すときは、こちらを先に見る）。"
-                    "日が分かるときは from と to でしぼると、よく当たる。PLAUD の行は探さない（それは search_text で）。"
+                    "日が分かるときは from と to でしぼると、よく当たる。"
+                    "plaud_recordings には、PLAUD の録音で近いものを 5 つまで付ける（title は PLAUD が自動で付けた題で、事実とは限らない。"
+                    "中身は conversation の id と local の時刻を around にして、get_conversation で確かめる）。"
                     "{WORK}",
      "inputSchema": {"type": "object", "required": ["query"], "properties": {
          "query": {"type": "string", "description": "探したいこと"},
@@ -448,6 +451,8 @@ class Tools:
         # 2026-12-25: 会話ごとの見出しと要点（convindex.py が作る。無ければ使わない）
         self.conv_index = ReadOnlyIndex(self.home / convindex.FILE, embedder) if embedder is not None else None
         self.plaud = askwide.PlaudLines(self._mother())   # 2026-12-25: 母艦の 1 日の正本の PLAUD の行
+        # 2026-12-26: PLAUD の録音も意味で探す（母艦の文の索引を読むだけ）
+        self.plaud_meaning = plaudmeaning.PlaudMeaning(self.index, self.plaud) if self.index is not None else None
 
     def call(self, name: str, args: dict) -> dict:
         if not isinstance(args, dict):
@@ -463,7 +468,25 @@ class Tools:
                   "add_person_fact": self.add_person_fact}.get(name)
         if method is None:
             raise LookupError(f"知らない道具です: {name}")
-        return method(args)
+        out = method(args)
+        if name in ("search_text", "search_meaning", "conversations_with", "list_conversations"):
+            self._unrecorded(args, out)
+        return out
+
+    def _unrecorded(self, args: dict, out: dict) -> None:
+        """1 日だけを指した問いで、その日に録れていない時間があれば一言添える（2026-12-26。ふだんは何も足さない）"""
+        try:
+            day = _day(args, "day") or _day(args, "from")
+            if not day or (not args.get("day") and _day(args, "to") != day):
+                return
+            gaps = plaudmeaning.unrecorded(self._mother(), self.plaud, day)
+        except Exception as error:  # noqa: BLE001 — 答えは今までどおり返す
+            note(f"録れていない時間を見られませんでした: {type(error).__name__}")
+            return
+        if gaps:
+            fresh = day >= time.strftime("%Y-%m-%d", time.localtime(time.time() - 86400))
+            out["not_recorded"] = (f"{day} の {'・'.join(gaps)} は録れていません"
+                                   + ("（PLAUD の文があとから届くことがあります）" if fresh else ""))
 
     def _digests(self) -> list[dict]:
         """仕事のまとめの行（日の新しい順）。読むだけ。ファイルが無い・--exclude-work のときは空"""
@@ -906,6 +929,14 @@ class Tools:
         near = self._near_conversations(query, start, end)
         if near:
             out["conversations"] = near
+        if INCLUDE_WORK and self.plaud_meaning is not None:   # PLAUD の行には職場の印が無いので、--exclude-work では出さない
+            try:
+                recordings = self.plaud_meaning.search(query, start, end)
+            except Exception as error:  # noqa: BLE001 — 行の答えは今までどおり返す
+                note(f"PLAUD の索引を使えませんでした: {type(error).__name__}")
+                recordings = []
+            if recordings:
+                out["plaud_recordings"] = recordings
         if args.get("include_digest", True) is not False and INCLUDE_WORK:
             # 仕事のまとめの行は、会話の行と競わないよう別に探す（行ごとに kind は work-digest。時刻・前後の行は無い）
             request.update({"k": k, "include_digest": True, "only_digest": True})
