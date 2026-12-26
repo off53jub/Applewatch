@@ -217,7 +217,11 @@ def settings() -> dict:
 
 
 def out_folder(config: dict) -> Path | None:
-    """読む人向けの .md を置くフォルダ（"deep_read_folder"。無ければドライブ文字を順に探して LifeLog の下）"""
+    """読む人向けの .md を置くフォルダ（"deep_read_folder"。無ければドライブ文字を順に探して LifeLog の下）
+
+    ⚠️ LOCALAPPDATA を一時フォルダに替えても、ここは本物の Drive を見つける。2026-12-02〜25 の 13 日分の 1 日のまとめが、
+    確かめの作り物（770 バイト）で上書きされていた。だから run_slot は、頼む先を替えた試しのときはここを呼ばない。
+    """
     if config.get("folder"):
         return Path(config["folder"])
     for letter in "GHIJKLMNOPQRSTUVWXYZDEF":
@@ -606,8 +610,11 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
              call: Callable[..., dict] | None = None, config: dict | None = None,
              out_dir: Path | None = None, sub=None) -> dict:
     """1 つの枠を作って置く。sub は定額の枠で頼む道（試すときに替える）。置いた結果（"stopped" があれば途中で止めた）を返す。Stop は頼み直せる止まり方のときだけ投げる"""
+    trial = call is not None or sub is not None      # 頼む先が替えてある＝試しか確かめ
     call = call or claude.call
     config = config or settings()
+    if out_dir is None and not (trial and not config.get("folder")):
+        out_dir = out_folder(config)                 # 試しでは、ドライブを探してまで置かない（2026-12-26。上の out_folder の注）
     start, end = window(day, slot, config["times"])
     parsed = store.day(day) if store is not None else None
     rows = app_rows(parsed, notme.off_times(home, day))
@@ -684,7 +691,7 @@ def run_slot(home: Path, store, base: Path | None, day: str, slot: str, log: Cal
         meeting.pop("e", None)
     result["usd"] = round(result["usd"], 6)
     if result["overview"] is not None:
-        save(home, result, out_dir if out_dir is not None else out_folder(config), log)
+        save(home, result, out_dir, log)
     return result
 
 
