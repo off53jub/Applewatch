@@ -1,9 +1,10 @@
 """Claude の道具（MCP）で「記録にあるのに 0 件」になるのを減らす（2026-12-25・読むだけ）。
 
-家の PC の記録だけを文字どおりに探すと、3 つの理由で見つからなかった:
+家の PC の記録だけを文字どおりに探すと、4 つの理由で見つからなかった:
 1. **PLAUD の文を見ていない** — 母艦の 1 日の正本（digests/canonical/<日>.json）の source が "plaud" の行も探す（PlaudLines）
 2. **呼び名と、記録の話し手の名前が違う** — 母艦の人の対応表（state/people-index.md）で、同じ人の名前へ広げる（names_for）
 3. **ひらがな・カタカナの違い** — ふつうに探して 0 件のときだけ、かなをそろえて探し直す（wide）
+4. **声に名前が付いていない** — 母艦の会った記録（state/met_ledger.json）の、その人の日を添える（met_rows。2026-12-26）
 
 会話を開いたとき（get_conversation）も、同じ時間に PLAUD の文があれば、正本の行で見せる（PlaudLines.merged。2026-12-25）。
 実際に開かれた会話 37 回のうち 25 回は PLAUD の文があったのに、PLAUD と 47% しか合わない家の PC の文だけを見せていた。
@@ -26,6 +27,10 @@ PLAUD_LIMIT = 20          # search_text に付ける PLAUD の行の数の上限
 PLAUD_TEXT = 240          # 1 行に出す字の数（当たった所のまわり。全部は get_conversation で）
 PLAUD_LINES = 300         # get_conversation で 1 度に出す PLAUD の行の数
 AROUND = 10 * 60          # around（時刻）のまわりに出す秒
+MET_LIMIT = 20            # conversations_with に付ける「会った日」の数
+MET_OPEN = 5              # そのうち、その時間の会話も付ける数（新しい方から）
+MET_TALKS = 3             # 1 つの「会った日」に付ける会話の数
+MET_TEXT = 80             # 会った記録の 1 つの欄に出す字の数
 MERGE_MIN = 3             # 会話の時間に PLAUD の行がこれより少なければ、正本の行では見せない
 MERGE_PAD = 10            # 会話の始まりと終わりの前後に足す秒
 ALIKE_N = 5               # 同じ話かを見る字の並びの長さ
@@ -99,6 +104,44 @@ def names_for(base: Path | None, name: str) -> tuple[set[str], list[str]]:
 def same_person(speaker: str, names: set[str]) -> bool:
     """話し手の名前が、広げた名前のどれかとぴったり同じか（一部だけの一致では広げない）"""
     return bool(names) and _bare(speaker) in names
+
+
+# MARK: - 会った記録（母艦の台帳）
+
+
+def met_rows(base: Path | None, name: str, known: set[str], start: str | None = None,
+             end: str | None = None) -> tuple[list[dict], str | None]:
+    """その人に会った・通話した日（新しい日から）と、台帳が見終わっている最後の日。無い・壊れているときは ([], None)
+
+    声に名前が付かない会話が多いので、話し手の名前だけで探すと「最後に会った日」を間違える（2026-12-26 に測ると、
+    会った・通話したと分かっている 28 回のうち、話し手の名前で見つかるのは 10 回・最後の日が合うのは 11 人中 3 人）。
+    known は names_for の答え（同じ人の名前）。名前の一部だけの一致では足さない"""
+    if base is None:
+        return [], None
+    try:
+        days = json.loads((Path(base) / "state" / "met_ledger.json").read_text(encoding="utf-8-sig"))["days"]
+        seen = sorted((d for d in days if DAY_FILE.fullmatch(d)), reverse=True)
+    except (OSError, ValueError, KeyError, TypeError):
+        return [], None
+    wanted = _bare(name)
+    rows: list[dict] = []
+    for day in seen:
+        body = days[day]
+        if (start and day < start) or (end and day > end) or not isinstance(body, dict):
+            continue
+        for item in body.get("items") or []:
+            who = _bare(str(item.get("person") or "")) if isinstance(item, dict) else ""
+            if not who or (who != wanted and who not in known):
+                continue
+            row = {"day": day}
+            for key in ("kind", "sure", "where", "what", "talk"):
+                if isinstance(item.get(key), str) and item[key].strip():
+                    row[key] = item[key].strip()[:MET_TEXT]
+            for key, clock in (("from", item.get("start")), ("to", item.get("end"))):
+                if isinstance(clock, str) and _seconds(clock) is not None:
+                    row[key] = clock.strip()
+            rows.append(row)
+    return rows, seen[0] if seen else None
 
 
 # MARK: - PLAUD の行（母艦の 1 日の正本）

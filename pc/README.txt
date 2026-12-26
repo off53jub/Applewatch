@@ -325,6 +325,8 @@ PC の版の番号は 10 です。古い iPhone のアプリも、これまで�
   続きは、行の conversation を get_conversation に渡して読みます（around に時刻を入れると前後 10 分）。1 件も無いときだけ、
   ひらがな・カタカナの違いをそろえて探し直します。conversations_with は、母艦の人の対応表で 1 人に決まれば、同じ人の別の名前でも
   探します（決まらなければ candidates に候補）。中身は askwide.py、説明は docs/ask-wider.md。
+  2026-12-26 から: conversations_with は、母艦の会った記録（state/met_ledger.json）の日も met_days に付けます。声に名前が
+  付かない会話が多いので、最後に会った日・会った回数はこちらで答えます（--exclude-work では付けません）。
 ・%LOCALAPPDATA%\LifeLogPC には何も書きません。LifeLog PC が動いていても、止まっていても使えます
   （意味で探すだけは、この PC の Ollama が動いているときだけ）。
 ・登録のしかた（Claude Code。コマンドプロンプトで1行。exe の場所は自分の置いた所に替えます）:

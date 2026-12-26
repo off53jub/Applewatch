@@ -130,6 +130,56 @@ def check_names(tools, base: Path) -> int:
     return failed
 
 
+def check_met(tools, base: Path) -> int:
+    """声に名前が付いていない日も、母艦の会った記録で答える（2026-12-26）"""
+    failed = 0
+    ledger = base / "state" / "met_ledger.json"
+    day, clock = lifelog_mcp.local_time(BASE)[:10], lifelog_mcp.local_time(BASE)[11:16]   # 1 つ目の会話の日と時刻（この PC の時刻）
+
+    def item(who: str, **more) -> dict:
+        return {"person": who, "kind": "会った", "sure": "確か", "where": "", "what": "", "talk": "", "start": "", "end": "", **more}
+
+    failed += say("met_days" not in tools.call("conversations_with", {"name": "はなちゃん"}), "会った記録が無ければ、何も足さない")
+    days = {"2026-12-30": {"asked": True, "items": []},
+            "2026-12-27": {"items": [item("はなちゃん", where="見本公園", what="散" * 200), item("ハナミズキ"), item("見本太郎")]},
+            day: {"items": [item("はなちゃん", start=clock, end="", sure="たぶん")]}, "note": {"items": [item("はなちゃん")]}, "2026-12-01": None}
+    ledger.write_text(json.dumps({"days": days}, ensure_ascii=False), encoding="utf-8")
+    got = tools.call("conversations_with", {"name": "はなちゃん"})
+    failed += say([m["day"] for m in got["met_days"]] == ["2026-12-27", day] and got["met_count"] == 2 and got["met_until"] == "2026-12-30",
+                  "会った日を新しい日から・ほかの人の日は混ぜない・どの日まで見たかも返す")
+    first, second = got["met_days"]
+    failed += say(first["where"] == "見本公園" and len(first["what"]) == askwide.MET_TEXT and "talk" not in first and "talks" not in first
+                  and got.get("note"), "空の欄は出さない・長い文は切る・声の名前より新しい日があれば、そう書く")
+    failed += say(second["sure"] == "たぶん" and [t["id"] for t in second["talks"]][:1] == [f"2026-12-22|{BASE}"] and got["count"] == 2,
+                  "時刻が分かる日には、その時間の会話の id を付ける・声の名前で見つかる会話は今までどおり")
+    old = tools.call("conversations_with", {"name": "ハナ", "to": day})
+    failed += say([m["day"] for m in old["met_days"]] == [day], "日の範囲を守る・アプリでの名前から聞いても同じ人")
+    ledger.write_text(json.dumps({"days": {"2026-12-22": {"items": [item("はなちゃん")]}}}, ensure_ascii=False), encoding="utf-8")
+    same = tools.call("conversations_with", {"name": "はなちゃん"})
+    failed += say(same["met_count"] == 1 and "note" not in same, "声の名前でも同じ日まで見つかっていれば、注意書きは付けない")
+    failed += say("met_days" not in tools.call("conversations_with", {"name": "たっちゃん"}), "同じ呼び名の人が 2 人いれば、会った日も出さない")
+    lifelog_mcp.INCLUDE_WORK = False
+    try:
+        failed += say("met_days" not in tools.call("conversations_with", {"name": "はなちゃん"}), "--exclude-work: 台帳には職場の印が無いので付けない")
+    finally:
+        lifelog_mcp.INCLUDE_WORK = True
+    many = {f"2026-11-{d:02d}": {"items": [item("はなちゃん"), item("はなちゃん", kind="通話・オンライン")]} for d in range(1, 31)}
+    ledger.write_text(json.dumps({"days": many}, ensure_ascii=False), encoding="utf-8")
+    lots = tools.call("conversations_with", {"name": "はなちゃん"})
+    failed += say(len(lots["met_days"]) == askwide.MET_LIMIT and lots["met_count"] == 30, "出す数に上限・回数は日の数で全部")
+    late = {"day": "2026-11-05", "from": "23:30", "to": "00:40"}
+    at = lambda text: int(__import__("time").mktime(__import__("time").strptime(text, "%Y-%m-%d %H:%M")) * 1000)  # noqa: E731
+    night = [("2026-11-05", {"start": at("2026-11-05 23:50"), "end": at("2026-11-06 00:20"), "title": "夜", "media": "動画"}),
+             ("2026-11-06", {"start": at("2026-11-06 00:50"), "end": at("2026-11-06 01:20"), "title": "別"})]
+    failed += say([(t["title"], t.get("media")) for t in lifelog_mcp.Tools._talks_then(late, night)] == [("夜", "動画")], "日をまたいだ時間でも重なりを見る")
+    for bad in ("{こわれた", '{"days": []}', '{"days": {"2026-12-27": {"items": [3, {"person": null}]}}}'):
+        ledger.write_text(bad, encoding="utf-8")
+        failed += say("met_days" not in (broken := tools.call("conversations_with", {"name": "はなちゃん"})) and broken["count"] == 2,
+                      "読めない台帳でつまずかない")
+    ledger.unlink()
+    return failed
+
+
 def check_work_and_words(tools, home: Path, base: Path) -> int:
     failed = 0
     texts = [lifelog_mcp.told(lifelog_mcp.INSTRUCTIONS)] + [t["description"] for t in lifelog_mcp.tool_list()]
@@ -188,7 +238,8 @@ def run_all() -> int:
     with tempfile.TemporaryDirectory() as folder:
         home, base = make(folder)
         tools = lifelog_mcp.Tools(home, None, {"lifelog_home": str(base)})
-        failed = check_text(tools) + check_reading(tools) + check_names(tools, base) + check_work_and_words(tools, home, base)
+        failed = check_text(tools) + check_reading(tools) + check_names(tools, base) + check_met(tools, base) \
+            + check_work_and_words(tools, home, base)
     return failed + check_cache()
 
 
