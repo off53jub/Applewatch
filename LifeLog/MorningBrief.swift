@@ -380,6 +380,8 @@ extension Pipeline {
         center.removePendingNotificationRequests(withIdentifiers: [MorningBrief.noticeID, ReviewNudge.noticeID])
         // 朝の便りを混ぜる予定だった分を取り下げたので、便りの 1 通に戻す（下で頼めたら、また混ぜる。2026-12-13。s79 の 33-2。S79Book.swift）
         S79MorningFold.dropPending()
+        // 本人が「止める」にした種類なら頼まない（画面の「昨日と今日」はそのまま。戻すと、次に頼むときから出る。2026-12-26）
+        guard !S36AStopNotices.isStopped(MorningBrief.noticeID) else { return }
         guard MorningBrief.isOn, UIDevice.current.userInterfaceIdiom != .pad,
               let record = MorningBriefStore.shared.current,
               let day = briefDayKey.date(from: record.day) else { return }

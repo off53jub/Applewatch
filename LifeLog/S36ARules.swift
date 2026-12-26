@@ -342,10 +342,11 @@ struct S36AFeed: Decodable, Equatable, Sendable {
 enum S36AStopNotices {
     static let storeKey = "s36a.stoppedNotices"
 
-    /// 写しに入っていても止めない種類（録音が止まった系・急ぎ・期限・朝の 1 通・会う前の 1 枚）
+    /// 写しに入っていても止めない種類（録音が止まった系・急ぎ・期限・会う前の 1 枚）。
+    /// 朝の 1 通と約束は、36 日で 1 回も開かれていなかったので、本人が止められるようにした（2026-12-26）
     static let never: Set<String> = [
         "phone-stopped", "watch-silent", "watch-not-recording", "not-recording", "stopped", "stall", "s23resumephone",
-        "watch-battery", "urgent", "remote", "home-pc", "fresh", "signExpiry", "taskDue", "promise", "morning-brief", "brief",
+        "watch-battery", "urgent", "remote", "home-pc", "fresh", "signExpiry", "taskDue", "brief",
         "bundle", "other",
     ]
 

@@ -1133,6 +1133,8 @@ extension Pipeline {
         guard Self.taskRemindOn, !S24Book.quietNow(), !open.isEmpty || !candidates.isEmpty else { return }
         // 開かれないので機械が便りへ下げた種類なら、朝夕の知らせは頼まない（期限の 1 時間前は上で頼んである。知らせの履歴から戻せる。
         // 2026-12-13。s79 の 33-1。S79Book.swift）
+        // 本人が「止める」にした種類なら、朝夕の知らせは頼まない（期限の 1 時間前は上で頼んである。2026-12-26）
+        guard !S36AStopNotices.isStopped("tasks") else { return }
         guard !S79AutoQuietBook.swallow(kind: "tasks", title: "頼まれごと（朝夕の知らせ）") else { return }
         let cal = Calendar.current
         let now = Date.now
@@ -1151,7 +1153,7 @@ extension Pipeline {
             let afterOff = !offDay && off[offset - 1] == true
             for (minutes, morning) in [(Self.taskMorning, true), (Self.taskEvening, false)] {
                 // 朝は「昨日と今日」に今日の三つと確かめ待ちの数が入るので、出さない（2026-11-09）。休み明けの朝のまとめは今までどおり
-                if morning, MorningBrief.isOn, !afterOff { continue }
+                if morning, MorningBrief.isOn, !S36AStopNotices.isStopped(MorningBrief.noticeID), !afterOff { continue }
                 let at = day.addingTimeInterval(TimeInterval(minutes * 60))
                 guard at > now.addingTimeInterval(30) else { continue }
                 let end = cal.date(byAdding: .day, value: 1, to: day) ?? day.addingTimeInterval(86400)
