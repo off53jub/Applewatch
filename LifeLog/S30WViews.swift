@@ -119,7 +119,10 @@ struct S30WHomeView: View {
         .navigationTitle("仕事")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("仕事のまとめを取り込む", systemImage: "plus") { importing = true }
+                // 仕事のまとめを「止める」にしているあいだは、取り込む入口を出さない（戻すと出る。2026-12-26）
+                if !S36AStopNotices.isStopped(WorkDigestReminder.stopKey) {
+                    Button("仕事のまとめを取り込む", systemImage: "plus") { importing = true }
+                }
             }
         }
         .sheet(isPresented: $importing) {
@@ -1062,17 +1065,21 @@ private struct S30WLastSection: View {
 
     var body: some View {
         let count = pipeline.workDigests.entries.count
+        // 「止める」にしているあいだは、前のまとめを読む行だけ残す（1 件も無ければ行ごと出さない。2026-12-26）
+        let stopped = S36AStopNotices.isStopped(WorkDigestReminder.stopKey)
         Section {
-            NavigationLink {
-                WorkDigestListView()
-            } label: {
-                LabeledContent {
-                    Text(count == 0 ? "写真・貼り付けから" : "\(count) 件")
+            if !stopped || count > 0 {
+                NavigationLink {
+                    WorkDigestListView()
                 } label: {
-                    Label("仕事のまとめ", systemImage: "doc.text")
+                    LabeledContent {
+                        Text(count == 0 ? "写真・貼り付けから" : "\(count) 件")
+                    } label: {
+                        Label("仕事のまとめ", systemImage: "doc.text")
+                    }
                 }
+                .accessibilityIdentifier("s30w.digests")
             }
-            .accessibilityIdentifier("s30w.digests")
             if book.offered {
                 NavigationLink {
                     S27WHomeView()

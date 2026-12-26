@@ -192,12 +192,14 @@ final class S36ATests: XCTestCase {
           {"id":"n-4","kind":"notice","title":"会う前の 1 枚","state":"stopped","key":"brief"},
           {"id":"n-5","kind":"notice","title":"種類が無い（前の母艦）","state":"stopped"},
           {"id":"n-6","kind":"build","title":"知らせではない","state":"stopped","key":"placeAsk"},
-          {"id":"n-7","kind":"notice","title":"空の種類","state":"stopped","key":" "}
+          {"id":"n-7","kind":"notice","title":"空の種類","state":"stopped","key":" "},
+          {"id":"n-8","kind":"notice","title":"朝のひとこと","state":"stopped","key":"morning-brief"},
+          {"id":"n-9","kind":"notice","title":"約束","state":"stopped","key":"promise"}
         ]}
         """
         let stop = try JSONDecoder().decode(S36AStop.self, from: Data(json.utf8))
-        XCTAssertEqual(stop.items.count, 7)
-        XCTAssertEqual(S36AStopNotices.kinds(stop), ["night-mood"])
+        XCTAssertEqual(stop.items.count, 9)
+        XCTAssertEqual(S36AStopNotices.kinds(stop), ["night-mood", "morning-brief", "promise"])
         XCTAssertTrue(S36AStopNotices.kinds(S36AStop()).isEmpty)
 
         let suite = "s36a.stopNotices.test"
@@ -207,9 +209,18 @@ final class S36ATests: XCTestCase {
         defaults.set(["night-mood", "urgent", "watch-silent"], forKey: S36AStopNotices.storeKey)
         XCTAssertTrue(S36AStopNotices.isStopped("night-mood", defaults: defaults))
         XCTAssertFalse(S36AStopNotices.isStopped("morning-brief", defaults: defaults))
-        for kind in ["urgent", "watch-silent", "phone-stopped", "taskDue", "promise"] {
+        for kind in ["urgent", "watch-silent", "phone-stopped", "watch-battery", "taskDue", "brief"] {
             XCTAssertFalse(S36AStopNotices.isStopped(kind, defaults: defaults), kind)
         }
+        // 朝の 1 通・約束・朝夕のタスク・仕事のまとめ・休日のひとことは止められる（2026-12-26）
+        let five: [String] = [MorningBrief.noticeID, "promise", "tasks", WorkDigestReminder.stopKey, "holidayNote"]
+        defaults.set(five, forKey: S36AStopNotices.storeKey)
+        for kind in five {
+            XCTAssertTrue(S36AStopNotices.isStopped(kind, defaults: defaults), kind)
+        }
+        XCTAssertEqual(NoticeBundle.kind(identifier: MorningBrief.noticeID, category: ""), "morning-brief")
+        XCTAssertEqual(NoticeBundle.kind(identifier: WorkDigestReminder.noticeID, category: NoticeActions.digestCategory),
+                       WorkDigestReminder.stopKey)
         // 止める種類の名前は、知らせを数えるときの名前と同じ
         XCTAssertEqual(NoticeBundle.kind(identifier: NightMood.noticeID, category: ""), "night-mood")
         XCTAssertEqual(NoticeBundle.kind(identifier: PlaceAssistRules.askPrefix + "1", category: PlaceAssistRules.askCategory), "placeAsk")

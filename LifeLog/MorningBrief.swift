@@ -312,6 +312,10 @@ extension Pipeline {
 
     /// 今日の三つ（タスクの「やる」の上にも出す）
     func todayThree(on day: Date = .now) -> [MorningBrief.Pick] {
+        let plan = mothership.export?.plan
+        // 済まない週が 2 週続いて休んでいるあいだは出さない。仕事を外す設定なら、平日も休みの日と同じに選ぶ（2026-12-26）
+        if plan?.rest == true { return [] }
+        let lifeOnly: Bool = isDayOff(day) || plan?.noWork == true
         let items = mothership.export?.items ?? []
         let workIDs = Set(items.filter { $0.work == true }.map(\.id))
         let ids = Set(items.map(\.id))
@@ -320,7 +324,7 @@ extension Pipeline {
         let chosen = mothership.export?.chosenFromSituation(day: briefDayKey.string(from: day)) ?? false
         let threes = chosen ? mothership.todayThree : mothership.todayThree.filter { ids.contains($0.id) }
         var picks = MorningBrief.pickThree(open: tasks.todo, mothership: threes, mothershipWork: workIDs,
-                                           recent: mothership.open(.all), dayOff: isDayOff(day), now: day, chosen: chosen)
+                                           recent: mothership.open(.all), dayOff: lifeOnly, now: day, chosen: chosen)
         // 家の PC で済みにできるのは、家の PC のやることにあるものだけ
         for i in picks.indices {
             if let id = picks[i].homeID, !ids.contains(id) { picks[i].homeID = nil }
@@ -380,6 +384,8 @@ extension Pipeline {
         center.removePendingNotificationRequests(withIdentifiers: [MorningBrief.noticeID, ReviewNudge.noticeID])
         // 朝の便りを混ぜる予定だった分を取り下げたので、便りの 1 通に戻す（下で頼めたら、また混ぜる。2026-12-13。s79 の 33-2。S79Book.swift）
         S79MorningFold.dropPending()
+        // 本人が「止める」にした種類なら頼まない（画面の「昨日と今日」はそのまま。戻すと、次に頼むときから出る。2026-12-26）
+        guard !S36AStopNotices.isStopped(MorningBrief.noticeID) else { return }
         guard MorningBrief.isOn, UIDevice.current.userInterfaceIdiom != .pad,
               let record = MorningBriefStore.shared.current,
               let day = briefDayKey.date(from: record.day) else { return }

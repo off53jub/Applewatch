@@ -967,6 +967,8 @@ extension Pipeline {
 /// まとめは職場の PC の前でしか作れないので、帰る前に気づけるようにする。中身（職場の文）は知らせに入れない。
 enum WorkDigestReminder {
     static let noticeID = "work-digest-reminder"
+    /// 「止める」の一覧での種類の名前（知らせを数えるときの名前と同じ。S36AStopNotices。2026-12-26）
+    static let stopKey = "workDigest"
     /// 知らせるか（設定。無ければ知らせる）
     static let onKey = "workDigest.reminder"
     /// 知らせる時刻（0時からの分。無ければ 17:30）
@@ -1010,6 +1012,8 @@ extension Pipeline {
         let worked: Bool = (Tally.sums(days: 1, now: now)["work.lines"] ?? 0) > 0
         let has: Bool = workDigests.entries.contains { $0.day == today }
         guard let at = WorkDigestReminder.time(now: now, workedToday: worked, hasDigest: has, on: on, minute: minute) else { return }
+        // 本人が「止める」にした種類なら頼まない（2026-12-26）
+        guard !S36AStopNotices.isStopped(WorkDigestReminder.stopKey) else { return }
         // 開かれないので機械が便りへ下げた種類なら、頼まない（知らせの履歴から戻せる。2026-12-13。s79 の 33-1）
         guard !S79AutoQuietBook.swallow(kind: NoticeBundle.kind(identifier: WorkDigestReminder.noticeID,
                                                                  category: NoticeActions.digestCategory),
