@@ -239,12 +239,13 @@ def run_all() -> int:
         canonical.mkdir(parents=True)
         rows = [{"time": f"10:00:{i:02d}", "source": "plaud", "rec": 0, "speaker": "人物501", "plaud_speaker": "話者2", "text": "見本の文",
                  **({"speaker_maybe": "見本さくら"} if i else {})} for i in range(6)]
+        rows[5]["speaker"] = "自分"         # 母艦があとから話し手を直した行
         (canonical / f"{DAYS[0]}.json").write_text(json.dumps({"recordings": [{"clock": "aligned"}], "lines": rows}, ensure_ascii=False),
                                                    encoding="utf-8")
         plaud = lifelog_mcp.Tools(Path(folder), None, {"lifelog_home": folder}).plaud
         merged = plaud.merged(DAYS[0], 36000, 36010)
-        failed += say(merged is not None and [x.get("speaker_maybe") for x in merged["lines"]] == [None] + ["見本さくら"] * 5,
-                      "PLAUD の文で見せるときも、正本の「たぶん」を添える")
+        failed += say(merged is not None and [x.get("speaker_maybe") for x in merged["lines"]] == [None] + ["見本さくら"] * 4 + [None],
+                      "PLAUD の文で見せるときも、正本の「たぶん」を添える（話し手が「自分」に直った行には添えない）")
     failed += say(askwide.MERGE_MIN <= 6, "↑の見本の行の数は、PLAUD の文で見せる下限より多い")
     failed += say('("voicename", lambda: voicename.run(' in Path(knowme.__file__).read_text(encoding="utf-8"), "見回り（knowme）に乗っている")
     return failed
