@@ -8,6 +8,7 @@
 - 1 回分: Opus（deep）・用途 deep-read・会社の会話の印・会議ごとに 2 回目・根拠の文が無いものに「要確認」・
   1 日の上限で頼まない・頼み直しても同じ断り（402）は止めて置く・混み（429）は頼み直す
 - 見回り: 作った枠を覚えて 2 回作らない・記録に文を書かない・PLAUD が後から届いたら night を作り直す
+- 本物を上書きしない: 偽の Drive に目印を置き、全部の確かめのあとで 1 字も変わっていない（2026-12-26。前は本物に書いていた）
 """
 
 from __future__ import annotations
@@ -81,8 +82,10 @@ class FakeCall:
 
 
 def _config(home: Path, **values) -> None:
-    """設定を書く。夜の定額の枠の Fable（s54）は、試す所以外では切っておく（本物の定額の枠を呼ばないため）"""
+    """設定を書く。夜の定額の枠の Fable（s54）は、試す所以外では切っておく（本物の定額の枠を呼ばないため）。
+    置く先も、書かなければ一時フォルダの中（無いと、本物の Drive の「Opus のまとめ」を見つけて上書きする）"""
     values.setdefault("deep_read_night_model", None)
+    values.setdefault("deep_read_folder", str(home / "drive"))
     path = home / "LifeLogPC" / "claude-config.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(values), encoding="utf-8")
@@ -184,6 +187,58 @@ def check_run(root: Path, day: str) -> int:
         failed += say(False, "断り: 混み（429）は頼み直す（Stop を投げる）")
     except deepread.Stop as stop:
         failed += say(not stop.final, "断り: 混み（429）は頼み直す（Stop を投げる）")
+    return failed
+
+
+def fake_drive(root: Path, day: str) -> tuple[Path, dict[str, bytes]]:
+    """本物の代わりの Drive。「Opus のまとめ」に、その日の本物のつもりの目印を置いて (フォルダ, 中身) を返す"""
+    deepread.DRIVE_LIFELOG = root / "fake-drive" / "LifeLog"     # 絶対パスなので、どのドライブ文字を試してもここになる
+    folder = deepread.DRIVE_LIFELOG / deepread.OUT_NAME
+    folder.mkdir(parents=True, exist_ok=True)
+    for slot in deepread.SLOTS:
+        name = deepread.file_name({"day": day, "slot": slot, "label": deepread.LABELS[slot]}, deepread.DEFAULT_TIMES)
+        (folder / name).write_bytes(f"目印 {slot}".encode("utf-8"))
+    return folder, drive_state(folder)
+
+
+def drive_state(folder: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(folder)): p.read_bytes() for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def check_drive(root: Path, day: str) -> int:
+    """頼む先を替えた試しでは、設定に置く先が無くても、見つけた Drive には書かない。本番の道では今までどおり書く"""
+    failed = 0
+    folder, before = fake_drive(root, day)
+    failed += say(deepread.out_folder({}) == folder, "Drive: 探すと、偽の Drive が見つかる（この確かめが効いている印）")
+    _config(root, deep_read_folder="")
+    config = deepread.settings()
+    result = deepread.run_slot(root / "home-d1", Store(day), None, day, "night", lambda _t: None, call=FakeCall(), config=config)
+    failed += say(config["folder"] is None and result["overview"] is not None
+                  and (root / "home-d1" / "deep-read" / f"{day}-night.md").exists() and drive_state(folder) == before,
+                  "Drive: 頼む先を替えた試しは、置く先が決まっていなければ Drive に書かない（家の PC の控えは書く）")
+    now = datetime.datetime.strptime(day, "%Y-%m-%d") + datetime.timedelta(hours=23, minutes=5)
+    deepread.State.home, deepread.State.store = root / "home-d2", Store(day)
+    deepread.State.base, deepread.State.log, deepread.State.failures = (lambda: None), (lambda _t: None), {}
+    made = deepread.tick(now, call=FakeCall())
+    deepread.State.home = deepread.State.store = None
+    failed += say(made == 1 and drive_state(folder) == before, "Drive: 見回りの試しも、Drive に書かない")
+    _config(root)
+    deepread.run_slot(root / "home-d3", Store(day), None, day, "night", lambda _t: None, call=FakeCall())
+    failed += say(len(list((root / "drive").glob(f"{day} 2300 *.md"))) == 1 and drive_state(folder) == before,
+                  "Drive: 設定に置く先があれば、試しでもそこへ書く")
+    keep = claude.call
+    try:                                                     # 本番の道（頼む先を替えない）は、今までどおり Drive に置く
+        claude.call = FakeCall()
+        _config(root, deep_read_folder="", deep_read_sub_over=None)
+        deepread.run_slot(root / "home-d4", Store(day), None, day, "night", lambda _t: None)
+    finally:
+        claude.call = keep
+    after = drive_state(folder)
+    failed += say(set(after) == set(before) and [k for k in after if after[k] != before[k]]
+                  == [deepread.file_name({"day": day, "slot": "night", "label": deepread.LABELS["night"]}, deepread.DEFAULT_TIMES)],
+                  "Drive: 本番の道は、今までどおり Drive の「1日のまとめ」だけを書く")
+    _config(root)
+    fake_drive(root, day)                                    # 目印を戻す（あとの確かめのため）
     return failed
 
 
@@ -459,12 +514,14 @@ def check_rules() -> int:
 def run_all() -> int:
     failed = 0
     keep = os.environ.get("LOCALAPPDATA")
+    keep_drive = deepread.DRIVE_LIFELOG
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         os.environ["LOCALAPPDATA"] = str(root)
         try:
             day = _weekday_recent()
-            for check in (lambda: check_settings(root), check_due, lambda: check_material(day),
+            folder, before = fake_drive(root, day)           # ほかの何より先に。ここから本物の Drive は見えない
+            for check in (lambda: check_drive(root, day), lambda: check_settings(root), check_due, lambda: check_material(day),
                           lambda: check_run(root, day), lambda: check_tick(root, day), lambda: check_work(root, day), lambda: check_links(root, day),
                           lambda: check_sub(root, day), lambda: check_night(root, day), check_rules):
                 try:
@@ -474,7 +531,9 @@ def run_all() -> int:
 
                     traceback.print_exc()
                     failed += say(False, f"deepread の確かめが途中で落ちました: {error!r}")
+            failed += say(drive_state(folder) == before, "Drive: 全部の確かめのあとも、目印は 1 字も変わっていない")
         finally:
+            deepread.DRIVE_LIFELOG = keep_drive
             if keep is None:
                 os.environ.pop("LOCALAPPDATA", None)
             else:
