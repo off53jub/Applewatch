@@ -15,6 +15,7 @@
 - 約束: その日の約束の候補（HOME/promises/state.json）のうち、Opus が落とすとしたものを GET /promises-now から外す。
   台帳（state.json）は消さない。1 日のまとめの「やること」は LINE などからも来るので、ここでは触らない。
 - 職場の会話は、アプリの「職場の会話も Claude で」（約束の設定の work）がオンのときだけ渡す。
+- 「自分」の札が付いているのに声が違う行は、札を外してから渡す（notme の一覧。2026-12-26）。一覧の無い日は元の札のまま。
 - 数だけを quality-daily の "s53_opus" に。文・名前はログに出さない（HOME/s53/<日>.json にだけ）。
 - 止めるのは config.json の "s53_opus": false（夜の段も、2 つの受け口の効き目も止まる）。
   定額の枠が使えない晩は何もしない（API には回さない・次の晩にまた）。
@@ -28,6 +29,7 @@ import os
 import re
 from pathlib import Path
 
+import notme
 import s52companion
 
 PURPOSE = "s53-opus"
@@ -85,8 +87,8 @@ def _who(line: dict) -> str:
 
 def markable(line: dict) -> bool:
     """印を付けてよい行: まだ印が無く・自分でも名前のある人でもない（人物N か 名前なし）"""
-    if line.get("media") is not None or line.get("speakerID") == SELF:
-        return False
+    if line.get("media") is not None or line.get("speakerID") == SELF or line.get("speaker_was"):
+        return False   # speaker_was: 声が違うので「自分」を外して読んでいる行。アプリの札は「自分」のままなので、印は付けない
     name = str(line.get("speaker") or "").strip()
     return not name or bool(UNNAMED.fullmatch(name))
 
@@ -186,6 +188,10 @@ def run_day(home: Path, base: Path | None, day: str, ask=s52companion.subscripti
     data = s52companion.load_day(home, day)
     if data is None:
         return {"status": "no_record"}
+    # 声が本人と違う行の「自分」を外してから聞く（2026-12-26）。前は外さずに渡していて、ほかの人の話まで
+    # 「本人が言った」と読まれていた。読んだ写しの上だけで、記録のファイルは変えない。一覧の無い日は今までどおり
+    off = notme.off_times(home, day)
+    relabeled = notme.apply(data, off)
     work_ok = promise_settings(home).get("work") is True
     mat = material(data, work_ok)
     if not mat["ids"]:
@@ -195,12 +201,13 @@ def run_day(home: Path, base: Path | None, day: str, ask=s52companion.subscripti
     try:
         answer, model, equiv = ask(SYSTEM, text)
     except Exception as error:  # noqa: BLE001
-        return {"status": "sub_failed", "why": type(error).__name__}
+        return {"status": "sub_failed", "why": type(error).__name__, "off_used": bool(off), "off_lines": relabeled}
     got = s52companion.parse(answer)
     marks = marks_from(got, mat["ids"])
     drop, answered = drops_from(got, tokens)
     return {"status": "ok", "marks": marks, "drop": drop, "promises": len(tokens), "answered": answered,
             "lines": len(mat["ids"]), "ranges": len(got.get("media") or []), "skipped_work": mat["skipped_work"],
+            "off_used": bool(off), "off_lines": relabeled,
             "model": model, "equiv": round(float(equiv or 0), 3), "prompt_chars": len(text)}
 
 
@@ -208,7 +215,8 @@ def counts(result: dict) -> dict:
     """quality-daily に書く数だけ"""
     return {"status": result.get("status"), "lines": result.get("lines", 0), "marks": len(result.get("marks") or []),
             "promises": result.get("promises", 0), "dropped": len(result.get("drop") or []),
-            "skipped_work": result.get("skipped_work", 0)}
+            "skipped_work": result.get("skipped_work", 0),
+            "off_used": bool(result.get("off_used")), "off_lines": result.get("off_lines", 0)}
 
 
 def nightly(home: Path, base: Path | None, today: datetime.date, config: dict, update_day=None,

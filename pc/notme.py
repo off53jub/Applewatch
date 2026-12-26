@@ -347,12 +347,24 @@ def off_times(home: Path, day: str, config: dict | None = None) -> dict[int, flo
     return out
 
 
+def _ms(value) -> int | None:
+    """行の時刻をミリ秒に。Store で読んだ行は数、記録のファイルをそのまま読んだ行は文字（"…Z"）なので、両方を受ける"""
+    if isinstance(value, int):
+        return value
+    import records
+
+    try:
+        return records.parse_time(value, "time")
+    except ValueError:
+        return None
+
+
 def apply(parsed: dict | None, times: dict[int, float | None]) -> int:
     """読んだ記録（写し）の行の「自分」を外す。元の札は speaker_was に残す。外した数"""
     count = 0
     for conversation in (parsed or {}).get("conversations") or [] if times else []:
         for line in conversation.get("lines") or []:
-            if line.get("speakerID") == voices.SELF_ID and line.get("time") in times:
+            if isinstance(line, dict) and line.get("speakerID") == voices.SELF_ID and _ms(line.get("time")) in times:
                 line["speaker_was"] = line.get("speaker") or LABEL
                 line["speaker"], line["speakerID"] = None, None
                 count += 1

@@ -5,6 +5,7 @@
 - テレビの印: 範囲を行に広げ、まだ印が無く・自分でも名前のある人でもない行だけ。種類は アプリの種類に寄せる
 - 約束: Opus が keep false とした候補だけを GET /promises-now から外す（台帳は消さない）
 - 職場の会話は、約束の設定の work がオンのときだけ渡す
+- 「自分」の札が付いた別の人の声は、札を外してから Opus に渡す（notme の一覧。記録のファイルは変えない）
 - 夜: 1 晩 1 日・定額の枠がだめな晩は次の晩にまた・"s53_opus": false で止まる・quality には数だけ
 """
 
@@ -18,7 +19,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import notme  # noqa: E402
 import promises  # noqa: E402
+import records  # noqa: E402
 import s29pc  # noqa: E402
 import s53opus as O  # noqa: E402
 from v6checks import say as _say  # noqa: E402
@@ -159,9 +162,37 @@ def check_nightly() -> int:
     return failed
 
 
+def check_relabel() -> int:
+    """声が本人と違う行の「自分」を外してから聞く（2026-12-26）。一覧の時刻は数・記録のファイルの時刻は文字"""
+    failed = 0
+    plain, asked = _world(), []
+    O.run_day(plain, None, "2026-12-03", _ask(asked))
+    before = asked[0]
+    failed += say("L3 " in before and "自分: 秘これ見て" in before, "一覧の無い日は、今までどおり「自分」のまま渡す")
+    row = _day()["conversations"][0]["lines"][2]
+    home = _world()
+    source = (home / "records" / "2026-12-03.json").read_bytes()
+    (home / notme.FOLDER).mkdir()
+    (home / notme.FOLDER / "2026-12-03.json").write_text(json.dumps(
+        {"version": 1, "off": [[records.parse_time(row["time"], "time"), 0.01]]}), encoding="utf-8")
+    got = O.run_day(home, None, "2026-12-03", _ask(asked))
+    after = asked[1]
+    failed += say("自分: 秘これ見て" not in after and "?: 秘これ見て" in after, "一覧にある行は「自分」と書かずに渡す")
+    failed += say(after.replace("?: 秘これ見て", "自分: 秘これ見て") == before, "ほかの行は 1 字も変わらない")
+    failed += say(got["off_used"] is True and got["off_lines"] == 1 and O.counts(got)["off_lines"] == 1,
+                  "一覧を使ったかと、外した行の数だけを残す", f"{got.get('off_used')} {got.get('off_lines')}")
+    failed += say(len(got["marks"]) == 3 and row["time"] not in [m["time"] for m in got["marks"]],
+                  "外した行にテレビの印は付けない（アプリの札は「自分」のまま）", f"{got['marks']}")
+    failed += say((home / "records" / "2026-12-03.json").read_bytes() == source, "記録のファイルは変えない")
+    (home / "config.json").write_text(json.dumps({"not_me": {"enabled": False}}), encoding="utf-8")
+    got = O.run_day(home, None, "2026-12-03", _ask(asked))
+    failed += say(asked[2] == before and got["off_used"] is False and got["off_lines"] == 0, "not_me を止めると、元の札に戻る")
+    return failed
+
+
 def run_all() -> int:
     failed = 0
-    for check in (check_parts, check_nightly):
+    for check in (check_parts, check_nightly, check_relabel):
         try:
             failed += check()
         except Exception as error:  # noqa: BLE001
