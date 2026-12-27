@@ -233,6 +233,24 @@ final class OneTaskListTests: XCTestCase {
         XCTAssertTrue(MothershipExport.DaySummary(day: "2026-11-09", summary: " ", sections: [.init(heading: "x", lines: [" "])]).isEmpty)
     }
 
+    /// 今日の三つの「仕事なし」と「休み」（2026-12-26）。前の家の PC の答えには無い
+    func testPlanReadsNoWorkAndRest() throws {
+        let json = """
+        {"available": true, "plan": {"source": "codex", "day": "2026-12-27", "no_work": true, "rest": true},
+         "today_three": [], "items": []}
+        """
+        let plan = try XCTUnwrap(MothershipExport.parse(Data(json.utf8))?.plan)
+        XCTAssertEqual(plan.noWork, true)
+        XCTAssertEqual(plan.rest, true)
+        let old = """
+        {"available": true, "plan": {"source": "codex", "day": "2026-12-27"}, "today_three": [], "items": []}
+        """
+        let before = try XCTUnwrap(MothershipExport.parse(Data(old.utf8))?.plan)
+        XCTAssertNil(before.noWork)
+        XCTAssertNil(before.rest)
+        XCTAssertEqual(before.source, "codex")
+    }
+
     func testWhichDaysToWrite() {
         let summaries = [MothershipExport.DaySummary(day: "2026-11-10", summary: "今日の分"),
                          MothershipExport.DaySummary(day: "2026-11-09", summary: "昨日の分"),
