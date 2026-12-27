@@ -408,7 +408,7 @@ extension Pipeline {
         let defaults = UserDefaults.standard
         let today = ReviewRules.dayKey(now)
         let paired = WCSession.isSupported() && WCSession.default.isPaired
-        guard S79WatchWake.shouldWake(on: true, paired: paired, held: recordingHeld,
+        guard S79WatchWake.shouldWake(on: true, paired: paired, held: watchHeld,
                                       wanted: S79WatchSeen.wantedRaw, recording: S79WatchSeen.recording, lastSeen: S79WatchSeen.at,
                                       lastAsked: defaults.object(forKey: S79State.wakeLastKey) as? Date,
                                       askedToday: S79Count.today(S79State.wakeCountKey, day: today), now: now,

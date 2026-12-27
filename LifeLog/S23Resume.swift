@@ -333,7 +333,7 @@ extension Pipeline {
             try? await Task.sleep(for: .seconds(S23PhoneBook.coverGrace))
             guard !Task.isCancelled, let self else { return }
             guard S21Rules.shouldStartPhone(action: .record, watchWanted: true, phoneRecording: self.isRecording,
-                                            held: self.recordingHeld) else { return }
+                                            held: self.watchHeld) else { return }
             await self.handle(.startRecording)
             if self.isRecording {
                 S21State.shared.startedForWatch = true

@@ -305,7 +305,7 @@ extension Pipeline {
             // 時計のアプリが終わっているかもしれないので、iPhone から起こしてみる（設定は初めはオフ。2026-12-13。s79 の 33-12。S79Book.swift）
             self.s79WakeWatchIfNeeded(reason: "quiet")
             guard S21Rules.shouldStartPhone(action: action, watchWanted: true, phoneRecording: self.isRecording,
-                                            held: self.recordingHeld) else { return }
+                                            held: self.watchHeld) else { return }
             await self.handle(.startRecording)
             if self.isRecording {
                 S21State.shared.startedForWatch = true

@@ -282,7 +282,7 @@ extension Pipeline {
     func noteWatchState(_ state: PhoneReceiver.WatchState) {
         var entry = RecordingLedger.State(at: state.at, recording: state.recording, resting: state.resting,
                                           charging: state.charging, battery: state.battery, lowPower: state.lowPower)
-        entry.held = recordingHeld
+        entry.held = watchHeld
         ledger.note(entry)
         checkWatchBattery()
         notePCWatchState(state)  // 家の PC への様子に、時計から最後に知らせが来た時刻と控えの数（2026-11-07。PCDiag.swift）

@@ -223,6 +223,7 @@ final class PhoneReceiver: NSObject, WCSessionDelegate {
         lastSettings["skipSilence"] = skipSilence
         lastSettings["held"] = held
         lastSettings["acks"] = true
+        lastSettings[S84HomeRest.contextKey] = S84Book.untilForWatch  // 家の iPad が録れているあいだの休み（2026-12-27。s84）
         // 区切りの長さ（短め・ふつう）と「電池が少ないときは5分に」（時計は次の区切りから使う。2026-11-07）
         ChunkCutter.addSettings(to: &lastSettings)
         if let meeting { lastSettings["meeting"] = meeting }

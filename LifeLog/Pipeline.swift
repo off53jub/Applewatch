@@ -85,12 +85,23 @@ final class Pipeline {
         recordingHeld = held
         SilenceGate.held = held
         receiver.sendSettings(skipSilence: skipSilence, held: held)
+        S84Book.padChanged(self)  // iPad の「録れている」の印（2026-12-27。s84）
         if let last = ledger.lastState {
             var state = RecordingLedger.State(at: .now, recording: last.recording, resting: last.resting,
                                               charging: last.charging, battery: last.battery, lowPower: last.lowPower)
-            state.held = held
+            state.held = watchHeld
             ledger.note(state)
         }
+    }
+
+    /// 時計が書くのを休んでいるはずか（休む場所にいる・家の iPad が録っている。2026-12-27。s84。S84HomeIPad.swift）
+    var watchHeld: Bool { recordingHeld || S84Book.watchRests }
+    /// アラーム・電話などで止められて、まだ録り直せていないか
+    var recorderStalled: Bool { recorder.waitingResume }
+
+    /// 時計の休みの期限を送る（中身は S84Book.untilForWatch）
+    func sendWatchHold() {
+        receiver.sendSettings(skipSilence: skipSilence, held: recordingHeld)
     }
 
     var skipSilence = SilenceGate.enabled {
@@ -1575,6 +1586,8 @@ final class Pipeline {
             buttonRecordingStarted = nil
             RecordingActivity.end()
             standby.resume()
+            S84Book.noteStop()
+            S84Book.padChanged(self)
             return
         }
         updateHold()
@@ -1586,6 +1599,8 @@ final class Pipeline {
             standby.suspend()
             try recorder.start()
             isRecording = true
+            S84Book.noteStart()
+            S84Book.padChanged(self)
             S23StartFail.clearPending()  // 前に始められなかった印を消す（2026-11-24）
             if fromButton { buttonRecordingStarted = started }
             message = ""
@@ -1717,6 +1732,8 @@ final class Pipeline {
         if !isRecording, S23StartFail.isPending() {
             Tally.add("s23.start.onOpen")
             Task { await handle(.startRecordingInApp) }
+        } else {
+            S84Book.opened(self)  // 家の iPad は、開いたら録り始める（2026-12-27。s84。S84HomeIPad.swift）
         }
         updateHold()
         // 開かれない知らせの見直し・時計を起こす・危ない時間の待機・3 分だけ iPhone も録る（2026-12-13。s79。S79Book.swift）
