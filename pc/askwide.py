@@ -275,6 +275,12 @@ class PlaudLines:
             return None
         return {"lines": rows, "recordings": [f"{day}|plaud|{i}" for i in sorted(used)], "weak": weak}
 
+    def count(self, day: str, start: int, end: int) -> int:
+        """start〜end（その日の 0 時からの秒）にある正本の行の数（PLAUD もアプリも。聞き取りが弱い行は数えない）"""
+        body = self._open(day)
+        return sum(1 for line in (body["lines"] if body else []) if isinstance(line, dict) and not line.get("weak")
+                   and (at := _seconds(str(line.get("time") or ""))) is not None and start <= at < end)
+
     @staticmethod
     def _out(row: dict, text: str | None = None) -> dict:
         out = {"local": row["time"], "speaker": row["speaker"], "text": row["text"] if text is None else text}
