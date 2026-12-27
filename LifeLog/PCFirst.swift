@@ -159,7 +159,8 @@ final class PCFirstState {
 extension HomePC {
     /// 時計から直接届いた仕事の一覧（GET /jobs?origin=watch。数秒で諦める）。使えない・つながらないなら nil
     func watchJobs() async -> [PCFirst.Job]? {
-        guard shouldTry, Self.acceptsJobs, PCFirst.supported else { return nil }
+        // 時計の分を受け取るのは iPhone だけ（iPad が先に取ると iPhone に届かなくなる。2026-12-27。s84）
+        guard !S22Device.isPad, shouldTry, Self.acceptsJobs, PCFirst.supported else { return nil }
         let query = [URLQueryItem(name: "origin", value: "watch")]
         guard let data = try? await getJSONData("jobs", query: query, timeout: 5) else { return nil }
         return PCFirst.jobs(from: data)

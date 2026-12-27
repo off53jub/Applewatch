@@ -603,7 +603,9 @@ extension Pipeline {
         // PC の直しを当てた日を送り直せなかったら、次のやり取りを早める（PC は送り直すまで、当てた直しを次の直しの「直す前」にする）
         defer { PCLinkState.shared.recordsSoon = first.contains { sent[$0] != stamps[$0] } }
         let start = Calendar.current.date(byAdding: .day, value: -(PCRecords.backfillDays - 1), to: now) ?? now
-        let list = PCRecords.daysToSend(days: days, stamps: stamps, sent: sent, oldest: PCJSON.dayString(start), first: first)
+        // iPad は、つないだ日の分から（前の日は iPhone の写しなので。2026-12-27。s84）
+        let oldest = S84PadPC.oldest(PCJSON.dayString(start), since: S84Book.connectedDay(now), isPad: S22Device.isPad)
+        let list = PCRecords.daysToSend(days: days, stamps: stamps, sent: sent, oldest: oldest, first: first)
         guard !list.isEmpty else { return }
         let encoder = PCJSON.encoder()
         var posted = 0

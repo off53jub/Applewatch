@@ -181,8 +181,8 @@ final class DeviceSync {
     // MARK: - s61 外出の印（S61Away.swift）
 
     /// iPhone: 外出の印を同期フォルダに書く（名前は「種類-端末.json」の形ではないので、同期の読み込みは読み飛ばす）。書けたら true
-    func writeAwayFlag(_ data: Data, name: String) async -> Bool {
-        let key = "s61.flagWriteID"
+    /// iPad の「家の録音の印」（s84）も同じ道で書く（id の覚えは idKey で分ける）
+    func writeAwayFlag(_ data: Data, name: String, idKey key: String = "s61.flagWriteID") async -> Bool {
         do {
             // 入れ直しなどで id を忘れていたら、同じ名前のファイルを探して使う（同じ名前のファイルを増やさない）
             var known = UserDefaults.standard.string(forKey: key)

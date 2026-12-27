@@ -62,7 +62,8 @@ struct SilenceGate {
         floor = newFloor
         let sound = db >= Self.absoluteQuiet && db >= newFloor + Self.margin
         // 書くのを休む場所では、すぐに区切りを閉じて、音がしても起きない（マイクは握ったまま）
-        if Self.held {
+        // 家の iPad が録れているあいだは、時計だけ期限つきで同じように休む（2026-12-27。s84。S84HomeRest.swift）
+        if Self.held || S84HomeRest.watchResting {
             quiet = 0
             loud = 0
             return resting ? .keep : .rest

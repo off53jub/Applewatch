@@ -78,7 +78,7 @@ struct TodayHeroSection: View {
         case .watch:
             let s = pipeline.ledger.lastState
             return CaptureRules.watch(recording: s?.recording ?? (pipeline.isWatchRecording ? true : nil), resting: s?.resting,
-                                      held: pipeline.recordingHeld, seen: s?.at, now: now)
+                                      held: pipeline.watchHeld, seen: s?.at, now: now)
         case .phone:
             return CaptureRules.phone(recording: pipeline.isRecording, held: pipeline.recordingHeld)
         case .plaud:

@@ -221,6 +221,7 @@ enum S61AwayBook {
 
     static func install(_ pipeline: Pipeline, live: Bool) {
         self.pipeline = pipeline
+        S84Book.live = live
         guard live, timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in
             Task { @MainActor in await S61AwayBook.tick() }
@@ -239,6 +240,7 @@ enum S61AwayBook {
         if S22Device.isPad {
             await readFlag(pipeline, now: now)
             pipeline.updateHold()
+            await S84Book.padTick(pipeline, now: now, everyFive: true)  // 録れているかの印（2026-12-27。s84）
             // 止めているあいだは、5 分の見回りのあいだにもう 1 回読む（帰ってから戻るまでを短くする）
             if decision.pauses {
                 Tally.add("s61.pad.paused5m")  // 5 分ごとの数＝止めていた長さの目安（家の PC が日ごとに見られる）
@@ -254,6 +256,7 @@ enum S61AwayBook {
         } else {
             await publish(pipeline, now: now)
             await tag(pipeline, now: now)
+            await S84Book.phoneTick(pipeline, now: now)  // 家の iPad が録れていれば時計を休ませる（2026-12-27。s84）
         }
     }
 
@@ -273,6 +276,9 @@ enum S61AwayBook {
         }
         return next.pauses
     }
+
+    /// iPad: iPhone の印が「出ている」か（家の PC に送るのを休む。S84）
+    static var padIsAway: Bool { S22Device.isPad && flag?.state == "away" }
 
     /// 画面に出す一言（iPad で止めているときだけ）
     static func statusLine() -> String? {
@@ -360,6 +366,7 @@ enum S61AwayBook {
         guard !S22Device.isPad else { return }
         UserDefaults.standard.set(date, forKey: regionAtKey)
         guard let pipeline else { return }
+        S84Book.recheck(pipeline)  // 出たら時計の休みをすぐ終える（2026-12-27。s84）
         Task { @MainActor in
             S61AwayBook.lastPublish = .distantPast
             await S61AwayBook.publish(pipeline, now: .now, eventAt: date)

@@ -80,7 +80,8 @@ final class HomePC {
     private static let retryAfter: TimeInterval = 120
 
     var isConfigured: Bool { enabled && !address.trimmingCharacters(in: .whitespaces).isEmpty && hasKey }
-    var shouldTry: Bool { isConfigured && (failedAt.map { Date().timeIntervalSince($0) > Self.retryAfter } ?? true) }
+    /// iPad は家の外では試さない（家の中の住所なので、よその Wi-Fi で合言葉を送らないため。2026-12-27。s84）
+    var shouldTry: Bool { isConfigured && !S61AwayBook.padIsAway && (failedAt.map { Date().timeIntervalSince($0) > Self.retryAfter } ?? true) }
 
     func setKey(_ key: String) {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,6 +92,13 @@ final class HomePC {
     }
 
     func forgetFailure() { failedAt = nil }
+
+    /// iPad につなぎ先（家の Wi-Fi の中の住所と合言葉）を渡す。本人がボタンを押したときだけ（2026-12-27。s84。S84HomeIPad.swift）
+    func handToPad() -> Bool {
+        guard !S22Device.isPad, let key = PCKeychain.read(), let url = WatchDelivery.homeBaseURL(homeAddress),
+              let host = url.host() else { return false }
+        return S84Handoff.put(address: "\(host):\(url.port ?? Self.port)", key: key)
+    }
 
     enum Failure: LocalizedError {
         case notConfigured, badAddress, unauthorized, server(String)
@@ -123,6 +131,8 @@ final class HomePC {
     }
 
     private func request(_ path: String) throws -> URLRequest {
+        // iPad が使うのは、音と記録を送る口だけ（2026-12-27。s84。S84HomeIPad.swift）
+        guard S84PadPC.allows(path, isPad: S22Device.isPad) else { throw Failure.notConfigured }
         guard let key = PCKeychain.read() else { throw Failure.notConfigured }
         var request = URLRequest(url: try baseURL().appendingPathComponent(path))
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -161,7 +171,7 @@ final class HomePC {
             UserDefaults.standard.removeObject(forKey: S79PCHandoff.queueKey)
         }
         version = hello.version ?? 1
-        features = Set(hello.features ?? [])
+        features = S84PadPC.usable(Set(hello.features ?? []), isPad: S22Device.isPad)
         UserDefaults.standard.set(features.contains("jobs"), forKey: "homePCJobs")
         // 待ち合わせ（送った返事で文字を返す）と下書き（版 8 から。2026-11-07。裏で起こされたときにも使えるよう覚えておく）
         UserDefaults.standard.set(features.contains("jobwait"), forKey: Self.jobWaitKey)

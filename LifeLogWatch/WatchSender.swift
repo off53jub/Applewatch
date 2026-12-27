@@ -1040,6 +1040,7 @@ final class WatchSender: NSObject, WCSessionDelegate {
     static func readSettings(_ context: [String: Any]) {
         if let skip = context["skipSilence"] as? Bool { UserDefaults.standard.set(skip, forKey: "skipSilence") }
         if let held = context["held"] as? Bool { SilenceGate.held = held }
+        S84HomeRest.readSettings(context)  // 家の iPad が録れているあいだの、期限つきの休み（2026-12-27。s84）
         if let acks = context["acks"] as? Bool { UserDefaults.standard.set(acks, forKey: "phoneAcks") }
         // 会議モードのあいだは、録音の音質を上げる（次の区切りから）
         if let meeting = context["meeting"] as? Bool { UserDefaults.standard.set(meeting, forKey: "meetingOn") }
