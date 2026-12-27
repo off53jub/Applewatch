@@ -22,6 +22,9 @@ s59（2026-12-05）で足したもの（本人の頼み「運用で俺に手間�
   <home>/update/hold-<番号>.txt を置く（その番号は、もっと新しい番号が出るまで取らない）。
   120 秒にしなかったのは、実測で起動から受け付けまで 1 分 47 秒〜6 分 37 秒かかっていたため（2026-11-29〜12-05 の 8 回）。
   "update_health": false で確かめない（前と同じ）。
+- 2026-12-27: 受け口（番号）を開いているのにまだ返事が無いのは「モデルを読み込んでいる最中」なので、そのあいだは 3 倍（仮・
+  既定で 2700 秒）まで待つ。Windows の更新で起動し直した夜に、読み込みだけで 900 秒を超えて、動く版を 2 回戻していた。
+  受け口が無い・前の番号が答えるときは、前と同じ秒で戻す。
 - 結果は <home>/update/outcome-<番号>.txt（ok・rolledback・stuck・kept・unknown）に置き、次に確かめるときに log.txt と
   quality-daily.json（update_ok・update_rollback・update_stuck・update_kept・update_unchecked）に 1 行・1 つ足して消す。
   知らせは出さない。
@@ -76,6 +79,7 @@ WINDOW = "03:00-05:00"       # 自動の入れ替えをしてよい時間（日�
 WINDOW_MAX_DAYS = 3.0        # 仮: 同じ版をこれだけ待ったら、窓の外でも手が空いたときに入れ替える
 HEALTH_SECONDS = 900         # 仮: 起動し直してから、新しい版が答えるのを待つ秒（実測の起動は最長 6 分 37 秒）
 HEALTH_LIMITS = (30, 3600)
+HEALTH_STRETCH = 3           # 仮: 受け口を開いたまま読み込んでいるあいだは、上の秒の何倍まで待つか（HEALTH_LIMITS の上まで）
 DEFAULT_PORT = 47615         # lifelog_pc.PORT と同じ（起動の確かめで、この PC の中から聞く番号）
 HOLD = re.compile(r"hold-(\d+)\.txt")
 OUTCOME = re.compile(r"outcome-(\d+)\.txt")
@@ -413,16 +417,24 @@ def listening_command(port: int) -> str:
                     f"$c.Connect('127.0.0.1',{int(port)});$c.Close();exit 0}}catch{{exit {HEALTH_FAIL}}}")
 
 
+def health_limit(seconds: int) -> int:
+    """読み込んでいる最中の版を、いちばん長く待つ秒"""
+    return max(int(seconds), min(int(seconds) * HEALTH_STRETCH, HEALTH_LIMITS[1]))
+
+
 def health_command(port: int, build: int, seconds: int) -> str:
     """s59: 起動の確かめの PowerShell の行。seconds のあいだ 3 秒おきに GET http://127.0.0.1:<port>/ を聞き、
     {"app": "LifeLogPC", "build": <build>} が返れば 0、返らなければ HEALTH_FAIL（7）で終わる。
-    PowerShell が無い・動かないときは、そのほかの番号になる（.cmd は「確かめられなかった」として新しい版のままにする）。"""
+    PowerShell が無い・動かないときは、そのほかの番号になる（.cmd は「確かめられなかった」として新しい版のままにする）。
+    seconds を過ぎても、番号で待っているものがあり、まだ何も答えていなければ（モデルの読み込み中）、health_limit まで待つ。"""
     script = ("$ProgressPreference='SilentlyContinue';"
               "try{[System.Net.WebRequest]::DefaultWebProxy=$null}catch{};"
-              f"$end=(Get-Date).AddSeconds({int(seconds)});"
-              "while((Get-Date) -lt $end){"
+              f"$end=(Get-Date).AddSeconds({int(seconds)});$max=(Get-Date).AddSeconds({health_limit(seconds)});$other=$false;"
+              "while((Get-Date) -lt $max){"
+              f"if((Get-Date) -ge $end -and ($other -or -not (Get-NetTCPConnection -LocalPort {int(port)} -State Listen "
+              "-ErrorAction SilentlyContinue))){break};"
               f"try{{$j=Invoke-RestMethod -UseBasicParsing -TimeoutSec 5 -Uri 'http://127.0.0.1:{int(port)}/';"
-              f"if($j.app -eq 'LifeLogPC' -and [int]$j.build -eq {int(build)}){{exit 0}}}}catch{{}};"
+              f"if($j.app -eq 'LifeLogPC' -and [int]$j.build -eq {int(build)}){{exit 0}};$other=$true}}catch{{}};"
               "Start-Sleep -Seconds 3};"
               f"exit {HEALTH_FAIL}")
     return _encoded(script)
@@ -444,7 +456,7 @@ def _health_lines(health: dict, install: Path, backup: Path, task: str | None, a
     return [
         _say(log, "更新の手順: 入れ替えました"),
         *start_lines(task, argv, cwd, log),
-        _say(log, f"更新の手順: 起動しました。新しい版 {build} が答えるかを最大 {seconds} 秒見ます"),
+        _say(log, f"更新の手順: 起動しました。新しい版 {build} が答えるかを最大 {seconds} 秒（読み込み中なら {health_limit(seconds)} 秒）見ます"),
         health_command(int(health["port"]), build, seconds),
         "set hc=%errorlevel%",
         'if "%hc%"=="0" goto healthok',
@@ -457,7 +469,7 @@ def _health_lines(health: dict, install: Path, backup: Path, task: str | None, a
         f">{q(outcome)} echo ok",
         "goto finish",
         ":unhealthy",
-        _say(log, f"更新の手順: 新しい版 {build} が {seconds} 秒たっても答えないので、前の版に戻します"),
+        _say(log, f"更新の手順: 新しい版 {build} が、待っても答えないので、前の版に戻します"),
         f">{q(hold)} echo %date% %time%",
         f"if not exist {q(backup)} goto stuck",
         "set /a r=0",

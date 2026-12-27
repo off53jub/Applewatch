@@ -310,7 +310,8 @@ def check_script_text() -> int:
                 break
         ok = lines[0] == "@echo off" and lines[1] == "chcp 65001 >nul" and 'del "%~f0"' in lines[-2] \
             and len(names) == len(set(lower)) and not overlap and jumps <= set(lower) \
-            and "AddSeconds(900)" in decoded and "'http://127.0.0.1:47615/'" in decoded and "$j.app -eq 'LifeLogPC'" in decoded \
+            and "$end=(Get-Date).AddSeconds(900)" in decoded and "$max=(Get-Date).AddSeconds(2700)" in decoded \
+            and "-LocalPort 47615 -State Listen" in decoded and "'http://127.0.0.1:47615/'" in decoded and "$j.app -eq 'LifeLogPC'" in decoded \
             and "[int]$j.build -eq 310" in decoded and decoded.endswith(f"exit {updater.HEALTH_FAIL}") \
             and 'if "%hc%"=="7" goto unhealthy' in text and 'if "%hc%"=="0" goto healthok' in text \
             and order == sorted(order) and -1 not in order \
@@ -351,8 +352,11 @@ class FakePC(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except ConnectionError:  # 聞いた側が待ちきれずに切った（読み込みが長い試し）
+            pass
 
 
 def run_script(name: str, port: int, seconds: int, left_after: int | None = None) -> dict:
@@ -443,7 +447,35 @@ def check_real_script() -> int:
         server.shutdown()
         server.server_close()
     ok = got["install"] == "今の版" and got["outcome"] == "rolledback"
-    failed += say(ok, f"本当に動かす（前の番号が答える）: 新しい番号でなければ戻す（結果 {got['outcome']}）")
+    failed += say(ok, f"本当に動かす（前の番号が答える）: 新しい番号でなければ戻す（結果 {got['outcome']}・{got['seconds']:.1f} 秒）")
+    # 受け口を開いたまま読み込んでいる（決めた秒を過ぎてから答える）→ 待って、新しい版のまま
+    server = ThreadingHTTPServer(("127.0.0.1", free_port()), FakePC)
+    began = threading.Event()
+
+    def late() -> None:
+        time.sleep(17)
+        began.set()
+        server.serve_forever()
+
+    threading.Thread(target=late, daemon=True).start()
+    try:
+        got = run_script("slowload", server.server_address[1], 8)
+        began.wait(30)  # 答え始める前に shutdown しない
+        time.sleep(0.5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    ok = got["install"] == "新しい版" and got["outcome"] == "ok" and not got["hold"] and got["started"] == 1
+    failed += say(ok, f"本当に動かす（読み込みが長い）: 受け口が開いていれば待つ（結果 {got['outcome']}・{got['seconds']:.1f} 秒）")
+    # 受け口を開いたまま、いつまでも答えない → 上限で戻す
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(5)
+        got = run_script("stuckload", s.getsockname()[1], 8)
+    ok = got["install"] == "今の版" and got["outcome"] == "rolledback" and got["hold"]
+    failed += say(ok, f"本当に動かす（読み込みが終わらない）: 上限で前の版に戻す（結果 {got['outcome']}・{got['seconds']:.1f} 秒）")
+    ok = [updater.health_limit(n) for n in (30, 900, 2000, 3600)] == [90, 2700, 3600, 3600]
+    failed += say(ok, "待つ長さの上限: 3 倍まで・1 時間は超えない")
     return failed
 
 
