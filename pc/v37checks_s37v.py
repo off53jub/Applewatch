@@ -184,6 +184,7 @@ def run_all() -> int:
     failed += __import__("v90checks_voicename").run_all()  # 2026-12-26 名前の無い声に、声の近さで「たぶん〇〇」を添える（voicename.py）
     failed += __import__("v91checks_kari").run_all()       # 2026-12-26 会話の「いつ」を日にする関数と門（kari.py）
     failed += __import__("v92checks_plaudmeaning").run_all()  # 2026-12-26 PLAUD の録音も意味で探す・録れていない時間の一言
+    failed += __import__("v93checks_linecontext").run_all()  # 2026-12-28 LINE の前後の行・2 行目からの文・呼び名
     return failed
 
 

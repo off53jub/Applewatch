@@ -588,8 +588,9 @@ class Tools:
         if not INCLUDE_WORK:
             return {"hits": [], "message": "LINE には職場の話も混ざるので、この起動（--exclude-work）では出せません"}
         start, end = _range(args)
+        around = 0 if args.get("around") == 0 else _count(args, "around", s26pmcp.LINE_AROUND, s26pmcp.LINE_AROUND_MAX)
         return s26pmcp.search_line(self._mother(), _text(args, "query", required=True), start, end,
-                                   _count(args, "limit", LIMIT_DEFAULT, LIMIT_MAX))
+                                   _count(args, "limit", LIMIT_DEFAULT, LIMIT_MAX), around)
 
     def list_photos(self, args: dict) -> dict:
         return s26pmcp.list_photos(self._mother(), _text(args, "day", required=True, limit=10))

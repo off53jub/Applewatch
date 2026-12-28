@@ -2,7 +2,8 @@
 
 読む道具:
   get_body(day)                 体の記録（母艦 archive/health/YYYY/MM/DD.md。睡眠・歩数・心拍など）
-  search_line(query, from, to)  LINE の行を言葉で探す（母艦 archive/line。reports/line-rooms.md で「外す」にした部屋は出さない）
+  search_line(query, from, to)  LINE の行を言葉か人の名前で探す（母艦 archive/line。reports/line-rooms.md で「外す」にした部屋は出さない）。
+                                2026-12-28（s85）: 前後の行を付ける・2 行目からの文も探す・呼び名は人の対応表で表示名へ広げる
   list_photos(day)              その日の写真・動画の一覧（母艦 archive/photos の索引。名前と時刻だけ。画像は返さない）
   day_actuals(day)              予定の実績（その日の予定の行と、その時刻に実際にいた所・その時間の会話の数）
   events_since(since, limit)    出来事の流れ（母艦 state/events_stream.jsonl。取り決め K8）
@@ -21,11 +22,17 @@ import threading
 import unicodedata
 from pathlib import Path
 
+import askwide
 import motherquery
 import s26pfeeds
 
 PAGE_MAX = 8000
 LINE_LIMIT_MAX = 300
+LINE_TEXT = 500           # 当たった行に出す字の数
+LINE_AROUND = 3           # 当たった行の前後に付ける行の数（既定）
+LINE_AROUND_MAX = 20
+LINE_NEAR_HITS = 15       # 前後の行を付ける当たりの数
+LINE_NEAR_TEXT = 160      # 前後の行に出す字の数
 CANDIDATES = Path("inbox") / "mcp_candidates.jsonl"
 LINE_ROW = re.compile(r"^\s*-\s*\*\*(\d{1,2}:\d{2})\*\*\s*([^:：]{0,40})[:：]\s*(.*)$")
 ROOM = re.compile(r"^## (.{1,80})$")
@@ -79,41 +86,100 @@ def rooms_off(base: Path) -> set[str]:
     return out
 
 
-def search_line(base: Path, query: str, frm: str | None = None, to: str | None = None, limit: int = 50) -> dict:
-    terms = [fold(t) for t in str(query or "").split() if t.strip()]
-    if not terms:
+def line_rows(path: Path, needed: list[str] = ()) -> list[dict]:
+    """1 日の LINE の行（room・time・who・text）。2 行目からの文（字下げの行）は、その前の行につなぐ。
+
+    needed の言葉のどれかがその日のどこにも無ければ、行に分けずに空を返す（全部の日を探すときの時間のほとんどはここ）"""
+    try:
+        body = path.read_text(encoding="utf-8-sig")
+    except OSError:
+        return []
+    whole = fold(body) if needed else ""
+    if not all(t in whole for t in needed):
+        return []
+    lines = body.splitlines()
+    rows: list[dict] = []
+    room, last = None, None
+    for raw in lines:
+        head = ROOM.match(raw)
+        if head:
+            room, last = head.group(1).strip(), None
+            continue
+        m = LINE_ROW.match(raw)
+        if m:
+            last = {"room": room, "time": m.group(1), "who": m.group(2).strip(), "text": m.group(3)}
+            rows.append(last)
+        elif last is not None and raw[:1].isspace() and raw.strip():
+            last["text"] += "\n" + raw.strip()
+    return rows
+
+
+def _line_hit(row: dict, terms: list[tuple[str, set[str]]]) -> bool:
+    """全部の言葉が行にあるか。人の名前（known がある言葉）は、その人との部屋・その人の行でも当たり。
+
+    部屋の名前だけで当たるのは、ほかの言葉が行の中にあるときか、人の名前だけで探したとき"""
+    said = fold(f"{row['time']} {row['who']}: {row['text']}")
+    room = fold(row["room"] or "")
+    inside = [t in said for t, _ in terms]
+    near = [askwide.same_person(row["room"] or "", known) or askwide.same_person(row["who"], known) for _, known in terms]
+    return (all(i or n or t in room for i, n, (t, _) in zip(inside, near, terms))
+            and (any(inside) or all(near)))
+
+
+def _near(rows: list[dict], at: int, step: int, count: int, shown: set[int]) -> list[str]:
+    """同じ部屋の前（step -1）か後ろ（+1）の行。もう出した行の所で止める"""
+    out, i = [], at + step
+    while 0 <= i < len(rows) and len(out) < count and rows[i]["room"] == rows[at]["room"] and i not in shown:
+        shown.add(i)
+        out.append(f"{rows[i]['time']} {rows[i]['who']}: {rows[i]['text'][:LINE_NEAR_TEXT]}")
+        i += step
+    return out[::step]
+
+
+def search_line(base: Path, query: str, frm: str | None = None, to: str | None = None, limit: int = 50,
+                around: int = LINE_AROUND) -> dict:
+    words = [t for t in str(query or "").split() if t.strip()]
+    if not words:
         raise ValueError("query が空です")
+    terms, candidates = [], []
+    for word in words:
+        known, others = askwide.names_for(base, word)   # 2026-12-28: 呼び名でも、LINE の表示名の行が見つかるように
+        terms.append((fold(word), known))
+        candidates += [c for c in others if c not in candidates]
+    needed = [t for t, known in terms if not known]
     limit = max(1, min(int(limit or 50), LINE_LIMIT_MAX))
+    around = max(0, min(int(around), LINE_AROUND_MAX))
     folder = Path(base) / "archive" / "line"
     files = sorted(folder.glob("????/??/??.md"), reverse=True) if folder.is_dir() else []
     off = rooms_off(base)
-    hits, hidden = [], 0
+    hits, hidden, more = [], 0, False
     for path in files:
         day = f"{path.parent.parent.name}-{path.parent.name}-{path.stem}"
         if (frm and day < frm) or (to and day > to):
             continue
-        try:
-            lines = path.read_text(encoding="utf-8-sig").splitlines()
-        except OSError:
-            continue
-        room = None
-        for raw in lines:
-            head = ROOM.match(raw)
-            if head:
-                room = head.group(1).strip()
-                continue
-            m = LINE_ROW.match(raw)
-            if not m:
-                continue
-            if not all(t in fold(raw) for t in terms):
-                continue
-            if room in off:
-                hidden += 1
-                continue
-            hits.append({"day": day, "time": m.group(1), "room": room, "who": m.group(2).strip(), "text": m.group(3)[:500]})
-            if len(hits) >= limit:
-                return {"hits": hits, "more": True, "excluded_rooms": hidden}
-    return {"hits": hits, "excluded_rooms": hidden}
+        rows = line_rows(path, needed)
+        found = [i for i, row in enumerate(rows) if _line_hit(row, terms)]
+        hidden += sum(1 for i in found if rows[i]["room"] in off)
+        found = [i for i in found if rows[i]["room"] not in off]
+        found = found[:limit - len(hits)]
+        shown = set(found)
+        for i in found:
+            hit = {"day": day, **rows[i], "text": rows[i]["text"][:LINE_TEXT]}
+            if len(hits) < LINE_NEAR_HITS:   # 前後の行は、新しい日の当たりから決まった数だけ（答えが長くなりすぎない）
+                for key, step in (("before", -1), ("after", 1)):
+                    lines = _near(rows, i, step, around, shown)
+                    if lines:
+                        hit[key] = lines
+            hits.append(hit)
+        if len(hits) >= limit:
+            more = True
+            break
+    out = {"hits": hits, "excluded_rooms": hidden}
+    if more:
+        out["more"] = True
+    if candidates:
+        out["candidates"] = candidates   # 同じ呼び名の人が 2 人以上。混ぜないで、どの人かを確かめる
+    return out
 
 
 def day_actuals(base: Path, day: str, conversations=None) -> dict:
@@ -178,10 +244,14 @@ TOOLS = [
      "description": "1日の体の記録（睡眠・歩数・心拍・HRV など。母艦の archive/health の文）。",
      "inputSchema": {"type": "object", "required": ["day"], "properties": {"day": {"type": "string", "description": "日（YYYY-MM-DD）"}}}},
     {"name": "search_line",
-     "description": "LINE の行を言葉で探す（空白で区切った言葉が全部ある行。新しい日から）。外すにした部屋は出さない。",
+     "description": "LINE の行を言葉か人の名前で探す（空白で区切った言葉が全部ある行。新しい日から）。人の名前（呼び名でよい）は、その人との部屋の行と、"
+                    "その人が書いた行に当たる。名前だけで from と to を同じ日にすると、その日のやり取りを通して読める。before・after は同じ部屋の前後の行。"
+                    "時刻や返事は前後の行にあることが多い（足りなければ around を増やす）。who は書いた人。「by◯◯」「〜だって」の行は、who がほかの人の言葉を伝えている"
+                    "（だれの言葉・だれのことかを前後で確かめ、who のことと決めつけない）。外すにした部屋は出さない。",
      "inputSchema": {"type": "object", "required": ["query"], "properties": {
          "query": {"type": "string"}, "from": {"type": "string"}, "to": {"type": "string"},
-         "limit": {"type": "integer", "description": f"出す数（{LINE_LIMIT_MAX} まで。既定 50）"}}}},
+         "limit": {"type": "integer", "description": f"出す数（{LINE_LIMIT_MAX} まで。既定 50）"},
+         "around": {"type": "integer", "description": f"前後に付ける行の数（{LINE_AROUND_MAX} まで。既定 {LINE_AROUND}。0 で付けない）"}}}},
     {"name": "list_photos",
      "description": "その日の写真・動画の一覧（時刻と名前だけ。画像は返さない）。",
      "inputSchema": {"type": "object", "required": ["day"], "properties": {"day": {"type": "string"}}}},

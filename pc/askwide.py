@@ -42,6 +42,7 @@ CLOCK = re.compile(r"([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?")
 # 対応表のうち、人の行ではない節（本人・混ぜてはいけない組・決まっていないもの）
 NOT_PEOPLE = ("本人", "混ぜてはいけない組", "未確定", "人ではないもの")
 UNNAMED = re.compile(r"人物\s*\d+")
+NAME = re.compile(r"[㐀-鿿]|.{2,}", re.S)   # 名前として引く形: 2 字以上か、漢字 1 字（1 字の名前の人もいる。2026-12-28）
 
 
 # MARK: - かなをそろえる
@@ -88,7 +89,7 @@ def names_for(base: Path | None, name: str) -> tuple[set[str], list[str]]:
         return set(), []
     wanted = _bare(name)
     sections = _sections(base)
-    if len(wanted) < 2 or not sections:
+    if not NAME.fullmatch(wanted) or not sections:
         return set(), []
     rows = s52companion.people_rows(base, sections=sections)
     mine = {_bare(n) for r in s52companion.people_rows(base, sections=("本人",)) for n in r["names"]}
