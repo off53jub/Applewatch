@@ -145,7 +145,7 @@ struct ConversationPhotoStrip: View {
 }
 
 /// 写真を大きく見る（横に送ると、同じ会話のほかの写真）
-private struct PhotoPager: View {
+struct PhotoPager: View {
     let photos: [DayPhoto]
     @State private var selection: String
     @Environment(\.dismiss) private var dismiss

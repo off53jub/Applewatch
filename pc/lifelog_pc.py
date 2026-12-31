@@ -2508,6 +2508,8 @@ def features(engines: list | None = None) -> list[str]:
     found.extend(mothership.appfeeds.FEATURES)
     # GET /timeline・/reflection と POST /pay/paypay-shot・/pay/paypay-rows・/location/stays（2026-11-14。oneline.py）
     found.extend(mothership.oneline.features())
+    # GET /daypage・/daypage/index（1 日のページ。2026-12-31。s87。daypage.py）
+    found.extend(mothership.daypage.FEATURES)
     # GET /rollout・/checks・/costs（2026-11-15。強化案 36・37・41。settle.py）
     found.extend(mothership.settle.FEATURES)
     found.extend(mothership.drafts.FEATURES)  # GET /replies・/time-ledger（2026-11-15。強化案 58・60。drafts.py）

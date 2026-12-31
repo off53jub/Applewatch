@@ -88,7 +88,8 @@ final class R1217SlimTour: XCTestCase {
         if tab(app, "人") {
             snap(app, "人")
         }
-        if tab(app, "奥") {
+        // 奥は「今日」の右上（2026-12-31。s87）
+        if tab(app, "今日"), tapID(app, "s87.deep", swipes: 0) {
             snap(app, "奥")
             XCTAssertTrue(app.navigationBars.buttons["設定"].exists, "奥に歯車が無い")
             if tapID(app, "r1217.deep.todayMore") {

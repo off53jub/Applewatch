@@ -54,6 +54,7 @@ struct S36ADeepTab: View {
         case .list:
             NavigationStack {
                 S36ADeepList(fixCount: fixCount)
+                    .s87BackToToday()  // 奥が「今日」の中にあるときの戻る道（2026-12-31。s87）
                     .settingsGear(deep: true)  // 見る所を絞るときは、歯車はここにだけ（2026-12-17。R1217Slim.swift）
             }
         }
@@ -120,13 +121,15 @@ struct S36ADeepList: View {
     @AppStorage(S36ATabs.onKey) private var tabsOn = true
     /// 見る所を絞る（目次の全部は「ぜんぶ見る」の先へ。2026-12-17。R1217Slim.swift）
     @AppStorage(R1217Slim.key) private var slim = true
+    /// 記録を下の入口に出す（2026-12-31。S87Rules.swift）
+    @AppStorage(S87Front.key) private var recordsFront = true
 
     var body: some View {
         let hits = R1215Search.screens(query)  // 前の名前（どこ？・設定を探す・ほかの設定など）でも出る（2026-12-15。R1215UIRules.swift）
         LLList {
             if query.trimmingCharacters(in: .whitespaces).isEmpty {
                 // よく開くもの 5 つ・あまり開いていないものは「ほか」へ（2026-12-06。s64。S64Rules.swift）
-                let plan = S64Deep.plan()
+                let plan = S87Front.active(recordsFront, tabs: tabsOn) ? S64Deep.plan().withoutRecords : S64Deep.plan()
                 if !plan.top.isEmpty {
                     Section {
                         ForEach(plan.top) { pick in
@@ -148,7 +151,8 @@ struct S36ADeepList: View {
                     } header: {
                         LLHeader(title: "前の入口", symbol: "square.grid.2x2")
                     } footer: {
-                        Text("下の入口を 今日・仕事・タスク・人 の 4 つにして、ほかはここにまとめました（消した画面はありません）。")
+                        Text(S87Front.active(recordsFront, tabs: tabsOn) ? "記録は下の入口に出しました。ほかはここにまとめてあります（消した画面はありません）。"
+                             : "下の入口を 今日・仕事・タスク・人 の 4 つにして、ほかはここにまとめました（消した画面はありません）。")
                     }
                 }
                 if slim {
@@ -211,6 +215,7 @@ struct S36ADeepList: View {
                 } footer: {
                     Text("切ると、今日の「ほかのカード」・仕事の全部・人の声の一覧・どのタブにもある歯車が、前の形に戻ります。初めはオンです。")
                 }
+                if tabsOn { S87FrontToggle() }
                 Section {
                     Toggle("下の入口を 4 つ＋奥にする", isOn: $tabsOn)
                         .onChange(of: tabsOn) { Tally.add(tabsOn ? "s36a.tabs.on" : "s36a.tabs.off") }
@@ -371,6 +376,7 @@ struct S36ATabsSettingsView: View {
                 Text("オン: " + S36ATabs.afterTitles.joined(separator: "・") + "。オフ: " + S36ATabs.beforeTitles.joined(separator: "・")
                      + "（前の形）。初めはオンです。")
             }
+            if tabsOn { S87FrontToggle() }
         }
         .navigationTitle("下の入口")
         .navigationBarTitleDisplayMode(.inline)

@@ -58,6 +58,7 @@ struct LifeLogApp: App {
         // 画面の自動撮影では、見る所を絞るかを起動の引数で決める（-r1217SlimOff で前の形。2026-12-17。R1217Slim.swift）
         if Self.demo {
             UserDefaults.standard.set(R1217Slim.demoValue(arguments: ProcessInfo.processInfo.arguments), forKey: R1217Slim.key)
+            UserDefaults.standard.set(S87Front.demoValue(arguments: ProcessInfo.processInfo.arguments), forKey: S87Front.key)
         }
         // 日本時間で区切る設定なら、ほかの何よりも先に時間帯を日本にする（2026-11-06）
         Storage.applyTimeZoneSetting()

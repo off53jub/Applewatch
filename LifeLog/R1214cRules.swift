@@ -48,7 +48,9 @@ enum R1214cWorkCounts {
 
 enum R1214cHelp {
     /// 下のタブの説明（いまのタブの並びに合わせる）。fourPlusDeep は S36ATabs.isOn
-    static func tabLines(fourPlusDeep: Bool, slim: Bool = false) -> [String] {
+    static func tabLines(fourPlusDeep: Bool, slim: Bool = false, recordsFront: Bool = false) -> [String] {
+        // 2026-12-31: 記録を下の入口に出した形（S87Rules.swift）
+        if fourPlusDeep && recordsFront { return S87Text.tabLines(slim: slim) }
         // 2026-12-15: 今日は 3 つの枠に（R1215UIRules.swift）
         let today = "今日: 上から「録音の状態」「次にやること」「本人の対応が要ること」の 3 つの枠です（設定の「今日は上の 3 枚だけ」を切ると前の並び）。録る・印・会議・ライブ字幕は画面の下の1行です。今日の会話といまの状態は「録音の状態」の「今日の記録」を開くと出ます。"
         let tasks = "タスク: 仕事以外のやること・約束。タブの数字は仕事の分も入れた数です。"

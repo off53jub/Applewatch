@@ -16,6 +16,8 @@ struct ContentView: View {
     @State private var shook: S21ShakeTarget?
     /// 下の入口を 今日・仕事・タスク・人 ＋ 奥 にする（2026-11-28。s36 の 大3。初めはオン・奥の一覧の下で前の 5 つに戻せる。S36ARules.swift）
     @AppStorage(S36ATabs.onKey) private var newTabs = true
+    /// 記録を下の入口に出す（2026-12-31。S87Rules.swift。奥の一覧で前の形に戻せる）
+    @AppStorage(S87Front.key) private var recordsFront = true
 
     /// 今日までのもの・過ぎたもの（待っているものは除く）
     private var lateTasks: Int {
@@ -103,7 +105,17 @@ struct ContentView: View {
     @ViewBuilder
     private func tabs(fixCount: Int) -> some View {
         let taskBadge: Int = (badgeLateOnly ? 0 : pipeline.tasks.todayCandidates().count) + lateTasks
-        if newTabs {
+        if S87Front.active(recordsFront, tabs: newTabs) {
+            // 記録を下の入口に出した形（奥は「今日」の右上。2026-12-31。S87Rules.swift）
+            TabView(selection: Binding(get: { S87Front.shown(pipeline.tab) }, set: { selectFront($0) })) {
+                Tab(value: AppTab.today) { S87TodayTab(fixCount: fixCount) } label: { S87TabLabel(tab: .today) }
+                Tab(value: AppTab.records) { S87RecordsTab() } label: { S87TabLabel(tab: .records) }
+                Tab(value: AppTab.work) { S30WTab() } label: { S87TabLabel(tab: .work) }
+                Tab(value: AppTab.tasks) { TasksTab() } label: { S87TabLabel(tab: .tasks) }
+                    .badge(taskBadge)
+                Tab(value: AppTab.people) { S36APeopleTab() } label: { S87TabLabel(tab: .people) }
+            }
+        } else if newTabs {
             TabView(selection: Binding(get: { S36ATabs.shown(pipeline.tab, on: true) },
                                        set: { pipeline.tab = S36ATabs.selected($0, current: pipeline.tab, on: true) })) {
                 Tab(value: AppTab.today) { TodayView() } label: { S36ATabLabel(tab: .today) }
@@ -128,6 +140,12 @@ struct ContentView: View {
                 Tab(value: AppTab.records) { RecordsView() } label: { S30TTabLabel(tab: .records) }
             }
         }
+    }
+
+    /// 下の入口を押したとき。「記録」はいつも日ごとの画面から始める（前に見た「お金」などのままにしない）
+    private func selectFront(_ tab: AppTab) {
+        if tab == .records { UserDefaults.standard.set(S30TTabs.RecordsPage.days.rawValue, forKey: S30TTabs.recordsPageKey) }
+        pipeline.tab = tab
     }
 
     enum FirstRun: String, Identifiable {
@@ -245,6 +263,10 @@ struct TodayView: View {
     @Environment(Pipeline.self) private var pipeline
     /// 奥の「今日のほかのカード」として、畳んだカードだけを出すか（2026-12-17。R1217Slim.swift）
     var moreOnly = false
+    /// 直すの今日やる分の数（右上の「奥」の印。2026-12-31。s87）
+    var fixCount = 0
+    /// 記録を下の入口に出した形か（今日の会話を上に・録音の状態は 1 行・奥は右上。2026-12-31。S87Rules.swift）
+    @AppStorage(S87Front.key) private var recordsFront = true
     /// 見る所を絞る（「ほかのカード」の行を今日から外す。初めはオン）
     @AppStorage(R1217Slim.key) private var slim = true
     /// 下の入口が前の 5 つ（奥が無い）ときは絞らない
@@ -257,6 +279,8 @@ struct TodayView: View {
     @State private var showHelp = false
     /// 「今日の記録」を開いているか（いつもは畳む）
     @AppStorage("todayRecordOpen") private var recordOpen = false
+    /// 録音の状態の 1 行を開いているか（s87 の形だけ。いつもは畳む）
+    @State private var captureOpen = false
     /// ほかのカードを開いているか（いつもは畳む。2026-11-21。s20 の 体7）
     @AppStorage("todayMoreOpen") private var moreOpen = false
     /// 上の 3 枚（録れているか・今日の三つ・今日の 1 問）だけにして、ほかは畳む（2026-11-24。s24 の 形1。初めはオン・設定で戻せる）
@@ -290,7 +314,10 @@ struct TodayView: View {
                 // 切ったときは前の並びのまま。下の録音の帯（録る・印・会議・ライブ字幕）は、どちらでも同じ場所
                 let layout = S33ABook.shared.layout(S24Today.layout(fold: todayFold, part: part))
                 TodayAskRow()  // 記録に質問する（2026-12-26。AskViews.swift）
-                if todayFold {
+                if S87Front.active(recordsFront, tabs: tabsOn) {
+                    let plan: R1215TodayPlan = R1217Slim.todayPlan(R1215Today.plan(top: layout.top, more: layout.more), slim: R1217Slim.active(slim, tabs: tabsOn))
+                    frontList(plan, today: today, talks: talks)
+                } else if todayFold {
                     let plan: R1215TodayPlan = R1217Slim.todayPlan(R1215Today.plan(top: layout.top, more: layout.more), slim: R1217Slim.active(slim, tabs: tabsOn))
                     ForEach(plan.frames, id: \.frame) { f in
                         frameBlock(f, plan: plan, today: today, talks: talks)
@@ -305,7 +332,12 @@ struct TodayView: View {
             .onAppear { S22Launch.todayShown() }  // 開いてから今日の画面まで（2026-11-22。s22 の 楽21）
             .safeAreaInset(edge: .bottom, spacing: 0) { recordBar() }
             // どこ？（画面と機能を探す。2026-11-27。s33 の 強15。S33AViews.swift）
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { S33AWhereButton() } }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { S33AWhereButton() }
+                if S87Front.active(recordsFront, tabs: tabsOn) {
+                    ToolbarItem(placement: .topBarTrailing) { S87DeepButton(fixCount: fixCount) }
+                }
+            }
             // 「使い方」は下の帯へ（2026-11-22。s22 の 見21。片手で届く所）。歯車はどのタブでも右上のまま
             .settingsGear()
             .sheet(isPresented: $showHelp) { TodayHelpView { showHelp = false } }
@@ -349,6 +381,30 @@ struct TodayView: View {
         }
         S64TodayLookBackRow()  // ふり返りの入口 1 行（2026-12-06。s64。S64Views.swift）
         recordGroup(today: today, talks: talks)
+    }
+
+    /// 記録を下の入口に出した形の「今日」: 録音の状態 1 行（押すと前のカード）→ 今日の会話 → 次にやること → 本人の対応が要ること
+    @ViewBuilder
+    private func frontList(_ plan: R1215TodayPlan, today: String, talks: [ConversationLog.Conversation]) -> some View {
+        Section {
+            DisclosureGroup(isExpanded: $captureOpen) {
+                recentRows()
+                Text("いまの状態").font(.caption.bold()).foregroundStyle(LL.dim)
+                statusRows()
+            } label: {
+                S87CaptureLine()
+            }
+        }
+        // 開いたときだけ、前の「録音の状態」のカード（丸 3 つ・今日の帯）
+        if captureOpen { card(.hero, talks: talks) }
+        // 電池の先回り・まもなく文字になる分（あるときだけ。前は「録音の状態」の枠）
+        ForEach((plan.frames.first { $0.frame == .recording }?.items ?? []).filter { $0 != .card(.hero) && $0 != .card(.record) }, id: \.self) {
+            todayItem($0, today: today, talks: talks)
+        }
+        S87TodayTalks(today: today, talks: talks)
+        ForEach(plan.frames.filter { $0.frame != .recording }, id: \.frame) { f in
+            frameBlock(f, plan: plan, today: today, talks: talks)
+        }
     }
 
     /// 枠 1 つ（見出し・中身。「本人の対応が要ること」が空なら「ありません」の 1 行。R1215UIRules.swift）
@@ -717,7 +773,7 @@ private struct TodayHelpView: View {
         NavigationStack {
             LLList {
                 Section("下のタブ") {
-                    ForEach(R1214cHelp.tabLines(fourPlusDeep: tabsOn, slim: R1217Slim.on), id: \.self) { Text($0) }
+                    ForEach(R1214cHelp.tabLines(fourPlusDeep: tabsOn, slim: R1217Slim.on, recordsFront: S87Front.isOn), id: \.self) { Text($0) }
                 }
                 Section("印と会議モード") {
                     Text("時計で録音中は、時計の「★ 印」ボタン（またはダブルタップ）でも印を付けられます。会議モードは時計の「会議」ボタンでも始められます（予定の参加者と題名を聞き取りのヒントにし、時計の音質を上げ、終わったらすぐ議事録にします）。")
@@ -866,7 +922,7 @@ struct RecordsView: View {
 }
 
 /// 日ごと（と、言葉や名前で探す）
-private struct DaysPage: View {
+struct DaysPage: View {
     @Environment(Pipeline.self) private var pipeline
     @State private var days: [String] = []
     @State private var query = ""
