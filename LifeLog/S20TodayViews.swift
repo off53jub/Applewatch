@@ -73,7 +73,10 @@ struct TodayHeroSection: View {
         }
     }
 
-    private func dotState(_ dot: CaptureDot, now: Date) -> CaptureDotState {
+    private func dotState(_ dot: CaptureDot, now: Date) -> CaptureDotState { Self.state(dot, pipeline: pipeline, now: now) }
+
+    /// 録音の丸の状態（「今日」の 1 行の表示からも使う。2026-12-31。s87）
+    static func state(_ dot: CaptureDot, pipeline: Pipeline, now: Date) -> CaptureDotState {
         switch dot {
         case .watch:
             let s = pipeline.ledger.lastState

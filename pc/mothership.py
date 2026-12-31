@@ -52,9 +52,10 @@ import oneline  # 1日の年表・PayPay の写真・位置を当日のうちに
 import settle  # 施策の検品表・正しさの抜き取り・Claude の費用（2026-11-15。強化案 36・37・41）
 import pages  # 人・話題の糸・場所・決めごとのページ（2026-11-15。強化案 53・54・55・61）
 import canonical  # 1日の正本（2026-11-15。強化案 57）
+import daypage  # 1 日のページ（2026-12-31。s87。GET /daypage・/daypage/index）
 
 GETS = ("/todo", "/card", "/vocab", "/good", *appfeeds.READERS, *oneline.GETS, *settle.READERS, *pages.READERS,
-        *canonical.GETS)
+        *canonical.GETS, *daypage.GETS)
 import drafts  # noqa: E402  返事の下書き・時間の家計簿（2026-11-15。強化案 58・60。GET /replies・/time-ledger）
 GETS = (*GETS, *drafts.READERS)
 import knowapp  # noqa: E402  s18 自分を知ってもらう（2026-11-19。GET /know/*・POST /know/*・/mood/tap）
@@ -433,6 +434,9 @@ def http_get(handler, config: dict) -> None:
         return
     if path in oneline.GETS:  # GET /timeline?day=・/reflection（2026-11-14）
         oneline.http_get(handler, home(config))
+        return
+    if path in daypage.GETS:  # GET /daypage?day=・/daypage/index（2026-12-31。s87）
+        daypage.http_get(handler, home(config))
         return
     if path in settle.READERS:  # GET /rollout・/checks・/costs（2026-11-15）
         handler.send_json(200, settle.READERS[path](home(config)))

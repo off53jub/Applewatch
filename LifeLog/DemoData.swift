@@ -120,6 +120,7 @@ enum DemoData {
         installS33A(base: base, now: now)  // s33 の K33-1 の見本（DemoDataS33A.swift）
         installS34A(base: base, now: now)  // s34 の K34-1 の見本（DemoDataS34A.swift）
         installS36A(base: base, now: now)  // s36 の K36-1 の見本（DemoDataS36A.swift）
+        S87Demo.install(today: f.string(from: now), yesterday: f.string(from: now.addingTimeInterval(-86400)))  // 1 日のページ（S87Book.swift）
         // 効き目の数の見本
         Tally.add("fix.proposed", 6)
         Tally.add("fix.kept", 4)

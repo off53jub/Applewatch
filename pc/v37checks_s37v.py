@@ -185,6 +185,7 @@ def run_all() -> int:
     failed += __import__("v91checks_kari").run_all()       # 2026-12-26 会話の「いつ」を日にする関数と門（kari.py）
     failed += __import__("v92checks_plaudmeaning").run_all()  # 2026-12-26 PLAUD の録音も意味で探す・録れていない時間の一言
     failed += __import__("v93checks_linecontext").run_all()  # 2026-12-28 LINE の前後の行・2 行目からの文・呼び名
+    failed += __import__("v94checks_daypage").run_all()  # 2026-12-31 1 日のページ（s87）
     return failed
 
 
