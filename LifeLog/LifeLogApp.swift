@@ -53,6 +53,8 @@ struct LifeLogApp: App {
     }()
 
     init() {
+        // 再起動のあとロックを外す前は、帳も設定も読めない。空と読んで上書きしないように、何もせずに終わる（2027-01-02。s88）
+        if !Self.testing && !Self.demo && S88Locked.unreadable() { exit(0) }
         // 開いてから今日の画面が出るまでを測る（2026-11-22。s22 の 楽21。S22Book.swift）
         S22Launch.markStart()
         // 画面の自動撮影では、見る所を絞るかを起動の引数で決める（-r1217SlimOff で前の形。2026-12-17。R1217Slim.swift）

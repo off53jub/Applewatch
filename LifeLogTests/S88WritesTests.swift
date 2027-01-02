@@ -155,6 +155,20 @@ final class S88WritesTests: XCTestCase {
         XCTAssertEqual(CloudLog.joined([], [rows[0], rows[1]] + rows).map(\.size), [0, 1, 2])
     }
 
+    // MARK: 再起動のあと、ロックを外す前
+
+    func testOnlyAProtectedFileStopsTheLaunch() throws {
+        let missing = dir.appendingPathComponent("missing.json"), plain = dir.appendingPathComponent("plain.json")
+        try Data("{}".utf8).write(to: plain)
+        XCTAssertFalse(S88Locked.unreadable([missing, plain]))
+        // ほかの理由（権限）で開けないときは、起動を止めない
+        let denied = dir.appendingPathComponent("denied.json")
+        try Data("{}".utf8).write(to: denied)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: denied.path)
+        XCTAssertFalse(S88Locked.unreadable([denied]))
+        XCTAssertFalse(S88Locked.unreadable())
+    }
+
     // MARK: 変わっていない日は書かない
 
     @MainActor

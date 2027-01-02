@@ -131,3 +131,26 @@ struct S88Tail<Row: Codable>: Sendable {
     /// 本体に入れ終わった
     func clear() { try? FileManager.default.removeItem(at: url) }
 }
+
+// MARK: - 再起動のあと、まだ一度もロックを外していないとき
+
+/// iPhone を再起動して一度もロックを外していないあいだは、アプリのファイルも設定も読めない。
+/// このあいだに裏で起こされると（位置・見えない通知など）、帳を「空」と読み、ロックが外れたあとに空の帳で上書きしうる。
+/// 読めないと分かったら何もせずに終わる（次に起こされたときか、本人が開いたときに、ふつうに始まる）。
+enum S88Locked {
+    /// 帳があるのに、守りのせいで開けない（EPERM）ときだけ true。無い・ほかの理由で開けないときは false（起動を止めない）
+    static func unreadable(_ urls: [URL] = stores) -> Bool {
+        urls.contains { url in
+            let fd = open(url.path, O_RDONLY)
+            if fd >= 0 {
+                close(fd)
+                return false
+            }
+            return errno == EPERM
+        }
+    }
+
+    static var stores: [URL] {
+        ["people.json", "merges.json", "uploads.json", "misheard.json"].map { URL.applicationSupportDirectory.appendingPathComponent($0) }
+    }
+}
