@@ -140,6 +140,7 @@ final class S88WritesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: uploads), Data("b".utf8))  // 控えに入っていた分は、戻した物なので残す
     }
 
+    @MainActor
     func testTailStaysWhenItCannotBeSetAside() throws {
         let merges = dir.appendingPathComponent(MergeLog.tailName)
         try Data("a".utf8).write(to: merges)
