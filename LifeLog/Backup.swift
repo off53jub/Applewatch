@@ -12,6 +12,8 @@ final class BackupKeeper {
     /// 控える登録のファイル（Application Support の中）
     static let files = ["people.json", "merges.json", "wordstats.json", "suggestions.json", "trash.json",
                         "uploads.json", "uploads-remote.json", "voices-set-aside.json",
+                        // 本体にまだ入れていない、足した分（2027-01-02。s88。S88Writes.swift）
+                        MergeLog.tailName, AudioArchive.tailName,
                         // タスク・AI からの質問の答え・正解帳・聞き違いの記録も、消えると作り直せないので控える
                         "tasks.json", "asks.json", "answerkey.json", "misheard.json",
                         // 仕事のまとめ（2026-11-08）

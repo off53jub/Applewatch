@@ -36,9 +36,23 @@ final class AudioArchive {
         return f
     }()
 
+    // 2027-01-02（s88）: 少し上げるたびに、今まで上げた全部の一覧（1 日 900 本ずつ増える）を書き直していた。
+    // 上げた 1 本ごとに後ろの控えへ 1 行だけ書き、500 本で本体に入れる（1 本ごとに残るので、落ちても上げ直さない）
+    struct Uploaded: Codable, Equatable {
+        let name: String
+        let id: String
+    }
+
+    static let tailName = "uploads-add.jsonl"
+    private static let tail = S88Tail<Uploaded>(url: URL.applicationSupportDirectory.appendingPathComponent(tailName), limit: 500)
+    private var tailCount = 0
+
     init(docs: GoogleDocs) {
         self.docs = docs
         uploaded = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: Self.storeURL))) ?? [:]
+        let added = Self.tail.rows()
+        tailCount = added.count
+        for row in added { uploaded[row.name] = row.id }
         remote = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: Self.remoteURL))) ?? [:]
         monitor.pathUpdateHandler = { [weak self] path in
             // モバイル通信やテザリングでは上げない
@@ -59,25 +73,18 @@ final class AudioArchive {
     /// Wi-Fi なら、まだ上げていない音声を古い順に上げる。そのあと古い手元の音声を片付ける。
     func uploadPending() async {
         if enabled(), onWiFi {
-            // 2026-11-16: 1 つ上げるたびに、上げた全部の一覧を書き直していた（書き込み過多の 7%）。10 個ごとと終わりに書く
-            //（落ちても、上げ直すのは最後の 9 個まで）
-            var unsaved = 0
             for file in Storage.keptAudio() where uploaded[file.lastPathComponent] == nil {
                 if Task.isCancelled || !onWiFi { break }
                 let day = dayFormatter.string(from: Storage.startDate(of: file) ?? .now)
                 do {
-                    uploaded[file.lastPathComponent] = try await docs.uploadAudio(file, day: day)
-                    unsaved += 1
-                    if unsaved >= 10 {
-                        save()
-                        unsaved = 0
-                    }
+                    let id = try await docs.uploadAudio(file, day: day)
+                    uploaded[file.lastPathComponent] = id
+                    note(Uploaded(name: file.lastPathComponent, id: id))
                 } catch {
                     // 通信が切れたなどは、次の機会にやり直す
                     break
                 }
             }
-            if unsaved > 0 { save() }
         }
         prune()
     }
@@ -126,9 +133,16 @@ final class AudioArchive {
         }
     }
 
-    private func save() {
-        if let data = try? JSONEncoder().encode(uploaded) {
-            try? data.write(to: Self.storeURL, options: .atomic)
+    /// 上げた 1 本を残す。本体が無い・控えが長くなった・控えに書けないときは、本体を書き直す
+    private func note(_ row: Uploaded) {
+        if tailCount < Self.tail.limit, FileManager.default.fileExists(atPath: Self.storeURL.path), Self.tail.append([row]) {
+            tailCount += 1
+            return
         }
+        guard let data = try? JSONEncoder().encode(uploaded),
+              (try? data.write(to: Self.storeURL, options: .atomic)) != nil else { return }
+        WriteMeter.note("uploads", data.count)
+        Self.tail.clear()
+        tailCount = 0
     }
 }

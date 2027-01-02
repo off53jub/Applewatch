@@ -1701,6 +1701,7 @@ final class Pipeline {
         // まとめて書くのを待っている分を書いておく（2026-11-16。書き込み過多の直し）
         ledger.saveNow()
         conversations.saveTrashNow()
+        misheard.savePending()  // 2027-01-02（s88）
         Latency.flush()
         Task { await speakers.saveNow() }
         // 帳のドライブへの書き込みも、待たずに書く（2026-11-16。強化案 83。DriveWrites.swift）

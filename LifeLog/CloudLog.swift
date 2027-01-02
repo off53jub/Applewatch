@@ -26,16 +26,27 @@ enum CloudLog {
     /// ファイルと同じ中身のアプリの中の写し（読めたあと・足したあと。lock の中だけで触る）
     nonisolated(unsafe) private static var cache: [Entry]?
     nonisolated(unsafe) private static var writePending = false
-    // 2026-11-25（s26 の 軽10）: 11/22 は 1 日に 367MB。まとめる間を記録の大きさから決める（S26UWrite.delay。1 日 100MB・仮）
     private static let writeDelay: TimeInterval = 120
-    nonisolated(unsafe) private static var lastBytes = 0
+    // 2027-01-02（s88）: 90 日分が 7MB になり、まとめても 1 日 200〜450MB 書いていた。足した分だけを後ろの控えに書き、
+    // 控えが 2000 件（約 300KB）になったら本体に入れる
+    private static let tail = S88Tail<Entry>(url: URL.applicationSupportDirectory.appendingPathComponent("cloud-log-add.jsonl"), limit: 2000)
+    /// まだファイルに書いていない分・控えに書いてある数（nil はまだ数えていない）
+    nonisolated(unsafe) private static var unsaved: [Entry] = []
+    nonisolated(unsafe) private static var tailCount: Int?
 
     static func load() -> [Entry] {
         lock.withLock {
             if let cache { return cache }
-            guard let data = try? Data(contentsOf: url) else { return [] }
-            return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+            guard let data = try? Data(contentsOf: url) else { return tail.rows() }
+            return joined((try? JSONDecoder().decode([Entry].self, from: data)) ?? [], tail.rows())
         }
+    }
+
+    /// 本体と足した分をつなぐ（本体に入れたあと、控えを消す前に落ちたときの二重を、時刻で除く）
+    static func joined(_ base: [Entry], _ added: [Entry]) -> [Entry] {
+        guard !added.isEmpty else { return base }
+        let seen = Set(base.suffix(5000).map(\.at))
+        return base + added.filter { !seen.contains($0.at) }
     }
 
     /// 1件足す（どの糸からでも呼べる）
@@ -52,18 +63,21 @@ enum CloudLog {
                     try? FileManager.default.moveItem(at: url, to: aside)
                     return
                 }
-                list = decoded
+                list = joined(decoded, tail.rows())
+            } else {
+                list = tail.rows()
             }
             let old = Date.now.addingTimeInterval(-keep)
             list.removeAll { $0.at < old }
-            list.append(Entry(at: .now, service: service, what: what, work: work, size: size))
+            let entry = Entry(at: .now, service: service, what: what, work: work, size: size)
+            list.append(entry)
             cache = list
+            unsaved.append(entry)
             // 2026-11-16: 送るたびに 90 日分を読んで書き直していた（書き込み過多の 2.5%）。読むのはアプリの中の写しなので、
             // ファイルには writeDelay 秒まとめて書く（落ちたら、失うのは数分の送った記録だけ）
             guard !writePending else { return }
             writePending = true
-            let wait = S26UWrite.delay(base: writeDelay, lastBytes: lastBytes)
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait) { CloudLog.flush() }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + writeDelay) { CloudLog.flush() }
         }
     }
 
@@ -71,10 +85,19 @@ enum CloudLog {
     static func flush() {
         lock.withLock {
             writePending = false
-            guard let cache, let data = try? JSONEncoder().encode(cache) else { return }
-            try? data.write(to: url, options: .atomic)
+            guard let cache, !unsaved.isEmpty else { return }
+            let count = tailCount ?? tail.rows().count
+            if FileManager.default.fileExists(atPath: url.path), count + unsaved.count <= tail.limit, tail.append(unsaved) {
+                tailCount = count + unsaved.count
+                WriteMeter.note("cloudLogAdd", unsaved.count * 150)  // 目安（1 件 約 150 バイト）
+                unsaved = []
+                return
+            }
+            guard let data = try? JSONEncoder().encode(cache), (try? data.write(to: url, options: .atomic)) != nil else { return }
             WriteMeter.note("cloudLog", data.count)  // 書き込みの多い所を測る（2026-11-22。s21 の 速5）
-            lastBytes = data.count
+            tail.clear()
+            tailCount = 0
+            unsaved = []
         }
     }
 
