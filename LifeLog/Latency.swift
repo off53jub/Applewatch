@@ -335,11 +335,14 @@ enum Latency {
         // ファイルには writeDelay 秒まとめて書く
         guard !writePending else { return }
         writePending = true
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + writeDelay) { Latency.flush() }
+        // 2027-01-02（s88）: 2 分ごとでも 1 日 150〜380MB。ほかの帳と同じく、大きさから間を決める（1 日 100MB・仮）
+        let wait = S26UWrite.delay(base: writeDelay, lastBytes: lastBytes)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + wait) { Latency.flush() }
     }
 
     private static let writeDelay: TimeInterval = 120
     nonisolated(unsafe) private static var writePending = false
+    nonisolated(unsafe) private static var lastBytes = 0
 
     /// まとめて書くのを待たずに書く（アプリが裏に回ったときにも呼ぶ）
     static func flush() {
@@ -349,6 +352,7 @@ enum Latency {
         guard let cache, let data = try? JSONEncoder().encode(cache) else { return }
         try? data.write(to: url, options: .atomic)
         WriteMeter.note("latency", data.count)  // 書き込みの多い所を測る（2026-11-22。s21 の 速5）
+        lastBytes = data.count
     }
 }
 

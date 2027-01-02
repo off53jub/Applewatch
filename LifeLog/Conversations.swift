@@ -1975,7 +1975,24 @@ final class ConversationLog {
         out.removed = tombs.isEmpty ? nil : tombs.map { Removed(start: $0.key, rev: $0.value) }.sorted { $0.start < $1.start }
         out.summaryWritten = log.summaryWritten || old.summaryWritten
         out.summary = log.summary ?? old.summary
+        // 中身が前と同じなら書かない（2027-01-02。s88。1 日分は約 1MB で、多い日は 2GB 書いていた）
+        if Self.sameFrame(old, out) {
+            Tally.add("s88.day.same")
+            return
+        }
         write(out, day: day)
+    }
+
+    /// 会話の中身のほか（数と順・番号・消した印・まとめ・まとめ直しの印）が同じか。
+    /// 中身の変わった会話は、呼ぶ前に番号（rev）が進んでいる
+    static func sameFrame(_ a: Day, _ b: Day) -> Bool {
+        guard a.conversations.count == b.conversations.count,
+              zip(a.conversations, b.conversations).allSatisfy({ $0.start == $1.start && $0.rev == $1.rev }),
+              (a.removed ?? []).count == (b.removed ?? []).count,
+              zip(a.removed ?? [], b.removed ?? []).allSatisfy({ $0.start == $1.start && $0.rev == $1.rev }),
+              a.summaryWritten == b.summaryWritten, a.summaryStale == b.summaryStale, a.redoSummary == b.redoSummary
+        else { return false }
+        return (try? canonical.encode(a.summary)) == (try? canonical.encode(b.summary))
     }
 
     private func write(_ log: Day, day: String) {

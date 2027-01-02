@@ -59,7 +59,7 @@ final class MisheardBox {
 
     func markChecked(_ key: String) {
         saved.checked[key] = .now
-        save()
+        saveSoon()
     }
 
     /// 見つけた言葉を足す。同じ言葉がまだ一覧にあれば、行を足す。
@@ -74,7 +74,7 @@ final class MisheardBox {
             suspect.night = night
             saved.suspects.append(suspect)
         }
-        save()
+        saveSoon()
     }
 
     func settle(_ id: UUID, as state: State) {
@@ -92,11 +92,13 @@ final class MisheardBox {
 
     /// 期限・上限を過ぎた候補を閉じ（設定が切なら何もしない）、片付けて30日たったものと、30日より前に調べた会話の印を捨てる
     func prune(now: Date = .now, expireDays: Int = MisheardSettings.expireDays, openCap: Int = MisheardSettings.openCap) {
-        expire(now: now, days: expireDays, cap: openCap, saving: false)
+        let closed = expire(now: now, days: expireDays, cap: openCap, saving: false)
+        let before = (saved.suspects.count, saved.checked.count)
         let limit = now.addingTimeInterval(-30 * 86400)
         saved.suspects.removeAll { $0.state != .open && ($0.settled ?? $0.found) < limit }
         saved.checked = saved.checked.filter { $0.value >= limit }
-        save()
+        // 何も変わっていなければ書かない（2027-01-02。s88）
+        if closed > 0 || before != (saved.suspects.count, saved.checked.count) { saveSoon() }
     }
 
     /// 期限・上限を過ぎた開いた候補を .expired で閉じる。閉じた数を返す。
@@ -114,9 +116,30 @@ final class MisheardBox {
         return ids.count
     }
 
+    // 2027-01-02（s88）: 会話を 1 つ調べるたび・候補を 1 つ足すたびに全部を書き直していた（書いていた時間の 11〜19%）。
+    // 機械が足した分は 2 分まとめる（落ちたら、その会話をもう一度調べるだけ）。本人が片付けたものは、すぐ書く
+    private static let saveDelay: TimeInterval = 120
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+
+    private func saveSoon() {
+        guard saveTask == nil else { return }
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.saveDelay))
+            self?.save()
+        }
+    }
+
+    /// 待っている分があれば書く（アプリが裏に回ったとき）
+    func savePending() {
+        if saveTask != nil { save() }
+    }
+
     private func save() {
+        saveTask?.cancel()
+        saveTask = nil
         guard let data = try? JSONEncoder().encode(saved) else { return }
         try? data.write(to: Self.url, options: .atomic)
+        WriteMeter.note("misheard", data.count)
     }
 }
 

@@ -210,7 +210,14 @@ actor SpeakerLabeler {
         try await prepare()
         guard let diarizer else { return [] }
         // 区切りの中だけで声を分けてもらう（前の区切りの声とは、下で自分で照らし合わせる）
-        let result = try await diarizer.process(url)
+        // 2027-01-02（s88）: ファイルを渡すと、部品が音を生の数字にして一時ファイルに書く（書き込みの 25〜33%）。
+        // 同じ数字をメモリの上で渡す（長すぎる・読めないときは今までどおり）
+        let result: DiarizationResult
+        if let samples = S88Samples.load(url) {
+            result = try await diarizer.process(audio: samples)
+        } else {
+            result = try await diarizer.process(url)
+        }
         let accept = strictness.accept, strict = strictness.strictLimit
 
         // 声のまとまりごとに、特徴（まとまりの中心）と話した長さ、いちばん長く話したところを出す
@@ -1029,7 +1036,8 @@ actor SpeakerLabeler {
     }
 
     /// source の声を target に足し、source を消す（同じ人だったとき）。
-    func merge(_ source: String, into target: String) {
+    /// now は本人が手でまとめたとき。まとめた記録と行はすぐファイルに残るので、帳もすぐ書く（2027-01-02。s88）
+    func merge(_ source: String, into target: String, now: Bool = false) {
         guard source != target, let s = person(source), let t = index(of: target) else { return }
         store.people[t].voices += s.voices
         store.people[t].seconds += s.seconds
@@ -1038,7 +1046,7 @@ actor SpeakerLabeler {
         trimVoices(t)
         store.people[t].updated = .now
         forget { $0.id == source }
-        save()
+        if now { saveNow() } else { save() }
     }
 
     /// まとめる前の、その人の記録（まとめを戻すために取っておく）
@@ -1064,7 +1072,8 @@ actor SpeakerLabeler {
             store.people[t].samples.removeAll { snapshot.samples.contains($0) }
         }
         if let n = Int(id), isOwnID(n) { store.nextID = max(store.nextID, n + 1) }
-        save()
+        // 呼ぶ側が「戻した」の印をすぐ書くので、先に帳を書く（間で落ちると、二度と戻せない。2027-01-02。s88）
+        saveNow()
     }
 
     /// 戻した人の声に、まとめた先の人の「登録・手直しで覚えた声」より近い、自動で覚えた声を、戻した人に移す。
@@ -1554,12 +1563,18 @@ actor SpeakerLabeler {
     private static let saveDelay: TimeInterval = 180
     private var savedShape: String?
     private var saveTask: Task<Void, Never>?
+    // 2027-01-02（s88）: 帳は 6.8MB になり、1 日 0.4〜1.9GB 書いていた。会話が終わるたびのまとめ直しで、名前の無い声を
+    // 1 つ片付けるごとに（消した数が変わるので）すぐ書いていたため。消した数だけが変わったときは 1 分まとめる
+    //（落ちたら、片付けた名前の無い声が戻るだけで、次のまとめ直しでまた片付く）。名前・隠す印・本人が直した声は今までどおりすぐ
+    private static let soonDelay: TimeInterval = 60
+    private var soonTask: Task<Void, Never>?
+    private var savedRemoved = 0
     private var lastSavedBytes = 0
 
     private static func shape(_ s: Store) -> String {
         // 「もう聞かない」（s29 の 声21）も、すぐ書く
         let kept = s.people.filter { $0.id == selfID || $0.name != nil || $0.hidden == true || $0.quiet == true || $0.pinnedCount > 0 }
-        return "\(s.removed?.count ?? 0)|" + kept.map { "\($0.id):\($0.name ?? ""):\($0.hidden == true ? 1 : 0):\($0.quiet == true ? 1 : 0):\($0.pinnedCount)" }
+        return kept.map { "\($0.id):\($0.name ?? ""):\($0.hidden == true ? 1 : 0):\($0.quiet == true ? 1 : 0):\($0.pinnedCount)" }
             .joined(separator: ",")
     }
 
@@ -1567,6 +1582,14 @@ actor SpeakerLabeler {
         guard let loadedStore else { return }
         if Self.shape(loadedStore) != savedShape {
             saveNow()
+            return
+        }
+        if (loadedStore.removed?.count ?? 0) != savedRemoved {
+            guard soonTask == nil else { return }
+            soonTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.soonDelay))
+                await self?.saveNow()
+            }
             return
         }
         guard saveTask == nil else { return }
@@ -1581,10 +1604,13 @@ actor SpeakerLabeler {
     func saveNow() {
         saveTask?.cancel()
         saveTask = nil
+        soonTask?.cancel()
+        soonTask = nil
         guard let loadedStore, let data = try? JSONEncoder().encode(loadedStore) else { return }
         try? data.write(to: Self.storeURL, options: .atomic)
         WriteMeter.note("speakers", data.count)  // 書き込みの多い所を測る（2026-11-22。s21 の 速5）
         lastSavedBytes = data.count
         savedShape = Self.shape(loadedStore)
+        savedRemoved = loadedStore.removed?.count ?? 0
     }
 }

@@ -708,7 +708,7 @@ final class Pipeline {
         let snapshot = await speakers.snapshot(source)
         let times = conversations.lineTimes { $0.speakerID == source }
         S29NHooks.merge(source, into: target, people: people, automatic: automatic)  // s29 の 声22
-        await speakers.merge(source, into: target)
+        await speakers.merge(source, into: target, now: !automatic)
         await relabel(to: target, renaming: old) { $0.speakerID == source }
         if let snapshot, source != target {
             let targetName = await speakers.name(of: target) ?? ""
@@ -1701,6 +1701,7 @@ final class Pipeline {
         // まとめて書くのを待っている分を書いておく（2026-11-16。書き込み過多の直し）
         ledger.saveNow()
         conversations.saveTrashNow()
+        misheard.savePending()  // 2027-01-02（s88）
         Latency.flush()
         Task { await speakers.saveNow() }
         // 帳のドライブへの書き込みも、待たずに書く（2026-11-16。強化案 83。DriveWrites.swift）
@@ -2734,6 +2735,8 @@ final class Pipeline {
         let mergesCopy = base.appendingPathComponent("merges-before-tidy.json")
         if manager.fileExists(atPath: merges.path), !manager.fileExists(atPath: mergesCopy.path) {
             try? manager.copyItem(at: merges, to: mergesCopy)
+            try? manager.copyItem(at: base.appendingPathComponent(MergeLog.tailName),
+                                  to: base.appendingPathComponent("merges-before-tidy-add.jsonl"))  // 足した分（s88）
         }
         return (try? manager.copyItem(at: people, to: copy)) != nil
     }
