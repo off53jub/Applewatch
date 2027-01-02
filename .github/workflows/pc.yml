@@ -301,8 +301,10 @@ jobs:
 
       - name: Python のまま試す
         run: |
-          python pc/lifelog_pc.py --test sample.m4a --hints "今日、会議、東京" --enhance > test.txt 2>&1 || { tail -c 3000 test.txt | tr '\n' '|' | sed 's/^/::error::/'; echo; exit 1; }
+          python pc/lifelog_pc.py --test sample.m4a --hints "今日、会議、東京、30分" --enhance > test.txt 2>&1 || { tail -c 3000 test.txt | tr '\n' '|' | sed 's/^/::error::/'; echo; exit 1; }
           cat test.txt
+          # 続いた数字（30分）が入っていても、登録語がまるごと捨てられないこと（sherpa-onnx の一言で見る）
+          ! grep -q 'Encode hotwords failed' test.txt || { echo "::error::登録語がモデルに渡っていません"; exit 1; }
           while IFS= read -r line; do echo "::notice::$line"; done < <(grep -v '^20' test.txt)
 
       # 話し手の声の特徴（/speakers、CAM++）・周りの音（/scene）・雑音を除くモデル（enhance=1）・Silero VAD（vad=union）を

@@ -428,7 +428,9 @@ def token_chars(tokens: Path) -> set[str]:
 
 
 def hotword_string(hints: list[str], chars: set[str]) -> str:
-    """sherpa-onnx に渡す登録語（"/" 区切り）。どの文字もモデルが知っているもの・2〜15文字のものだけ。"""
+    """sherpa-onnx に渡す登録語（"/" 区切り）。どの文字もモデルが知っているもの・2〜15文字のものだけ。
+    2027-01-02: 1 文字ずつ空白で分けて渡す。sherpa-onnx は続いた英数字を 1 つのトークンにまとめるので、「30分」の "30" が
+    tokens.txt に無く、その回の登録語がまるごと捨てられていた（12/31〜1/2 の仕事 3834 個のうち 3519 個）。"""
     words: list[str] = []
     for hint in hints:
         word = re.sub(r"\s+", "", unicodedata.normalize("NFKC", hint))
@@ -438,7 +440,7 @@ def hotword_string(hints: list[str], chars: set[str]) -> str:
             words.append(word)
         if len(words) >= HOTWORD_LIMIT:
             break
-    return "/".join(words)
+    return "/".join(" ".join(word) for word in words)
 
 
 # MARK: - 言葉ごとの時刻（"words"）
@@ -4139,7 +4141,7 @@ def test(path: str, engine: Ensemble, segments: str | None, hints: list[str], en
     print(f"使ったモデル: {engine.label}（{engine.provider}）")
     for e in engine.engines:
         if hasattr(e, "chars"):
-            print(f"    {e.label} の登録語: {hotword_string(hints, e.chars) or '（なし）'}"
+            print(f"    {e.label} の登録語: {hotword_string(hints, e.chars).replace(' ', '') or '（なし）'}"
                   f"（知っている1文字のトークン {len(e.chars)} 個）")
             if not e.chars and getattr(e, "tokens_path", None):
                 # 1文字のトークンが無いモデル（BPE など）の、トークンの形と同じフォルダのファイルを見る
@@ -4184,6 +4186,12 @@ def check_vote() -> None:
         ({"haas": "はい", "reazon": "", "whisper": ""}, "はい", None),
     ]
     failed = 0
+    # 登録語は 1 文字ずつ分ける（続いた英数字をまとめられて、その回の登録語がまるごと捨てられないように）
+    known = set("30分会議うい4AB東京")
+    for hints, want in ((["30分", "会議", "知らない", "AB東京", "会議", "分"], "3 0 分/会 議/A B 東 京"), ([], "")):
+        got = hotword_string(hints, known)
+        failed += got != want
+        print(f"{'OK' if got == want else 'NG'} 登録語の渡し方: {got}", flush=True)
     for hypotheses, want, minimum in cases:
         got = vote(hypotheses)
         text = got["text"] if got else None
