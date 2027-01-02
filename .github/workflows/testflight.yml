@@ -27,6 +27,7 @@ jobs:
     outputs:
       app: ${{ steps.f.outputs.app }}
       due: ${{ steps.due.outputs.due }}
+      sign: ${{ steps.f.outputs.sign }}
     steps:
       - id: f
         env:
@@ -54,6 +55,13 @@ jobs:
           if [ "$ok" = "true" ] && [ -z "$rest" ]; then app=false; else app=true; fi
           echo "判定 ok=$ok app=$app ui=${ui:-}"
           echo "app=$app" >> "$GITHUB_OUTPUT"
+          # 2027-01-02: PR の組み立ては署名しない。署名のたびに開発用の証明書を 1 枚作って消すので、そのつど Apple から失効のメールが来ていた
+          #  （1/2 は 5 通中 3 通が PR）。PR の版はテスターに渡していないので、TestFlight に送る意味も無い。
+          #  署名に関わるファイルを変えた PR だけは、今までどおり署名まで確かめる。判定できないときは署名する側に倒す
+          SIGNING='^project\.yml$|\.entitlements$|^ExportOptions\.plist$|^\.github/workflows/testflight\.yml$|^\.github/scripts/asc\.py$'
+          sign=true
+          if [ "$EVENT" = "pull_request" ] && [ "$ok" = "true" ] && ! echo "$files" | grep -qE "$SIGNING"; then sign=false; fi
+          echo "sign=$sign" | tee -a "$GITHUB_OUTPUT"
 
       # s33 の 強7: 夜の 1 回は、前の版（直前のアプリのリリース）から main が変わっていたときだけ作る。
       # 調べられないときは作る側に倒す。手で動かしたとき・PR はいつも作る
@@ -85,7 +93,9 @@ jobs:
     permissions:
       contents: write
     env:
-      HAS_ASC: ${{ secrets.ASC_KEY_ID != '' }}
+      # 署名して TestFlight に送るか（鍵があり、署名を飛ばす PR でないとき）
+      HAS_ASC: ${{ secrets.ASC_KEY_ID != '' && needs.changes.outputs.sign != 'false' }}
+      SIGN: ${{ needs.changes.outputs.sign }}
       HAS_GOOGLE: ${{ secrets.GOOGLE_CLIENT_ID != '' && secrets.GOOGLE_REVERSED_CLIENT_ID != '' }}
     steps:
       - uses: actions/checkout@v4
@@ -402,7 +412,7 @@ jobs:
       #  同じ形の 1 行を、ログ・注記（annotations）・実行のまとめ（$GITHUB_STEP_SUMMARY）に出す。母艦は `gh run view <id> --log` か
       #  `gh api repos/R/check-runs/<job id>/annotations` から「TESTFLIGHT_RESULT:」で探せる:
       #    TESTFLIGHT_RESULT: delivered build=N group=yes|no|failed   … Apple が受け付けた（group=yes は内部テストのグループにも渡した。main のときだけ）
-      #    TESTFLIGHT_RESULT: not-delivered build=N reason=...         … reason は no-secrets・key-unreadable・signing-failed・rejected・unconfirmed・build-failed
+      #    TESTFLIGHT_RESULT: not-delivered build=N reason=...         … reason は pr-unsigned（PR なので署名していない。異常ではない）・no-secrets・key-unreadable・signing-failed・rejected・unconfirmed・build-failed
       #  main の夜の 1 回・main への push（と main の手動実行）で、Secrets があるのに届かなかったときは、この手順で失敗にする（PR・Secrets の無いフォークでは失敗にしない）
       - name: TestFlight に届いたかをまとめる
         if: always() && !cancelled()
@@ -415,7 +425,8 @@ jobs:
         run: |
           res=$(cat "$RUNNER_TEMP/asc-result.txt" 2>/dev/null || true)
           reason=""
-          if [ "$HAS_ASC" != "true" ]; then reason="no-secrets"
+          if [ "$SIGN" = "false" ]; then reason="pr-unsigned"
+          elif [ "$HAS_ASC" != "true" ]; then reason="no-secrets"
           elif [ "$ASC_UNUSABLE" = "true" ]; then reason="${ASC_UNUSABLE_REASON:-signing-failed}"
           elif [ "$WAIT_OUTCOME" = "failure" ] || [ "$res" = "rejected" ]; then reason="rejected"
           elif [ "${res%% *}" = "delivered" ]; then reason=""
@@ -432,8 +443,13 @@ jobs:
             esac
           else
             line="TESTFLIGHT_RESULT: not-delivered build=$BUILD reason=$reason"
-            echo "::warning::$line（TestFlight には届いていません）"
-            msg="TestFlight に届いていません（理由: $reason）"
+            if [ "$reason" = "pr-unsigned" ]; then
+              echo "::notice::$line（PR なので署名せず、組み立てだけ確かめました）"
+              msg="PR なので署名せず、組み立てだけ確かめました（TestFlight には送りません）"
+            else
+              echo "::warning::$line（TestFlight には届いていません）"
+              msg="TestFlight に届いていません（理由: $reason）"
+            fi
           fi
           echo "$line"
           { echo "### TestFlight"; echo; echo "$msg"; echo; echo "\`$line\`"; } >> "$GITHUB_STEP_SUMMARY"
