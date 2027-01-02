@@ -230,7 +230,8 @@ final class DeviceSync {
         let dir = base.appendingPathComponent("sync-backup-" + f.string(from: .now), isDirectory: true)
         do {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            for name in ["days", "people.json", "merges.json", "uploads.json", "wordstats.json", "activities"] {
+            for name in ["days", "people.json", "merges.json", "uploads.json", "wordstats.json", "activities",
+                         MergeLog.tailName, AudioArchive.tailName] {
                 let source = base.appendingPathComponent(name)
                 guard fm.fileExists(atPath: source.path) else { continue }
                 try fm.copyItem(at: source, to: dir.appendingPathComponent(name))

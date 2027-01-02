@@ -164,6 +164,17 @@ final class BackupKeeper {
 
     func cancelRestore() { try? FileManager.default.removeItem(at: Self.pendingURL) }
 
+    /// 本体だけを戻したとき、今の端末に残っている「足した分」は戻す前の物なので、脇によける（2027-01-02。s88）
+    static func dropNewerTails(restored: Set<String>, base: URL, keep: URL) {
+        for (body, tail) in [("merges.json", MergeLog.tailName), ("uploads.json", AudioArchive.tailName)]
+        where restored.contains(body) && !restored.contains(tail) {
+            let url = base.appendingPathComponent(tail)
+            guard FileManager.default.fileExists(atPath: url.path) else { continue }
+            try? FileManager.default.copyItem(at: url, to: keep.appendingPathComponent(tail))
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     /// 「戻す待ち」の控えがあれば入れ替える。ほかのものが登録を読む前（アプリの起動のいちばん初め）に呼ぶ。
     /// 入れ替える前のファイルは backups/戻す前-日時 に残す。
     static func applyPendingRestore() {
@@ -181,6 +192,7 @@ final class BackupKeeper {
             if fm.fileExists(atPath: url.path) { try? fm.copyItem(at: url, to: keep.appendingPathComponent(name)) }
             try? content.write(to: url, options: .atomic)
         }
+        dropNewerTails(restored: Set(snapshot.files.keys), base: base, keep: keep)
         if let settings = snapshot.settings,
            let domain = try? PropertyListSerialization.propertyList(from: settings, format: nil) as? [String: Any] {
             for key in restoredSettings {

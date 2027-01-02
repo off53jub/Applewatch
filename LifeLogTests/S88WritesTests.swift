@@ -126,6 +126,20 @@ final class S88WritesTests: XCTestCase {
         XCTAssertEqual(list[0].undone, true)
     }
 
+    /// 古い控えに戻したら、戻す前に足した分は混ざらない
+    @MainActor
+    func testRestoringAnOldBackupSetsNewerTailsAside() throws {
+        let keep = dir.appendingPathComponent("keep", isDirectory: true)
+        try FileManager.default.createDirectory(at: keep, withIntermediateDirectories: true)
+        let merges = dir.appendingPathComponent(MergeLog.tailName), uploads = dir.appendingPathComponent(AudioArchive.tailName)
+        try Data("a".utf8).write(to: merges)
+        try Data("b".utf8).write(to: uploads)
+        BackupKeeper.dropNewerTails(restored: ["merges.json", "uploads.json", AudioArchive.tailName], base: dir, keep: keep)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: merges.path))
+        XCTAssertEqual(try Data(contentsOf: keep.appendingPathComponent(MergeLog.tailName)), Data("a".utf8))
+        XCTAssertEqual(try Data(contentsOf: uploads), Data("b".utf8))  // 控えに入っていた分は、戻した物なので残す
+    }
+
     // MARK: 変わっていない日は書かない
 
     @MainActor

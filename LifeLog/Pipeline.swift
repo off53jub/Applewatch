@@ -2735,6 +2735,8 @@ final class Pipeline {
         let mergesCopy = base.appendingPathComponent("merges-before-tidy.json")
         if manager.fileExists(atPath: merges.path), !manager.fileExists(atPath: mergesCopy.path) {
             try? manager.copyItem(at: merges, to: mergesCopy)
+            try? manager.copyItem(at: base.appendingPathComponent(MergeLog.tailName),
+                                  to: base.appendingPathComponent("merges-before-tidy-add.jsonl"))  // 足した分（s88）
         }
         return (try? manager.copyItem(at: people, to: copy)) != nil
     }
