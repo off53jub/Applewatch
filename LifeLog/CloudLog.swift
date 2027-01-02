@@ -42,11 +42,11 @@ enum CloudLog {
         }
     }
 
-    /// 本体と足した分をつなぐ（本体に入れたあと、控えを消す前に落ちたときの二重を、時刻で除く）
+    /// 本体と足した分をつなぐ（本体に入れたあと控えを消す前に落ちたとき・途中まで足せて書き直したときの二重を、時刻で除く）
     static func joined(_ base: [Entry], _ added: [Entry]) -> [Entry] {
         guard !added.isEmpty else { return base }
-        let seen = Set(base.suffix(5000).map(\.at))
-        return base + added.filter { !seen.contains($0.at) }
+        var seen = Set(base.suffix(5000).map(\.at))
+        return base + added.filter { seen.insert($0.at).inserted }
     }
 
     /// 1件足す（どの糸からでも呼べる）

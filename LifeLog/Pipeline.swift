@@ -708,7 +708,7 @@ final class Pipeline {
         let snapshot = await speakers.snapshot(source)
         let times = conversations.lineTimes { $0.speakerID == source }
         S29NHooks.merge(source, into: target, people: people, automatic: automatic)  // s29 の 声22
-        await speakers.merge(source, into: target)
+        await speakers.merge(source, into: target, now: !automatic)
         await relabel(to: target, renaming: old) { $0.speakerID == source }
         if let snapshot, source != target {
             let targetName = await speakers.name(of: target) ?? ""

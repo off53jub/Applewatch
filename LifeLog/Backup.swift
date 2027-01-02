@@ -170,8 +170,8 @@ final class BackupKeeper {
         where restored.contains(body) && !restored.contains(tail) {
             let url = base.appendingPathComponent(tail)
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
-            try? FileManager.default.copyItem(at: url, to: keep.appendingPathComponent(tail))
-            try? FileManager.default.removeItem(at: url)
+            // 写してから消すと、容量が足りないときに消えるだけになる。移すだけなら、できなければそのまま残る
+            try? FileManager.default.moveItem(at: url, to: keep.appendingPathComponent(tail))
         }
     }
 

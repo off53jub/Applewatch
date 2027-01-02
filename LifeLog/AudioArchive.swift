@@ -46,6 +46,8 @@ final class AudioArchive {
     static let tailName = "uploads-add.jsonl"
     private static let tail = S88Tail<Uploaded>(url: URL.applicationSupportDirectory.appendingPathComponent(tailName), limit: 500)
     private var tailCount = 0
+    /// 控えにも本体にも書けなかった分がある（容量が足りないなど）。本体を書き直せるまで、控えには足さない
+    private var unwritten = false
 
     init(docs: GoogleDocs) {
         self.docs = docs
@@ -135,12 +137,16 @@ final class AudioArchive {
 
     /// 上げた 1 本を残す。本体が無い・控えが長くなった・控えに書けないときは、本体を書き直す
     private func note(_ row: Uploaded) {
-        if tailCount < Self.tail.limit, FileManager.default.fileExists(atPath: Self.storeURL.path), Self.tail.append([row]) {
+        if !unwritten, tailCount < Self.tail.limit, FileManager.default.fileExists(atPath: Self.storeURL.path), Self.tail.append([row]) {
             tailCount += 1
             return
         }
         guard let data = try? JSONEncoder().encode(uploaded),
-              (try? data.write(to: Self.storeURL, options: .atomic)) != nil else { return }
+              (try? data.write(to: Self.storeURL, options: .atomic)) != nil else {
+            unwritten = true
+            return
+        }
+        unwritten = false
         WriteMeter.note("uploads", data.count)
         Self.tail.clear()
         tailCount = 0

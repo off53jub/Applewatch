@@ -1036,7 +1036,8 @@ actor SpeakerLabeler {
     }
 
     /// source の声を target に足し、source を消す（同じ人だったとき）。
-    func merge(_ source: String, into target: String) {
+    /// now は本人が手でまとめたとき。まとめた記録と行はすぐファイルに残るので、帳もすぐ書く（2027-01-02。s88）
+    func merge(_ source: String, into target: String, now: Bool = false) {
         guard source != target, let s = person(source), let t = index(of: target) else { return }
         store.people[t].voices += s.voices
         store.people[t].seconds += s.seconds
@@ -1045,7 +1046,7 @@ actor SpeakerLabeler {
         trimVoices(t)
         store.people[t].updated = .now
         forget { $0.id == source }
-        save()
+        if now { saveNow() } else { save() }
     }
 
     /// まとめる前の、その人の記録（まとめを戻すために取っておく）
@@ -1071,7 +1072,8 @@ actor SpeakerLabeler {
             store.people[t].samples.removeAll { snapshot.samples.contains($0) }
         }
         if let n = Int(id), isOwnID(n) { store.nextID = max(store.nextID, n + 1) }
-        save()
+        // 呼ぶ側が「戻した」の印をすぐ書くので、先に帳を書く（間で落ちると、二度と戻せない。2027-01-02。s88）
+        saveNow()
     }
 
     /// 戻した人の声に、まとめた先の人の「登録・手直しで覚えた声」より近い、自動で覚えた声を、戻した人に移す。

@@ -177,6 +177,8 @@ final class NightReviewBook {
             let live = Set(items.map(\.id))
             imported = imported.filter { live.contains($0) }
         }
+        // 「取り込み済み」の印より先に、候補を書く（間で落ちると、二度と入らない。2027-01-02。s88）
+        pipeline.misheard.savePending()
         UserDefaults.standard.set(Array(imported), forKey: Self.importedKey)
         if added > 0 { Tally.add("night.proposed", added) }
         await FixFeedback.send(pc)

@@ -140,6 +140,21 @@ final class S88WritesTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: uploads), Data("b".utf8))  // 控えに入っていた分は、戻した物なので残す
     }
 
+    func testTailStaysWhenItCannotBeSetAside() throws {
+        let merges = dir.appendingPathComponent(MergeLog.tailName)
+        try Data("a".utf8).write(to: merges)
+        // よける先のフォルダが無い（作れなかった）ときは、消さずに残す
+        BackupKeeper.dropNewerTails(restored: ["merges.json"], base: dir, keep: dir.appendingPathComponent("nowhere", isDirectory: true))
+        XCTAssertEqual(try Data(contentsOf: merges), Data("a".utf8))
+    }
+
+    func testCloudLogDropsDoublesInsideTheAddedRows() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let rows = (0..<3).map { CloudLog.Entry(at: t0.addingTimeInterval(Double($0)), service: "s", what: "w", work: nil, size: $0) }
+        // 2 行足せた所で失敗し、3 行とも足し直した形
+        XCTAssertEqual(CloudLog.joined([], [rows[0], rows[1]] + rows).map(\.size), [0, 1, 2])
+    }
+
     // MARK: 変わっていない日は書かない
 
     @MainActor
